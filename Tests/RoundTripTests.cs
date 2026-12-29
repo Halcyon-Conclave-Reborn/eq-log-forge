@@ -226,4 +226,59 @@ public sealed class RoundTripTests
         Assert.AreEqual((Sample.Start.AddSeconds(660), fear), (zones[1].Time, zones[1].Text));
         CollectionAssert.AreEqual(new[] { "Borin", "Calen" }, zones[1].Observers.ToArray());
     }
+
+    [TestMethod]
+    public void AnEndedLogStopsVotingForTheMasterZone()
+    {
+        Boundary At(string who, int seconds, string text) => new(who, Sample.Start.AddSeconds(seconds), text, EventKind.Zone);
+        FileSpan Span(int first, int last) => new(Sample.Start.AddSeconds(first), Sample.Start.AddSeconds(last));
+        const string hate = "You have entered Plane of Hate.", fear = "You have entered Plane of Fear.";
+        var raid = new Raid("teek", "Borin", Sample.Start, Sample.Start.AddHours(1), [], new([], []),
+            [At("Calen", -900, hate), At("Aria", -60, hate), At("Borin", -30, hate), At("Borin", 100, fear)])
+        {
+            // Calen's log ended before the raid, and Aria's ends at +200 while she is still in Hate.
+            FileSpans = new Dictionary<string, FileSpan>
+            {
+                ["Calen"] = Span(-1200, -600), ["Aria"] = Span(-1200, 200), ["Borin"] = Span(-1200, 7200)
+            }
+        };
+        var zones = raid.Zones;
+        Assert.AreEqual(2, zones.Count);
+        Assert.AreEqual((Sample.Start, hate), (zones[0].Time, zones[0].Text));
+        CollectionAssert.AreEqual(new[] { "Aria", "Borin" }, zones[0].Observers.ToArray());
+        // Borin in Fear ties with Aria in Hate until the second after Aria's last line.
+        Assert.AreEqual((Sample.Start.AddSeconds(201), fear), (zones[1].Time, zones[1].Text));
+        CollectionAssert.AreEqual(new[] { "Borin" }, zones[1].Observers.ToArray());
+    }
+
+    [TestMethod]
+    public void ACombinedObserversLogEndsWithItsLastFile()
+    {
+        string Stamp(int seconds) => Sample.Start.AddSeconds(seconds)
+            .ToString("[ddd MMM dd HH:mm:ss yyyy] ", System.Globalization.CultureInfo.InvariantCulture);
+        const string hate = "You have entered Plane of Hate.", fear = "You have entered Plane of Fear.";
+        int[] hits = [505, 537, 502, 610];
+        string[] aria = [Stamp(-60) + hate, .. hits.Select((h, i) => Stamp(i + 1) + $"You hit a giant for {h} points of damage."),
+            Stamp(30) + "You hit a giant for 640 points of damage."];
+        string[] borin = [Stamp(-30) + hate, .. hits.Select((h, i) => Stamp(i + 1) + $"Aria hits a giant for {h} points of damage."),
+            Stamp(10) + "LOADING, PLEASE WAIT...", Stamp(20) + fear, Stamp(40) + "You crush a bat for 90 points of damage."];
+        string Write(string name, IEnumerable<string> lines)
+        {
+            var path = Path.Combine(folder, name);
+            File.WriteAllLines(path, lines);
+            return path;
+        }
+        var other = Write("eqlog_Borin_teek.txt", borin);
+        RaidZone[] Zones(params string[] paths) =>
+            [.. Raid.Build(LogReader.Discover([.. paths, other]), "Aria", Sample.Start, Sample.Start.AddMinutes(1)).Zones];
+
+        // Aria's log ends at +4, so Borin alone decides the zone when he enters Fear.
+        var ended = Zones(Write("eqlog_Aria_teek.txt", aria[..5]));
+        Assert.AreEqual(2, ended.Length);
+        Assert.AreEqual((Sample.Start.AddSeconds(20), fear), (ended[1].Time, ended[1].Text));
+        // With a second file running to +30, Aria still ties Borin in Hate until that file ends.
+        var split = Zones(Write("eqlog_Aria_teek_part1.txt", aria[..5]), Write("eqlog_Aria_teek_part2.txt", aria[5..]));
+        Assert.AreEqual(2, split.Length);
+        Assert.AreEqual((Sample.Start.AddSeconds(31), fear), (split[1].Time, split[1].Text));
+    }
 }

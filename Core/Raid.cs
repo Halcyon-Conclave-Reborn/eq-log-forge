@@ -130,35 +130,42 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
     }
 
     // Zone lines written to the master log, which acts as one observer standing where the raid is.
-    public IReadOnlyList<RaidZone> Zones => AgreedZones(Boundaries, Start, End);
+    public IReadOnlyList<RaidZone> Zones => AgreedZones(Boundaries, FileSpans, Start, End);
 
     // The raid is in a zone when more observers with a known zone are there than anywhere else; ties change
     // nothing. Someone who released after dying is at their bind point, not with the raid, so their zone-ins
-    // do not count until they enter the raid's zone again.
-    internal static RaidZone[] AgreedZones(IEnumerable<Boundary> boundaries, DateTime start, DateTime end)
+    // do not count until they enter the raid's zone again. A log whose recording has ended counts nowhere from
+    // the second after its last line, and the vote is taken again then.
+    internal static RaidZone[] AgreedZones(IEnumerable<Boundary> boundaries, IReadOnlyDictionary<string, FileSpan> spans,
+        DateTime start, DateTime end)
     {
         var names = StringComparer.OrdinalIgnoreCase;
         var entered = new Dictionary<string, string?>(names);
         var away = new HashSet<string>(names);
         string? current = null;
         List<RaidZone> zones = [];
-        foreach (var moment in boundaries
+        DateTime From(DateTime time) => time < start ? start : time;
+        var changes = boundaries
             .Where(b => b.Time <= end && b.Kind is EventKind.Zone or EventKind.Loading or EventKind.Release)
-            .GroupBy(b => b.Time < start ? start : b.Time).OrderBy(g => g.Key))
+            .ToLookup(b => From(b.Time));
+        var endings = spans.Where(p => p.Value.Last.AddSeconds(1) <= end)
+            .ToLookup(p => From(p.Value.Last.AddSeconds(1)), p => p.Key);
+        foreach (var time in changes.Select(g => g.Key).Union(endings.Select(g => g.Key)).Order())
         {
-            foreach (var b in moment)
+            foreach (var b in changes[time])
             {
                 if (b.Kind == EventKind.Release) away.Add(b.Character);
                 else entered[b.Character] = b.Kind == EventKind.Zone ? b.Text : null;
                 if (b.Kind == EventKind.Zone && names.Equals(b.Text, current)) away.Remove(b.Character);
             }
+            foreach (var character in endings[time]) entered.Remove(character);
             var votes = entered.Where(p => p.Value != null && !away.Contains(p.Key))
                 .CountBy(p => p.Value!, names).OrderByDescending(v => v.Value).ToArray();
             if (votes.Length == 0 || votes.Length > 1 && votes[1].Value == votes[0].Value ||
                 names.Equals(votes[0].Key, current)) continue;
             current = votes[0].Key;
             away.RemoveWhere(name => names.Equals(entered.GetValueOrDefault(name), current));
-            zones.Add(new(moment.Key, current,
+            zones.Add(new(time, current,
                 entered.Where(p => names.Equals(p.Value, current)).Select(p => p.Key).Order(names).ToArray()));
         }
         return [.. zones];
