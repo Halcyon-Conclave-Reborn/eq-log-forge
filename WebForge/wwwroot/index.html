@@ -12,6 +12,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="timeline.js" defer></script>
+  <script src="fights.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -109,6 +110,8 @@
       </details>
     </section>
 
+    <section class="card fights" id="fights" hidden></section>
+
     <section class="card">
       <h2>How it works</h2>
       <ul class="plain">
@@ -118,8 +121,8 @@
           far that doubt could move the top numbers.</li>
         <li>Only combat, spell casts, deaths, zone changes and who-owns-which-pet lines go in the master log. Chat
           never does.</li>
-        <li>The Windows version of Forge adds a zoomable timeline, damage and healing comparisons, and an audit of what
-          each log saw and missed.</li>
+        <li>After a merge, the coverage timeline shows when each log was recording and what it missed, and Fights shows
+          each stretch of combat and what each log saw and missed. The Windows version of Forge adds zoom and an audit.</li>
       </ul>
     </section>
   </main>

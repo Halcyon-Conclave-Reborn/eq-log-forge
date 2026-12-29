@@ -420,6 +420,7 @@
     $('step-result').hidden = true;
     $('saved').hidden = true;
     window.ForgeViews?.timeline?.clear();
+    window.ForgeViews?.fights?.clear();
   }
 
   function metric(label, value) {
@@ -449,6 +450,7 @@
     $('step-result').hidden = false;
     $('step-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     window.ForgeViews?.timeline?.show(call);
+    window.ForgeViews?.fights?.show(call, r);
   }
 
   async function download() {

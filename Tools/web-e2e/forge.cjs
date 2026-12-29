@@ -5,7 +5,8 @@
 // Each case adds its renamed logs, then the rest plus a broken zip (which must be named in an error while the rest
 // load), answers "Whose log is …?" with the suggested name, picks the reference character and its newest raid, merges,
 // and downloads the master log. The command-line Forge merges the same files over the same times (renamed logs are
-// copied to eqlog_<Character>_<server>.txt for it) and the two files must be identical.
+// copied to eqlog_<Character>_<server>.txt for it) and the two files must be identical. After the merge the Fights view
+// must list fights and show damage rows for the one with the most combat (fights.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -168,6 +169,25 @@ function native(c, start, end, folder) {
     await page.screenshot({ path: path.join(folder, 'timeline.png'), clip: shot });
     await page.mouse.move(0, 0);
     await page.screenshot({ path: path.join(folder, 'result.png'), fullPage: true });
+
+    // Fights: listed after the merge, and choosing the one with the most combat shows its damage by actor.
+    const fights = page.locator('#fights .fight-row:not(.whole)');
+    await fights.first().waitFor({ timeout: 120000 }).catch(() => {});
+    r.fights = await fights.count();
+    if (r.fights === 0) problems.push(`${c.name}: no fights listed`);
+    else {
+      const biggest = await fights.evaluateAll((rows) => {
+        const row = rows.reduce((a, b) => Number(b.dataset.events) > Number(a.dataset.events) ? b : a);
+        return { start: row.dataset.start, end: row.dataset.end, events: Number(row.dataset.events) };
+      });
+      const range = `[data-start="${biggest.start}"][data-end="${biggest.end}"]`;
+      await page.click(`#fights .fight-row${range}`);
+      const actors = page.locator(`#fights .fight-detail${range} .amounts tbody tr`);
+      await actors.first().waitFor({ timeout: 120000 }).catch(() => {});
+      r.biggestFight = { events: biggest.events, actors: await actors.count() };
+      if (r.biggestFight.actors === 0) problems.push(`${c.name}: the biggest fight shows no damage rows`);
+      await page.locator('#fights').screenshot({ path: path.join(folder, 'fights.png') });
+    }
 
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
     const saved = path.join(folder, download.suggestedFilename());

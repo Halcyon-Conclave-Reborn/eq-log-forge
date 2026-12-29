@@ -66,7 +66,12 @@ const commands = {
   timeline: ({ bins }) => JSON.parse(bridge.Timeline(bins)),
   timelineDetail: ({ name, start, end }) => bridge.TimelineDetail(name, start, end),
   summary: () => bridge.Summary(),
-  export: () => bridge.Export()
+  export: () => bridge.Export(),
+  // The Fights view (fights.js).
+  fights: () => JSON.parse(bridge.Fights()),
+  fight: ({ start, end }) => JSON.parse(bridge.Fight(start, end)),
+  whatDiffered: ({ query }) => JSON.parse(bridge.WhatDiffered(JSON.stringify(query))),
+  whatDifferedEvent: ({ query, index }) => JSON.parse(bridge.WhatDifferedEvent(JSON.stringify(query), index))
 };
 
 self.onmessage = ({ data: { id, command, ...args } }) => {
