@@ -27,7 +27,7 @@
     <p id="engine" class="notice">Starting the merge engine…</p>
 
     <section class="card" id="step-logs">
-      <h2><span class="num">1</span> Add the logs</h2>
+      <h2><span class="badge">1</span> Add the logs</h2>
       <div class="actions">
         <button type="button" id="add-files" class="primary">Add log files</button>
         <button type="button" id="add-folder">Add a folder</button>
@@ -50,7 +50,7 @@
     <p id="status" class="notice" role="status" hidden></p>
 
     <section class="card" id="step-raid" hidden>
-      <h2><span class="num">2</span> Choose the raid</h2>
+      <h2><span class="badge">2</span> Choose the raid</h2>
       <label class="field inline">Whose clock
         <select id="reference"></select>
       </label>
@@ -69,7 +69,7 @@
     </section>
 
     <section class="card" id="step-result" hidden>
-      <h2><span class="num">3</span> Master log</h2>
+      <h2><span class="badge">3</span> Master log</h2>
       <div id="cards" class="cards"></div>
       <p id="result-status" class="hint"></p>
       <div class="actions">
@@ -96,7 +96,7 @@
         <summary>Zone changes written to the master log</summary>
         <div class="scroll">
           <table class="grid" id="zones">
-            <thead><tr><th>Time</th><th>Zone</th><th>Agreed by</th></tr></thead>
+            <thead><tr><th class="num">Time</th><th>Zone</th><th>Agreed by</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
