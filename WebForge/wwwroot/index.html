@@ -11,6 +11,7 @@
   <title>EQ Log Forge</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <script src="timeline.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -84,6 +85,7 @@
           <code>eqlog_Raidmaster_…</code> file. It opens like one more player's log, the "Raidmaster".</li>
         <li>Post the copied summary next to the parse, so people know how it was built.</li>
       </ol>
+      <div id="timeline" class="timeline" hidden></div>
 
       <h3>Clocks</h3>
       <div class="scroll">
@@ -116,7 +118,8 @@
           far that doubt could move the top numbers.</li>
         <li>Only combat, spell casts, deaths, zone changes and who-owns-which-pet lines go in the master log. Chat
           never does.</li>
-        <li>The Windows version of Forge adds a timeline and views of what each log saw and missed.</li>
+        <li>The Windows version of Forge adds a zoomable timeline, damage and healing comparisons, and an audit of what
+          each log saw and missed.</li>
       </ul>
     </section>
   </main>

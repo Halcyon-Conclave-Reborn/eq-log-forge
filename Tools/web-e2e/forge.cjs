@@ -131,6 +131,42 @@ function native(c, start, end, folder) {
     r.cards = await page.locator('#cards .metric').evaluateAll((cards) => cards.map((card) => card.innerText.replace(/\s+/g, ' ')));
     r.clocks = await page.locator('#clocks tbody tr').evaluateAll((rows) => rows.map((row) => row.innerText.replace(/\s+/g, ' ').trim()));
     r.status = await page.locator('#result-status').innerText();
+
+    // The coverage timeline: one row per log that lined up, and dragging across it picks a time range.
+    t = Date.now();
+    await page.waitForSelector('#timeline .tl-row', { timeout: 120000 });
+    r.timelineSeconds = (Date.now() - t) / 1000;
+    const aligned = await page.locator('#clocks tbody tr').evaluateAll((rows) => rows
+      .filter((row) => row.cells[1].innerText.trim() !== 'not lined up').map((row) => row.cells[0].innerText.trim()).sort());
+    r.timelineRows = await page.locator('#timeline .tl-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-name')).sort());
+    if (JSON.stringify(r.timelineRows) !== JSON.stringify(aligned)) {
+      problems.push(`${c.name}: the timeline has rows for ${r.timelineRows.join(', ')}, but ${aligned.join(', ')} lined up`);
+    }
+    const chart = page.locator('#timeline .tl-body');
+    await page.evaluate(() => document.getElementById('timeline').scrollIntoView({ block: 'start' }));
+    const box = await chart.boundingBox();
+    const picked = page.evaluate(() => new Promise((resolve) =>
+      document.addEventListener('forge:select-range', (e) => resolve(e.detail), { once: true })));
+    await page.mouse.move(box.x + box.width * 0.45, box.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.7, box.y + 8, { steps: 5 });
+    await page.mouse.up();
+    r.timelinePick = await picked;
+    if (!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(r.timelinePick.start) || !(r.timelinePick.start < r.timelinePick.end)) {
+      problems.push(`${c.name}: dragging across the timeline picked ${JSON.stringify(r.timelinePick)}`);
+    }
+    await page.mouse.move(box.x + box.width * 0.6, box.y + Math.min(box.height - 6, 40));
+    await page.waitForTimeout(400);
+    // The hover text is fixed to the window, so the picture takes in both it and the timeline.
+    const shot = await page.evaluate(() => {
+      const boxes = ['#timeline', '#timeline .tl-tip'].map((s) => document.querySelector(s))
+        .filter((e) => e && !e.hidden).map((e) => e.getBoundingClientRect());
+      const left = Math.max(0, Math.min(...boxes.map((b) => b.left))), top = Math.max(0, Math.min(...boxes.map((b) => b.top)));
+      return { x: left, y: top, width: Math.min(innerWidth, Math.max(...boxes.map((b) => b.right))) - left,
+        height: Math.min(innerHeight, Math.max(...boxes.map((b) => b.bottom))) - top };
+    });
+    await page.screenshot({ path: path.join(folder, 'timeline.png'), clip: shot });
+    await page.mouse.move(0, 0);
     await page.screenshot({ path: path.join(folder, 'result.png'), fullPage: true });
 
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
