@@ -1,0 +1,51 @@
+name: Test and publish the web Forge
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Whole runs queue in push order, so an older commit never publishes over a newer one. Pull requests get their own
+# group and can't cancel a waiting publish.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test Tests -c Release
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      # Emscripten, for the ahead-of-time compile and for reading files in place (see WebForge/Forge.Web.csproj).
+      - run: dotnet workload install wasm-tools
+      - run: dotnet publish WebForge -c Release -o publish
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: publish/wwwroot
+      - id: deployment
+        uses: actions/deploy-pages@v5

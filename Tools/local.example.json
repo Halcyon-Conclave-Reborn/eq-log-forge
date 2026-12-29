@@ -1,0 +1,24 @@
+{
+  "logs": "C:\\path\\to\\EverQuest\\Logs",
+  "parity": {
+    "logs": ["eqlog_*.txt", "C:\\path\\to\\renamed-raid.txt"],
+    "identity": { "C:\\path\\to\\renamed-raid.txt": "Quillon,teek" }
+  },
+  "e2e": {
+    "raid": { "log": "eqlog_Orlen_teek.txt", "boxed": "eqlog_Maelis_teek.txt", "day": "Dec 17", "time": "20:00" },
+    "live": { "log": "eqlog_Brenna_teek.txt", "day": "Jun 17", "time": "20:00" },
+    "picker": [["eqlog_Brenna_teek.txt", "eqlog_Osric_teek.txt", "eqlog_Tamsin_teek.txt"], ["eqlog_Vaultkin_teek.txt"]],
+    "folderInput": ["eqlog_Tamsin_teek.txt", "eqlog_Vaultkin_teek.txt"],
+    "renamed": { "file": "C:\\path\\to\\renamed-raid.txt", "identity": "quillon" }
+  },
+  "webForge": {
+    "cases": [
+      { "name": "Clip zip", "reference": "Orlen", "startOver": true,
+        "files": ["C:\\path\\to\\eqlog_Orlen+Maelis_teek_raid_2026-12-17_1536.zip"] },
+      { "name": "Three logs, one renamed", "reference": "Orlen", "cancel": true,
+        "files": ["C:\\path\\to\\EverQuest\\Logs\\eqlog_Orlen_teek.txt", "C:\\path\\to\\renamed-raid.txt",
+          "C:\\path\\to\\eqlog_Durn_teek-selected.txt"],
+        "identities": { "renamed-raid.txt": { "character": "Quillon", "server": "teek" } } }
+    ]
+  }
+}

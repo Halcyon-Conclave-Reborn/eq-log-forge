@@ -1,0 +1,115 @@
+using System.Globalization;
+using System.IO.Compression;
+
+namespace Forge.Tests;
+
+[TestClass]
+public sealed class RaidClipTests
+{
+    private readonly string folder = Directory.CreateTempSubdirectory("forge-clip-").FullName;
+    private static readonly DateTime Start = new(2026, 12, 27, 19, 0, 0);
+
+    [TestCleanup]
+    public void Clean() => Directory.Delete(folder, true);
+
+    private static string Line(int seconds, string action) =>
+        Start.AddSeconds(seconds).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + action;
+
+    [TestMethod]
+    public void ClipKeepsRaidCombatVerbatimAndLeavesEveryKindOfChatBehind()
+    {
+        string[] kept =
+        [
+            Line(-3600, "You have entered Plane of Hate."),
+            Line(-5, "Bob invites you to join a raid.  Would you like to join?  If you have a mercenary, it will automatically be suspended."),
+            Line(0, "You have joined the raid."),
+            Line(2, "You hit a giant for 505 points of damage. (Critical)"),
+            Line(3, "Bob hits a giant for 77 points of damage."),
+            Line(4, "Cleric begins casting Complete Heal."),
+            Line(5, "Cleric healed you for 9000 hit points by Complete Heal."),
+            Line(6, "LOADING, PLEASE WAIT..."),
+            Line(7, "Fennix says, 'My leader is Aria.'"),
+            Line(9, "You have entered Plane of Fear."),
+            Line(10, "Returning to Bind Location. Please wait..."),
+            Line(600, "You were removed from the raid.")
+        ];
+        string[] dropped =
+        [
+            Line(-1200, "You hit a rat for 1 points of damage."),
+            Line(1, "Bob tells you, 'secret one'"),
+            Line(1, "Bob tells the raid,  'You hit a giant for 505 points of damage.'"),
+            Line(1, "Bob tells the group, 'You have joined the raid.'"),
+            Line(1, "You say, 'secret two'"),
+            Line(1, "Bob tells General:1, 'secret three'"),
+            Line(1, "Bob says out of character, 'secret four'"),
+            Line(1, "Bob tells the guild, 'secret five'"),
+            Line(1, "You told Bob, 'secret six'"),
+            Line(1, "Bob auctions, 'WTS secret seven'"),
+            Line(1, "Bob says, 'My leader is Aria, secret eight'"),
+            // The game marks /em text with a leading ":" (":~ " since November 2026), so an emote never passes.
+            Line(1, ":~ Bob secret nine says, 'My leader is Aria.'"),
+            Line(1, ":Bob secret ten died."),
+            Line(1, ":~ Bob invites you to join a raid. Would you like to join? secret eleven"),
+            Line(1, "Your faction standing with Secret Society got better."),
+            Line(2000, "You hit a giant for 999 points of damage.")
+        ];
+        var path = Path.Combine(folder, "eqlog_Aria_teek.txt");
+        File.WriteAllLines(path, kept.Concat(dropped).OrderBy(line => line[..26]));
+        var source = LogReader.Discover([path]).Single();
+
+        var clip = RaidClip.Write(source, Start, Start.AddSeconds(600), folder);
+
+        Assert.AreEqual(Path.Combine(folder, "eqlog_Aria_teek_raid_2026-12-27_1900.zip"), clip.Path);
+        Assert.AreEqual(kept.Length - 1, clip.Kept);
+        using (var zip = ZipFile.OpenRead(clip.Path))
+        {
+            var entry = zip.Entries.Single();
+            using var reader = new StreamReader(entry.Open());
+            CollectionAssert.AreEqual(kept, reader.ReadToEnd().Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
+        }
+        // The archive is recognized by name and its raid is found again.
+        var shared = LogReader.Discover([clip.Path]).Single();
+        Assert.AreEqual(("Aria", "teek"), (shared.Character, shared.Server));
+        var session = SessionFinder.Find(shared).Single();
+        Assert.IsTrue(session.Joined && session.Left);
+        Assert.AreEqual(Start, session.Start);
+
+        var again = RaidClip.Write(source, Start, Start.AddSeconds(600), folder);
+        Assert.AreEqual(Path.Combine(folder, "eqlog_Aria_teek_raid_2026-12-27_1900 (2).zip"), again.Path);
+        Assert.AreEqual(2, Directory.EnumerateFiles(folder, "*.zip").Count());
+    }
+
+    [TestMethod]
+    public void BoxedCharactersShareOneArchiveWithAFilePerCharacter()
+    {
+        LogSource Log(string name, params string[] lines)
+        {
+            var path = Path.Combine(folder, $"eqlog_{name}_teek.txt");
+            File.WriteAllLines(path, lines);
+            return LogReader.Discover([path]).Single();
+        }
+        var aria = Log("Aria", Line(-300, "You hit a rat for 1 points of damage."), Line(0, "You have joined the raid."),
+            Line(5, "You hit a giant for 505 points of damage."));
+        var borin = Log("Borin", Line(5, "Aria hits a giant for 505 points of damage."), Line(6, "You slash a giant for 33 points of damage."));
+        var parts = new[] { RaidClip.Collect(aria, Start, Start.AddMinutes(1)), RaidClip.Collect(borin, Start, Start.AddMinutes(1)) };
+        // The lead-in rat is kept for context but is not combat during the raid.
+        Assert.AreEqual((3, 1, 2), (parts[0].Kept, parts[0].Combat, parts[1].Combat));
+
+        var clip = RaidClip.Save(parts, folder);
+
+        Assert.AreEqual("eqlog_Aria+Borin_teek_raid_2026-12-27_1900.zip", Path.GetFileName(clip.Path));
+        var shared = LogReader.Discover([clip.Path]);
+        CollectionAssert.AreEqual(new[] { ("Aria", "teek"), ("Borin", "teek") }, shared.Select(s => (s.Character, s.Server)).ToArray());
+        Assert.AreEqual(2, Raid.Build(shared, "Aria", Start, Start.AddMinutes(1)).Observers);
+    }
+
+    [TestMethod]
+    public void EmptyWindowWritesNothing()
+    {
+        var path = Path.Combine(folder, "eqlog_Aria_teek.txt");
+        File.WriteAllLines(path, [Line(0, "Bob tells you, 'hi'")]);
+        var source = LogReader.Discover([path]).Single();
+        Assert.ThrowsExactly<InvalidDataException>(() => RaidClip.Write(source, Start, Start.AddMinutes(1), folder));
+        Assert.AreEqual(1, Directory.EnumerateFiles(folder).Count());
+    }
+}

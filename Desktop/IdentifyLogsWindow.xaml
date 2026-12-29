@@ -1,0 +1,29 @@
+<Window x:Class="Forge.IdentifyLogsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Identify logs   /   EQ Log Forge" Width="690" MinWidth="550" SizeToContent="Height"
+        MaxHeight="600" WindowStartupLocation="CenterOwner" Background="#0B1522"
+        Foreground="#E7F1FF" FontFamily="Segoe UI" FontSize="13">
+  <Grid Margin="20">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <StackPanel>
+      <TextBlock Text="Who recorded these logs?" FontSize="21" FontWeight="SemiBold"/>
+      <TextBlock Margin="0,6,0,15" TextWrapping="Wrap" Foreground="{StaticResource Muted}"
+                 Text="Confirm or correct each suggestion. Use the character whose actions appear as “You” or “Your”. Leave the original files as they are. Uncheck a file to skip it."/>
+    </StackPanel>
+    <DockPanel Grid.Row="1" Margin="0,0,0,10">
+      <TextBlock Text="Server short name   " VerticalAlignment="Center"/>
+      <TextBox x:Name="server" Width="135" MaxLength="32" HorizontalAlignment="Left"/>
+    </DockPanel>
+    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" MaxHeight="315">
+      <StackPanel x:Name="rows"/>
+    </ScrollViewer>
+    <TextBlock Grid.Row="3" x:Name="message" TextWrapping="Wrap" Foreground="#FFCB80" Margin="0,10,0,0"/>
+    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button Content="Cancel" IsCancel="True"/>
+      <Button Content="Import logs" Background="{StaticResource Mint}" Foreground="#062F2A" IsDefault="True" Click="ImportClick"/>
+    </StackPanel>
+  </Grid>
+</Window>

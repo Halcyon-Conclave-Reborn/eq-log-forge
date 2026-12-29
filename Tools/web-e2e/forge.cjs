@@ -1,0 +1,165 @@
+// End-to-end check of the web Forge in headless Edge against the command-line Forge, on real logs.
+// node Tools/web-e2e/forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]
+//   SITE_FOLDER: the published wwwroot (dotnet publish WebForge -o X  ->  X/wwwroot)
+//   CONFIG: defaults to Tools/local.json; uses its "webForge" section (see Tools/local.example.json).
+// Each case adds its renamed logs, then the rest plus a broken zip (which must be named in an error while the rest
+// load), answers "Whose log is …?" with the suggested name, picks the reference character and its newest raid, merges,
+// and downloads the master log. The command-line Forge merges the same files over the same times (renamed logs are
+// copied to eqlog_<Character>_<server>.txt for it) and the two files must be identical.
+const { chromium } = require('playwright-core');
+const { execFileSync } = require('child_process');
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
+if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
+const { cases } = JSON.parse(fs.readFileSync(configPath, 'utf8')).webForge;
+const root = path.join(__dirname, '..', '..');
+const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
+const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.wasm': 'application/wasm', '.json': 'application/json' };
+
+function native(c, start, end, folder) {
+  const inputs = path.join(folder, 'native-input');
+  fs.mkdirSync(inputs, { recursive: true });
+  const files = c.files.map((file) => {
+    const who = c.identities?.[path.basename(file)];
+    if (!who) return file;
+    const copy = path.join(inputs, `eqlog_${who.character}_${who.server}.txt`);
+    fs.copyFileSync(file, copy);
+    return copy;
+  });
+  const target = path.join(folder, 'native');
+  fs.rmSync(target, { recursive: true, force: true });
+  const text = execFileSync(dotnet, [cli, c.reference, start, end, target, ...files], { encoding: 'utf8' });
+  const master = fs.readdirSync(target).find((name) => name.endsWith('.txt'));
+  return { text: text.trim().split(/\r?\n/), bytes: fs.readFileSync(path.join(target, master)), name: master };
+}
+
+(async () => {
+  fs.mkdirSync(out, { recursive: true });
+  const server = http.createServer((req, res) => {
+    let file = path.join(site, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+    if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+    if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] ?? 'application/octet-stream' });
+    res.end(fs.readFileSync(file));
+  }).listen(0);
+  const base = `http://localhost:${server.address().port}/`;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const results = {};
+  const problems = [];
+
+  for (const c of cases) {
+    const folder = path.join(out, c.name.replace(/\W+/g, '-'));
+    fs.mkdirSync(folder, { recursive: true });
+    const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1100, height: 1000 } });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+    const page = await context.newPage();
+    page.on('pageerror', (e) => problems.push(`${c.name}: page error ${e.message}`));
+    page.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) problems.push(`${c.name}: ${m.text()}`); });
+    const r = { name: c.name };
+    const idle = () => page.waitForFunction(() => !document.body.classList.contains('busy'), null, { timeout: 600000 });
+    let t = Date.now();
+    await page.goto(base);
+    await page.waitForSelector('#engine', { state: 'hidden', timeout: 120000 });
+    r.engineSeconds = (Date.now() - t) / 1000;
+
+    t = Date.now();
+    const broken = path.join(folder, 'broken.zip');
+    fs.writeFileSync(broken, 'not a zip');
+    // Renamed logs go in first, on their own, so their guess has to come from the logs added after them.
+    const renamed = c.files.filter((file) => c.identities?.[path.basename(file)]);
+    if (renamed.length) {
+      await page.setInputFiles('#pick-files', renamed);
+      await idle();
+    }
+    await page.setInputFiles('#pick-files', [...c.files.filter((file) => !renamed.includes(file)), broken]);
+    await idle();
+    r.addSeconds = (Date.now() - t) / 1000;
+    r.addStatus = await page.locator('#status').innerText();
+    if (!r.addStatus.includes("Couldn't read broken.zip")) problems.push(`${c.name}: no error for broken.zip`);
+    r.hints = [];
+    for (const [file, who] of Object.entries(c.identities ?? {})) {
+      const row = page.locator('.source.unknown').filter({ hasText: file });
+      r.hints.push(await row.locator('.identity p').innerText());
+      const suggested = await row.locator('.identity input').first().inputValue();
+      if (suggested !== who.character) problems.push(`${c.name}: suggested ${suggested || 'nobody'} for ${file}, expected ${who.character}`);
+      await row.locator('.identity input').first().fill(who.character);
+      await row.locator('.identity input').nth(1).fill(who.server);
+      await row.locator('button[type=submit]').click();
+      await idle();
+    }
+    r.sources = await page.locator('#sources .source').evaluateAll((rows) => rows.map((row) => row.innerText.replace(/\s+/g, ' ').trim()));
+    await page.selectOption('#reference', c.reference);
+    await idle();
+    r.sessions = (await page.locator('#sessions .title').allTextContents()).slice(0, 3);
+    const start = await page.inputValue('#start');
+    const end = await page.inputValue('#end');
+    r.window = `${start} – ${end}`;
+
+    if (c.cancel) {
+      // Cancel part-way through a merge, then again while the engine restarts: the page must end up with the same files
+      // and answers, unlocked.
+      await page.click('#build');
+      await page.waitForSelector('#working', { state: 'visible' });
+      await page.waitForTimeout(1500);
+      const during = await page.evaluate(async () => {
+        document.getElementById('cancel').click();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const text = document.querySelector('#working span').textContent;
+        document.getElementById('cancel').click();
+        return text;
+      });
+      if (during !== 'Restarting…') problems.push(`${c.name}: the second Cancel came during "${during}", not the restart`);
+      await idle();
+      r.afterCancel = { status: await page.locator('#status').innerText(), sources: await page.locator('#sources .source').count(),
+        unknown: await page.locator('.source.unknown').count(), window: `${await page.inputValue('#start')} – ${await page.inputValue('#end')}` };
+      if (r.afterCancel.sources !== r.sources.length || r.afterCancel.unknown !== 0) {
+        problems.push(`${c.name}: after cancelling twice the page lists ${r.afterCancel.sources} logs (${r.afterCancel.unknown} unanswered)`);
+      }
+    }
+
+    t = Date.now();
+    await page.click('#build');
+    await page.waitForSelector('#step-result', { state: 'visible', timeout: 600000 });
+    await idle();
+    r.mergeSeconds = (Date.now() - t) / 1000;
+    r.cards = await page.locator('#cards .metric').evaluateAll((cards) => cards.map((card) => card.innerText.replace(/\s+/g, ' ')));
+    r.clocks = await page.locator('#clocks tbody tr').evaluateAll((rows) => rows.map((row) => row.innerText.replace(/\s+/g, ' ').trim()));
+    r.status = await page.locator('#result-status').innerText();
+    await page.screenshot({ path: path.join(folder, 'result.png'), fullPage: true });
+
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
+    const saved = path.join(folder, download.suggestedFilename());
+    await download.saveAs(saved);
+    await idle();
+    r.saved = await page.locator('#saved').innerText();
+    await page.click('#copy-summary');
+    r.clipboard = (await page.evaluate(() => navigator.clipboard.readText())).split('\n')[0];
+
+    const expected = native(c, start, end, folder);
+    const web = fs.readFileSync(saved);
+    r.native = expected.text.slice(0, -1);
+    r.sameName = expected.name === download.suggestedFilename();
+    r.identical = web.equals(expected.bytes);
+    r.bytes = web.length;
+    if (!r.identical || !r.sameName) problems.push(`${c.name}: web master log differs from the command-line Forge`);
+
+    if (c.startOver) {
+      await page.click('#start-over');
+      await idle();
+      r.startOver = { sources: await page.locator('#sources li').count(), raidStep: await page.locator('#step-raid').isVisible(),
+        result: await page.locator('#step-result').isVisible(), button: await page.locator('#add-files').innerText() };
+    }
+    results[c.name] = r;
+    await context.close();
+  }
+  await browser.close();
+  server.close();
+  console.log(JSON.stringify({ results, problems }, null, 2));
+  process.exitCode = problems.length ? 1 : 0;
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -1,0 +1,132 @@
+using System.IO.Compression;
+
+namespace Forge;
+
+public sealed record ClipResult(string Path, IReadOnlyList<ClipPart> Parts)
+{
+    public int Kept => Parts.Sum(p => p.Kept);
+}
+
+// One character's shareable lines for one raid, held in memory until they are zipped.
+public sealed class ClipPart
+{
+    internal ClipPart(LogSource source, DateTime start, string entry, byte[] text, int kept, int scanned, int combat,
+        DateTime first, DateTime last)
+    {
+        Source = source;
+        Start = start;
+        Entry = entry;
+        Text = text;
+        Kept = kept;
+        Scanned = scanned;
+        Combat = combat;
+        First = first;
+        Last = last;
+    }
+
+    public LogSource Source { get; }
+    public DateTime Start { get; }
+    // The file name inside the archive. Forge reads the character and server from it.
+    public string Entry { get; }
+    internal byte[] Text { get; }
+    public int Kept { get; }
+    public int Scanned { get; }
+    // Recognized combat lines between the raid's start and end, without the lead-in and tail.
+    public int Combat { get; }
+    public DateTime First { get; }
+    public DateTime Last { get; }
+}
+
+// Copies one raid from character logs into a small archive for sharing. This is an allowlist: a line is kept
+// only when Forge recognizes it as combat, a cast, an observer status, a zone change, a raid notice or a pet naming
+// its owner ("Fennix says, 'My leader is Orlen.'", exactly that sentence, which EQLogParser uses to assign the pet).
+// Tells, says, /em emotes (which the game starts with ":"), guild, group, raid and channel chat are never copied.
+// Kept lines are byte-for-byte the original text.
+public static class RaidClip
+{
+    public static readonly TimeSpan Lead = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan Tail = TimeSpan.FromMinutes(5);
+
+    public static string Name(LogSource source, DateTime start) =>
+        $"eqlog_{source.Character}_{source.Server}_raid_{start:yyyy-MM-dd_HHmm}";
+
+    public static ClipResult Write(LogSource source, DateTime start, DateTime end, string folder,
+        CancellationToken token = default) => Save([Collect(source, start, end, token)], folder);
+
+    public static ClipPart Collect(LogSource source, DateTime start, DateTime end, CancellationToken token = default)
+    {
+        if (source.NeedsIdentity) throw new ArgumentException("Choose the character who recorded this log first.");
+        if (end < start) throw new ArgumentException("The raid ends before it starts.");
+        var from = start - Lead;
+        var to = end + Tail;
+        int kept = 0, scanned = 0, combat = 0;
+        DateTime first = default, last = default;
+        using var buffer = new MemoryStream();
+        using (var writer = new StreamWriter(buffer, LogReader.LegacyEncoding, leaveOpen: true) { NewLine = "\r\n" })
+        {
+            // The last zone entered before the raid tells the parser where the raid began.
+            string? zone = null, loading = null;
+            LogReader.ScanLines(source, token, (time, number, line, action) =>
+            {
+                if (time < from)
+                {
+                    if (action.StartsWith("You have entered ", StringComparison.Ordinal) &&
+                        EqParser.Parse(time, number, source.Character, action.ToString()) is { Kind: EventKind.Zone })
+                        (zone, loading) = (line.ToString(), null);
+                    else if (action.Equals("LOADING, PLEASE WAIT...", StringComparison.OrdinalIgnoreCase))
+                        loading = line.ToString();
+                    return;
+                }
+                if (time > to) return;
+                scanned++;
+                var parsed = EqParser.Parse(time, number, source.Character, action.ToString());
+                if (parsed == null && !SessionFinder.IsRaidNotice(action, source.Character)) return;
+                if (parsed is { IsCombat: true } && time >= start && time <= end) combat++;
+                if (kept == 0)
+                {
+                    if (zone != null) writer.WriteLine(zone);
+                    if (loading != null) writer.WriteLine(loading);
+                    first = time;
+                }
+                writer.WriteLine(line);
+                kept++;
+                last = time;
+            });
+        }
+        return new(source, start, Name(source, start) + ".txt", buffer.ToArray(), kept, scanned, combat, first, last);
+    }
+
+    // One archive with a file per character. Several characters share it when one person boxes them in the same raid.
+    public static ClipResult Save(IReadOnlyList<ClipPart> parts, string folder)
+    {
+        if (parts.Count == 0) throw new ArgumentException("Nothing to save.");
+        if (parts.FirstOrDefault(p => p.Kept == 0) is { } empty)
+            throw new InvalidDataException($"No combat or raid lines for {empty.Source.Character} around that raid.");
+        if (parts.DistinctBy(p => p.Entry, StringComparer.OrdinalIgnoreCase).Count() != parts.Count)
+            throw new ArgumentException("Choose one log per character.");
+        var lead = parts[0].Source;
+        var name = parts.Count == 1
+            ? Path.GetFileNameWithoutExtension(parts[0].Entry)
+            : $"eqlog_{string.Join("+", parts.Select(p => p.Source.Character))}_{lead.Server}_raid_{parts[0].Start:yyyy-MM-dd_HHmm}";
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, name + ".zip");
+        for (var copy = 2; File.Exists(path); copy++)
+            path = Path.Combine(folder, $"{name} ({copy}).zip");
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var zip = new ZipArchive(File.Open(temp, FileMode.CreateNew, FileAccess.Write), ZipArchiveMode.Create))
+                foreach (var part in parts)
+                {
+                    using var entry = zip.CreateEntry(part.Entry, CompressionLevel.SmallestSize).Open();
+                    entry.Write(part.Text);
+                }
+            File.Move(temp, path);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+        return new(path, parts);
+    }
+}

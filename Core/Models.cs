@@ -1,0 +1,76 @@
+namespace Forge;
+
+public enum EventKind
+{
+    Damage, Heal, Defense, Death, Cast, Identity, Zone, Loading, Fear, ControlLost, FearEnd, ControlEnd,
+    Release, Resurrection, Charm, CharmEnd
+}
+
+// Time is the observer's local wall clock, never converted to the machine's timezone.
+public sealed record Observation(DateTime Time, int Line, EventKind Kind, string Actor, string Target,
+    long Amount, string Signature, string Text)
+{
+    public bool IsCombat => Kind is EventKind.Damage or EventKind.Heal or EventKind.Defense or EventKind.Death;
+    public bool Exportable => IsCombat || Kind == EventKind.Cast || (Kind == EventKind.Identity && Actor.Length > 0);
+    internal bool ActiveCombat { get; init; }
+    // Set only when one character's observations were combined from several files.
+    public string? Origin { get; init; }
+}
+
+public sealed record LogSource(string Path, string? Entry, string Character, string Server)
+{
+    public string Label => Entry is null ? System.IO.Path.GetFileName(Path) :
+        $"{System.IO.Path.GetFileName(Path)} : {System.IO.Path.GetFileName(Entry)}";
+    public bool NeedsIdentity => string.IsNullOrWhiteSpace(Character) || string.IsNullOrWhiteSpace(Server);
+
+    public bool SameFile(LogSource other) =>
+        Path.Equals(other.Path, StringComparison.OrdinalIgnoreCase) && Entry == other.Entry;
+
+    public LogSource Identify(string character, string server)
+    {
+        character = character.Trim();
+        server = server.Trim();
+        if (character.Length is < 1 or > 24 || !character.All(char.IsAsciiLetter) ||
+            character.Equals("Raidmaster", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Enter the character who recorded this log, using letters only. Raidmaster is reserved.");
+        if (server.Length is < 1 or > 32 || !server.All(char.IsAsciiLetterOrDigit))
+            throw new ArgumentException("Enter the server short name using letters and numbers only, for example teek.");
+        return this with
+        {
+            Character = char.ToUpperInvariant(character[0]) + character[1..].ToLowerInvariant(),
+            Server = server.ToLowerInvariant()
+        };
+    }
+}
+
+public sealed record Capture(LogSource Source, IReadOnlyList<Observation> Events)
+{
+    internal Observation? PriorZone { get; init; }
+    internal DateTime? FirstStamp { get; init; }
+    internal DateTime? LastStamp { get; init; }
+}
+public sealed record FileSpan(DateTime First, DateTime Last)
+{
+    public bool Contains(DateTime time) => time >= First && time <= Last;
+}
+public sealed record Alignment(string Character, int? Offset, int Evidence, string Reason);
+public sealed record Witness(string Character, Observation Event);
+public sealed record UnionEvent(DateTime Time, IReadOnlyList<Witness> Witnesses, bool Uncertain)
+{
+    public Observation Representative => Witnesses[0].Event;
+    public bool PossibleLag { get; internal set; }
+    // A one-second match in the direction these logs' clocks consistently lean: counted once, like Uncertain, but expected.
+    public bool LeanMatch { get; init; }
+}
+
+// Late's log stamps shared events a second after Early's in Agree one-second matches, and before it in Against.
+public sealed record ClockLean(string Early, string Late, int Agree, int Against)
+{
+    public bool Learned { get; init; }
+    public double Share => Agree + Against == 0 ? 0 : (double)Agree / (Agree + Against);
+}
+
+public sealed record Reconstruction(IReadOnlyList<Alignment> Alignments, IReadOnlyList<UnionEvent> Events)
+{
+    public IReadOnlyList<ClockLean> Leans { get; init; } = [];
+}

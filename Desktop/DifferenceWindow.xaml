@@ -1,0 +1,85 @@
+<Window x:Class="Forge.DifferenceWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="What differed?   /   EQ Log Forge" Background="#0B1522" Foreground="#E7F1FF"
+        FontFamily="Segoe UI" FontSize="13" Width="1190" Height="850" MinWidth="880" MinHeight="620"
+        WindowStartupLocation="CenterOwner">
+  <Grid Margin="18">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel>
+      <Button DockPanel.Dock="Right" IsCancel="True" Content="Close"/>
+      <TextBlock x:Name="heading" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </DockPanel>
+    <WrapPanel Grid.Row="1" Margin="0,12,0,6">
+      <TextBlock Text="Compare   " VerticalAlignment="Center"/>
+      <WrapPanel x:Name="observerChecks" VerticalAlignment="Center"
+                 ToolTip="Tick every log to compare all of them, or just two for a pairwise view."/>
+      <CheckBox x:Name="overlap" Content="Shared time span only" Margin="20,0,0,0"
+                VerticalAlignment="Center" Foreground="#E7F1FF" Click="FilterChanged"
+                ToolTip="Only times when every selected file has timestamps. A file can still have gaps."/>
+    </WrapPanel>
+    <TextBlock Grid.Row="2" x:Name="span" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
+    <Border Grid.Row="3" CornerRadius="7" Background="#17293D" Margin="0,10" Padding="12,9">
+      <StackPanel>
+        <TextBlock x:Name="totals" TextWrapping="Wrap" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Mint}"/>
+        <TextBlock x:Name="groups" TextWrapping="Wrap" Margin="0,5,0,0"/>
+      </StackPanel>
+    </Border>
+    <WrapPanel Grid.Row="4" Margin="0,0,0,9">
+      <ComboBox x:Name="direction" Width="180" Padding="5" SelectionChanged="FilterChanged"/>
+      <TextBlock Text="    Search    " VerticalAlignment="Center"/>
+      <TextBox x:Name="query" Width="180" TextChanged="FilterChanged" ToolTip="Filter by target, spell, amount or context"/>
+      <TextBlock x:Name="filtered" VerticalAlignment="Center" Margin="12,0,0,0"/>
+    </WrapPanel>
+    <Border Grid.Row="5" Background="#142234" CornerRadius="7" Padding="9,6" Margin="0,0,0,8">
+      <DockPanel>
+        <DockPanel DockPanel.Dock="Top">
+          <Button DockPanel.Dock="Right" Content="Clear focus" Padding="9,4" Click="ClearFocus" x:Name="clearFocus" IsEnabled="False"/>
+          <Button DockPanel.Dock="Right" Content="Hide summary" Padding="9,4" Click="ToggleSummary" x:Name="toggleSummary"/>
+          <TextBlock Text="By context" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
+          <TextBlock Text="    Select a row or a time bar to inspect events. Share is within each group; an event several logs missed appears under each."
+                     Foreground="{StaticResource Muted}" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap"/>
+        </DockPanel>
+        <Grid x:Name="summaryPanel" Margin="0,6,0,0">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Grid x:Name="summaryHeader" Margin="0,0,17,2" TextBlock.Foreground="{StaticResource Muted}" TextBlock.FontSize="11">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="140"/><ColumnDefinition Width="180"/><ColumnDefinition Width="62"/>
+              <ColumnDefinition Width="93"/><ColumnDefinition Width="60"/><ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="GROUP" Margin="6,0"/>
+            <TextBlock Grid.Column="1" Text="CONTEXT"/>
+            <TextBlock Grid.Column="2" Text="EVENTS"/>
+            <TextBlock Grid.Column="3" x:Name="amountLabel"/>
+            <TextBlock Grid.Column="4" Text="SHARE"/>
+            <Grid Grid.Column="5">
+              <TextBlock x:Name="axisStart" HorizontalAlignment="Left"/>
+              <TextBlock x:Name="axisMiddle" HorizontalAlignment="Center"/>
+              <TextBlock x:Name="axisEnd" HorizontalAlignment="Right"/>
+            </Grid>
+          </Grid>
+          <ScrollViewer Grid.Row="1" x:Name="contextScroller" VerticalScrollBarVisibility="Visible" MaxHeight="150">
+            <StackPanel x:Name="contextRows"/>
+          </ScrollViewer>
+        </Grid>
+      </DockPanel>
+    </Border>
+    <DataGrid x:Name="events" Grid.Row="6" SelectionChanged="ShowEvidence" EnableRowVirtualization="True">
+      <DataGrid.Columns>
+        <DataGridTextColumn Header="Aligned" Binding="{Binding Time, StringFormat=HH:mm:ss}" Width="82"/>
+        <DataGridTextColumn Header="Seen by" Binding="{Binding SeenBy}" Width="125"/>
+        <DataGridTextColumn Header="Amount" Binding="{Binding Amount, StringFormat=N0}" Width="90"/>
+        <DataGridTextColumn Header="Normalized event" Binding="{Binding Action}" Width="*" MinWidth="215"/>
+        <DataGridTextColumn Header="Match" Binding="{Binding Match}" Width="95"/>
+        <DataGridTextColumn Header="Context" Binding="{Binding Context}" Width="210"/>
+      </DataGrid.Columns>
+    </DataGrid>
+    <TextBox x:Name="evidence" Grid.Row="7" Margin="0,9,0,6" Height="98" VerticalScrollBarVisibility="Auto"
+             IsReadOnly="True" TextWrapping="Wrap"/>
+    <TextBlock Grid.Row="8" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+               Text="✓ seen  ·  ✗ missed while that file was running, with what that log shows at the time  ·  no file: outside that log's time span. Only and missed refer to the ticked logs. Context is not proof of cause. ±1s matches count once (Range shows the total if they were two hits); clock lean matches are one-second matches in the direction these logs' clocks consistently lean; possible lag rows remain separate."/>
+  </Grid>
+</Window>

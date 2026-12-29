@@ -1,0 +1,78 @@
+// Runs the Forge engine (.NET, ForgeWeb.Bridge) off the page's thread so the page stays responsive while it works.
+// Chosen files are mounted read-only with WORKERFS: .NET reads them in place, so big logs aren't copied into memory.
+import { dotnet } from './_framework/dotnet.js';
+
+let bridge = null;
+let FS = null;
+let mounts = 0;
+const folders = new Map(); // mounted file path -> its mount folder
+
+try {
+  const runtime = await dotnet.create();
+  runtime.setModuleImports('forge', { progress: (text) => self.postMessage({ progress: text }) });
+  bridge = (await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName)).ForgeWeb.Bridge;
+  FS = runtime.Module.FS;
+  if (!FS?.filesystems?.WORKERFS) throw new Error('This build cannot read files in place.');
+  self.postMessage({ ready: true });
+} catch (error) {
+  self.postMessage({ ready: false, error: String(error?.message ?? error) });
+}
+
+function mount(file) {
+  const folder = `/in/${++mounts}`;
+  FS.mkdirTree(folder);
+  FS.mount(FS.filesystems.WORKERFS, { files: [file] }, folder);
+  const path = `${folder}/${file.name}`;
+  folders.set(path, folder);
+  return path;
+}
+
+function unmount(path) {
+  const folder = folders.get(path);
+  if (!folder) return;
+  folders.delete(path);
+  FS.unmount(folder);
+  FS.rmdir(folder);
+}
+
+const commands = {
+  // files: File[] -> [{ name, path, found, error }] plus the full list of logs. Each file is added on its own, so one
+  // that can't be read (a broken zip, say) is left out and the rest still load.
+  add({ files }) {
+    const added = [];
+    for (const file of files) {
+      let path = null;
+      try {
+        path = mount(file);
+        const { found } = JSON.parse(bridge.Add(path));
+        if (found === 0) unmount(path);
+        added.push({ name: file.name, path, found });
+      } catch (error) {
+        if (path) unmount(path);
+        added.push({ name: file.name, path, found: 0, error: String(error?.message ?? error) });
+      }
+    }
+    return { added, sources: JSON.parse(bridge.Sources()) };
+  },
+  remove({ path }) {
+    const list = JSON.parse(bridge.Remove(path));
+    unmount(path);
+    return list;
+  },
+  identify: ({ key, character, server }) => JSON.parse(bridge.Identify(key, character, server)),
+  suggest: () => JSON.parse(bridge.Suggest()),
+  sessions: ({ reference }) => JSON.parse(bridge.Sessions(reference)),
+  build: ({ reference, start, end }) => JSON.parse(bridge.Build(reference, start, end)),
+  summary: () => bridge.Summary(),
+  export: () => bridge.Export()
+};
+
+self.onmessage = ({ data: { id, command, ...args } }) => {
+  try {
+    if (!bridge) throw new Error('The merge engine did not start.');
+    const result = commands[command](args);
+    self.postMessage({ id, result }, result instanceof Uint8Array ? [result.buffer] : []);
+  } catch (error) {
+    self.postMessage({ id, error: String(error?.message ?? error) });
+  }
+};

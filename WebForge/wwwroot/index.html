@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- The browser enforces this: the page loads only this site's own files and may not send anything anywhere.
+       The merge engine runs in worker.js, which only loads the engine's own files from this site. -->
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <meta name="description" content="Merge several raiders' EverQuest logs into one master log for EQLogParser, in your browser.">
+  <title>EQ Log Forge</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="hero">
+    <img src="favicon.svg" alt="" class="logo" width="56" height="56">
+    <div>
+      <h1>EQ Log Forge</h1>
+      <p>Merge several raiders' logs into one master log for EQLogParser, so hits your log missed still count.
+        It all runs in your browser: logs are read on your computer and never uploaded.</p>
+    </div>
+  </header>
+
+  <main>
+    <p id="engine" class="notice">Starting the merge engine…</p>
+
+    <section class="card" id="step-logs">
+      <h2><span class="num">1</span> Add the logs</h2>
+      <div class="actions">
+        <button type="button" id="add-files" class="primary">Add log files</button>
+        <button type="button" id="add-folder">Add a folder</button>
+        <button type="button" id="start-over" hidden>Start over</button>
+        <input type="file" id="pick-files" multiple accept=".txt,.log,.gz,.zip" hidden>
+        <input type="file" id="pick-folder" webkitdirectory hidden>
+      </div>
+      <div id="drop" class="drop" tabindex="-1">…or drop logs, zips or a folder here</div>
+      <p class="hint">Add the zips raiders made with <a href="https://halcyon-conclave-reborn.github.io/eq-log-clipper/">EQ Log
+        Clipper</a>, your own log, or whole logs. A folder adds the logs directly inside it. Renamed files are fine:
+        you'll be asked whose log each one is. Logs can come from different time zones.</p>
+      <ul id="sources" class="sources"></ul>
+    </section>
+
+    <div id="working" class="progress" role="status" hidden>
+      <progress></progress>
+      <span></span>
+      <button type="button" id="cancel">Cancel</button>
+    </div>
+    <p id="status" class="notice" role="status" hidden></p>
+
+    <section class="card" id="step-raid" hidden>
+      <h2><span class="num">2</span> Choose the raid</h2>
+      <label class="field inline">Whose clock
+        <select id="reference"></select>
+      </label>
+      <p class="hint">Raids are found in this character's log, and the master log uses its clock. Logs from other
+        computers are lined up to it by the moments they share, whatever their time zone.</p>
+      <ul id="sessions" class="choices"></ul>
+      <button type="button" id="more-sessions" class="link" hidden></button>
+      <p id="no-sessions" class="hint" hidden></p>
+      <div class="window">
+        <label class="field">From <input type="text" id="start" spellcheck="false" placeholder="yyyy-MM-dd HH:mm:ss"></label>
+        <label class="field">To <input type="text" id="end" spellcheck="false" placeholder="yyyy-MM-dd HH:mm:ss"></label>
+      </div>
+      <div class="actions">
+        <button type="button" id="build" class="primary">Merge the logs</button>
+      </div>
+    </section>
+
+    <section class="card" id="step-result" hidden>
+      <h2><span class="num">3</span> Master log</h2>
+      <div id="cards" class="cards"></div>
+      <p id="result-status" class="hint"></p>
+      <div class="actions">
+        <button type="button" id="download" class="primary">Download master log</button>
+        <button type="button" id="copy-summary">Copy summary for Discord</button>
+      </div>
+      <p id="saved" class="saved" hidden></p>
+      <p id="not-exportable" class="notice" hidden>A master log needs at least two logs that line up and some combat.
+        Add another raider's log of the same raid.</p>
+      <ol class="plain" id="next-steps">
+        <li>In EQLogParser choose <b>File → Open and Monitor Log File → Everything</b> and pick the downloaded
+          <code>eqlog_Raidmaster_…</code> file. It opens like one more player's log, the "Raidmaster".</li>
+        <li>Post the copied summary next to the parse, so people know how it was built.</li>
+      </ol>
+
+      <h3>Clocks</h3>
+      <div class="scroll">
+        <table class="grid" id="clocks">
+          <thead><tr><th>Log</th><th class="num">Clock shift</th><th class="num">Shared moments</th><th>How it lined up</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <details id="zones-box">
+        <summary>Zone changes written to the master log</summary>
+        <div class="scroll">
+          <table class="grid" id="zones">
+            <thead><tr><th>Time</th><th>Zone</th><th>Agreed by</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </details>
+      <details id="summary-box">
+        <summary>Summary text</summary>
+        <textarea id="summary-text" readonly rows="7"></textarea>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>How it works</h2>
+      <ul class="plain">
+        <li>Each log only records what happened near that player. Forge lines the logs up by the hits and heals they
+          share, then writes each event once, in the form EverQuest uses, so EQLogParser reads it like any log.</li>
+        <li>When two logs record what looks like the same hit a second apart, it's counted once. The summary says how
+          far that doubt could move the top numbers.</li>
+        <li>Only combat, spell casts, deaths, zone changes and who-owns-which-pet lines go in the master log. Chat
+          never does.</li>
+        <li>The Windows version of Forge adds a timeline and views of what each log saw and missed.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    Free and open source: <a href="https://github.com/Halcyon-Conclave-Reborn/eq-log-forge">github.com/Halcyon-Conclave-Reborn/eq-log-forge</a>
+  </footer>
+</body>
+</html>

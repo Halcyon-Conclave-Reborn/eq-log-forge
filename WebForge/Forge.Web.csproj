@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!-- The Forge engine (Core) running in a browser Web Worker. Needs the wasm-tools workload:
+       dotnet workload install wasm-tools -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ForgeWeb</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Link Emscripten's WORKERFS so the worker reads chosen files in place instead of copying them into memory. -->
+    <WasmBuildNative>true</WasmBuildNative>
+    <EmccExtraLDFlags>-lworkerfs.js</EmccExtraLDFlags>
+    <!-- Compiled ahead of time, merges run several times faster than in the interpreter. Builds take a few minutes;
+         use -p:RunAOTCompilation=false for quick local checks. -->
+    <RunAOTCompilation Condition="'$(Configuration)' == 'Release'">true</RunAOTCompilation>
+    <!-- GitHub Pages compresses on the fly and never serves the .br/.gz copies the SDK would otherwise publish. -->
+    <CompressionEnabled>false</CompressionEnabled>
+    <!-- Readable .NET error messages ("Central Directory corrupt.", not "CDCorrupt") for about 0.13 MB more download. -->
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Core\Forge.Core.csproj" />
+  </ItemGroup>
+</Project>
