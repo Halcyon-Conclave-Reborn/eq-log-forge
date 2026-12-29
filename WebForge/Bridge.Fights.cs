@@ -28,8 +28,6 @@ public static partial class Bridge
     public static string WhatDifferedEvent(string query, int index) =>
         JsonSerializer.Serialize(FightViews.Evidence(Merged, Query(query), index), FightsJson.Default.FightEvidence);
 
-    private static Analysis Merged => analysis ?? throw new InvalidOperationException("Merge the logs first.");
-
     private static FightQuery Query(string json) =>
         JsonSerializer.Deserialize(json, FightsJson.Default.FightQuery) ?? throw new ArgumentException("No query.");
 }

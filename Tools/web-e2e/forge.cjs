@@ -5,8 +5,10 @@
 // Each case adds its renamed logs, then the rest plus a broken zip (which must be named in an error while the rest
 // load), answers "Whose log is …?" with the suggested name, picks the reference character and its newest raid, merges,
 // and downloads the master log. The command-line Forge merges the same files over the same times (renamed logs are
-// copied to eqlog_<Character>_<server>.txt for it) and the two files must be identical. After the merge the Fights view
-// must list fights and show damage rows for the one with the most combat (fights.png).
+// copied to eqlog_<Character>_<server>.txt for it) and the two files must be identical. After the merge the coverage
+// timeline must have one row per lined-up log, and the Fights view must list fights and show damage rows for the one
+// with the most combat (fights.png). A range dragged on the timeline must open in Fights, and the fight chosen in Fights
+// must be marked on the timeline.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -156,6 +158,10 @@ function native(c, start, end, folder) {
     if (!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(r.timelinePick.start) || !(r.timelinePick.start < r.timelinePick.end)) {
       problems.push(`${c.name}: dragging across the timeline picked ${JSON.stringify(r.timelinePick)}`);
     }
+    // Fights follows a range picked on the timeline.
+    r.fightsFollowPick = await page.locator(`#fights .fight-detail[data-start="${r.timelinePick.start}"][data-end="${r.timelinePick.end}"]`)
+      .waitFor({ timeout: 120000 }).then(() => true, () => false);
+    if (!r.fightsFollowPick) problems.push(`${c.name}: Fights didn't show the range picked on the timeline`);
     await page.mouse.move(box.x + box.width * 0.6, box.y + Math.min(box.height - 6, 40));
     await page.waitForTimeout(400);
     // The hover text is fixed to the window, so the picture takes in both it and the timeline.
@@ -186,6 +192,11 @@ function native(c, start, end, folder) {
       await actors.first().waitFor({ timeout: 120000 }).catch(() => {});
       r.biggestFight = { events: biggest.events, actors: await actors.count() };
       if (r.biggestFight.actors === 0) problems.push(`${c.name}: the biggest fight shows no damage rows`);
+      // ...and the timeline marks the fight chosen here.
+      const span = `${biggest.start.slice(11)} – ${biggest.end.slice(11)}`;
+      r.timelineFollowsFight = await page.waitForFunction((s) => document.querySelector('#timeline .tl-selected')?.textContent.includes(s),
+        span, { timeout: 10000 }).then(() => true, () => false);
+      if (!r.timelineFollowsFight) problems.push(`${c.name}: the timeline didn't mark the chosen fight ${span}`);
       await page.locator('#fights').screenshot({ path: path.join(folder, 'fights.png') });
     }
 

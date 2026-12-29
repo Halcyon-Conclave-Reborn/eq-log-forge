@@ -16,6 +16,9 @@ public static partial class Bridge
     private static readonly List<LogSource> sources = [];
     private static Analysis? analysis;
 
+    // The last merge, for the result views (timeline, fights, ...).
+    private static Analysis Merged => analysis ?? throw new InvalidOperationException("Merge the logs first.");
+
     [JSImport("progress", "forge")]
     private static partial void Progress(string text);
 
