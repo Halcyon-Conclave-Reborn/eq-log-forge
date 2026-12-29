@@ -419,6 +419,7 @@
     state.summary = '';
     $('step-result').hidden = true;
     $('saved').hidden = true;
+    window.ForgeViews?.fights?.clear();
   }
 
   function metric(label, value) {
@@ -447,6 +448,7 @@
     $('summary-text').value = state.summary;
     $('step-result').hidden = false;
     $('step-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.ForgeViews?.fights?.show(call, r);
   }
 
   async function download() {

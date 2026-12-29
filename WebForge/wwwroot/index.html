@@ -11,6 +11,7 @@
   <title>EQ Log Forge</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <script src="fights.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -107,6 +108,8 @@
       </details>
     </section>
 
+    <section class="card fights" id="fights" hidden></section>
+
     <section class="card">
       <h2>How it works</h2>
       <ul class="plain">
@@ -116,7 +119,8 @@
           far that doubt could move the top numbers.</li>
         <li>Only combat, spell casts, deaths, zone changes and who-owns-which-pet lines go in the master log. Chat
           never does.</li>
-        <li>The Windows version of Forge adds a timeline and views of what each log saw and missed.</li>
+        <li>After a merge, Fights shows each stretch of combat and what each log saw and missed. The Windows version
+          of Forge adds a timeline and an audit.</li>
       </ul>
     </section>
   </main>

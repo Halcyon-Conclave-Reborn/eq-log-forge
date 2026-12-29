@@ -64,7 +64,12 @@ const commands = {
   sessions: ({ reference }) => JSON.parse(bridge.Sessions(reference)),
   build: ({ reference, start, end }) => JSON.parse(bridge.Build(reference, start, end)),
   summary: () => bridge.Summary(),
-  export: () => bridge.Export()
+  export: () => bridge.Export(),
+  // The Fights view (fights.js).
+  fights: () => JSON.parse(bridge.Fights()),
+  fight: ({ start, end }) => JSON.parse(bridge.Fight(start, end)),
+  whatDiffered: ({ query }) => JSON.parse(bridge.WhatDiffered(JSON.stringify(query))),
+  whatDifferedEvent: ({ query, index }) => JSON.parse(bridge.WhatDifferedEvent(JSON.stringify(query), index))
 };
 
 self.onmessage = ({ data: { id, command, ...args } }) => {
