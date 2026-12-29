@@ -63,6 +63,8 @@ const commands = {
   suggest: () => JSON.parse(bridge.Suggest()),
   sessions: ({ reference }) => JSON.parse(bridge.Sessions(reference)),
   build: ({ reference, start, end }) => JSON.parse(bridge.Build(reference, start, end)),
+  timeline: ({ bins }) => JSON.parse(bridge.Timeline(bins)),
+  timelineDetail: ({ name, start, end }) => bridge.TimelineDetail(name, start, end),
   summary: () => bridge.Summary(),
   export: () => bridge.Export()
 };
