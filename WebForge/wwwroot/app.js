@@ -514,7 +514,16 @@
 
   // send.js hands a zip it saved to the merge.
   window.ForgeViews = window.ForgeViews || {};
-  window.ForgeViews.merge = { add: (files) => busy(() => addFiles(files)) };
+  window.ForgeViews.merge = { add: (files) => {
+    engineNeeded();
+    return busy(() => addFiles(files));
+  } };
+
+  // A raider who opens the page on Send my raid log never merges. Starting this engine beside the send engine would
+  // also download the engine twice at once, so it starts when the merge view is first shown.
+  function engineNeeded() {
+    if (!worker && window.Worker && window.WebAssembly) startEngine();
+  }
 
   function init() {
     if (!window.Worker || !window.WebAssembly) {
@@ -522,7 +531,8 @@
       $('engine').classList.add('error');
       return;
     }
-    startEngine();
+    if (location.hash !== '#send') engineNeeded();
+    window.addEventListener('hashchange', () => { if (location.hash !== '#send') engineNeeded(); });
     $('add-files').addEventListener('click', () => $('pick-files').click());
     $('pick-files').addEventListener('change', (event) => {
       const files = [...event.target.files];

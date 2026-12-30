@@ -147,17 +147,37 @@ function native(c, start, end, folder) {
       problems.push(`${c.name}: the timeline has rows for ${r.timelineRows.join(', ')}, but ${aligned.join(', ')} lined up`);
     }
     const chart = page.locator('#timeline .tl-body');
+    // The page scrolls smoothly to the result after a merge: let it finish, or the drag lands wherever the chart was.
+    const settle = () => page.evaluate(() => new Promise((resolve) => {
+      let last = null, still = 0;
+      const tick = () => {
+        still = scrollY === last ? still + 1 : 0;
+        last = scrollY;
+        if (still > 10) resolve();
+        else requestAnimationFrame(tick);
+      };
+      tick();
+    }));
+    await settle();
     await page.evaluate(() => document.getElementById('timeline').scrollIntoView({ block: 'start' }));
+    await settle();
     const box = await chart.boundingBox();
-    const picked = page.evaluate(() => new Promise((resolve) =>
-      document.addEventListener('forge:select-range', (e) => resolve(e.detail), { once: true })));
-    await page.mouse.move(box.x + box.width * 0.45, box.y + 8);
+    const picked = page.evaluate(() => new Promise((resolve) => {
+      document.addEventListener('forge:select-range', (e) => resolve(e.detail), { once: true });
+      setTimeout(() => resolve(null), 30000);
+    }));
+    const from = { x: box.x + box.width * 0.45, y: box.y + 8 };
+    await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.7, box.y + 8, { steps: 5 });
     await page.mouse.up();
-    r.timelinePick = await picked;
+    r.timelinePick = await picked ?? {};
     if (!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(r.timelinePick.start) || !(r.timelinePick.start < r.timelinePick.end)) {
-      problems.push(`${c.name}: dragging across the timeline picked ${JSON.stringify(r.timelinePick)}`);
+      const under = await page.evaluate(({ x, y }) => {
+        const e = document.elementFromPoint(x, y);
+        return `${e?.tagName}.${e?.getAttribute('class')} (scrollY ${scrollY})`;
+      }, from);
+      problems.push(`${c.name}: dragging across the timeline picked ${JSON.stringify(r.timelinePick)}; the drag began on ${under}`);
     }
     // Fights follows a range picked on the timeline.
     r.fightsFollowPick = await page.locator(`#fights .fight-detail[data-start="${r.timelinePick.start}"][data-end="${r.timelinePick.end}"]`)
