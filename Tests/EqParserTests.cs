@@ -130,6 +130,24 @@ public class EqParserTests
     }
 
     [TestMethod]
+    [DataRow("As Miragul loses interest in you, the scene before you fades.", "The Force of Eternity")]
+    [DataRow("The Queen grows bored. You have failed.", "Queen Velazul Di`Zok")]
+    [DataRow("Bob tells the raid,  'As Miragul loses interest in you, the scene before you fades.'", null)]
+    [DataRow(":~ Bob As Miragul loses interest in you, the scene before you fades.", null)]
+    [DataRow("As Miragul loses interest in you, the scene before you fades. ", null)]
+    public void RaidResetLinesAreReadButNeverExported(string action, string? raid)
+    {
+        var parsed = EqParser.Parse(default, 1, "Aria", action);
+        if (raid == null)
+        {
+            Assert.AreNotEqual(EventKind.Reset, parsed?.Kind, action);
+            return;
+        }
+        Assert.AreEqual((EventKind.Reset, "Aria", raid, action), (parsed?.Kind, parsed?.Actor, parsed?.Target, parsed?.Text));
+        Assert.IsFalse(parsed!.Exportable);
+    }
+
+    [TestMethod]
     public void LootLinesKeepTheirFields()
     {
         (string Action, LootLine Loot)[] cases =

@@ -40,6 +40,7 @@ public sealed class RaidClipTests
             Line(304, "**A Magic Die is rolled by Bob. It could have been any number from 0 to 100, but this time it turned up a 7."),
             Line(305, "You have been assigned the task 'Tick Tock'."),
             Line(306, "You have received a replay timer for 'Tick Tock': 0d:5h:0m:0s remaining."),
+            Line(307, "As Miragul loses interest in you, the scene before you fades."),
             Line(600, "You were removed from the raid.")
         ];
         string[] dropped =
@@ -47,6 +48,7 @@ public sealed class RaidClipTests
             Line(-1200, "You hit a rat for 1 points of damage."),
             Line(1, "Bob tells you, 'secret one'"),
             Line(1, "Bob has been removed from your shared task, 'Tick Tock'."),
+            Line(1, "Bob tells the raid,  'As Miragul loses interest in you, the scene before you fades.'"),
             Line(1, "Bob has asked you to join the shared task 'secret fifteen'.        Would you like to join?"),
             Line(1, "Bob tells the raid,  'You hit a giant for 505 points of damage.'"),
             Line(1, "Bob tells the group, 'You have joined the raid.'"),

@@ -10,6 +10,9 @@
 // with the most combat (fights.png). A range dragged on the timeline must open in Fights, and the fight chosen in Fights
 // must be marked on the timeline. The Loot view must draw without an error, and show a case's optional "loot" cards
 // ({ "Items": "51" }); clicking its first chest must pick that chest's stretch on the timeline and in Fights (loot.png).
+// Encounters must list exactly the case's optional "encounters" bosses ({ name, zone, raid, attempts, killed }, same rows
+// in the same order, killed: null for "Not killed"); clicking the first must pick its fight on the timeline and in Fights
+// (encounters.png), and the copied summary note must name each expected kill.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -25,6 +28,32 @@ const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll')
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.wasm': 'application/wasm', '.json': 'application/json' };
+
+// A case's "encounters" (one or a list of { name, zone, raid, attempts, killed }) must be exactly the rows shown: same
+// rows, same order, no extras. A row's "result" text (when read from the page) must say "Killed hh:mm:ss" or, for
+// killed: null, "Not killed".
+function encounterProblems(c, rows) {
+  if (!('encounters' in c)) return [];
+  const expected = [c.encounters].flat();
+  const keys = ['name', 'zone', 'raid', 'attempts', 'killed'];
+  const value = (v) => v === '' || v === undefined ? null : v;
+  const problems = [];
+  if (rows.length !== expected.length) {
+    problems.push(`${c.name}: Encounters shows ${rows.length} rows (${rows.map((r) => r.name).join(', ')}), not ${expected.length}`);
+  }
+  expected.forEach((want, i) => {
+    const row = rows[i];
+    if (!row) return;
+    if (keys.some((k) => k in want && value(want[k]) !== value(row[k]))) {
+      problems.push(`${c.name}: Encounters row ${i + 1} is ${JSON.stringify(Object.fromEntries(keys.map((k) => [k, value(row[k])])))}, not ${JSON.stringify(want)}`);
+    }
+    if ('result' in row && 'killed' in want) {
+      const says = want.killed ? `Killed ${want.killed.slice(11)}` : 'Not killed';
+      if (row.result !== says) problems.push(`${c.name}: Encounters row ${i + 1} says "${row.result}", not "${says}"`);
+    }
+  });
+  return problems;
+}
 
 function native(c, start, end, folder) {
   const inputs = path.join(folder, 'native-input');
@@ -260,13 +289,47 @@ function native(c, start, end, folder) {
       await page.locator('#loot').screenshot({ path: path.join(folder, 'loot.png') });
     }
 
+    // Encounters: the bosses the raid fought must match the case's "encounters", and choosing one picks its fight on the
+    // timeline and in Fights (encounters.png).
+    await page.waitForSelector('#encounters .enc-row, #encounters .notice', { timeout: 120000 }).catch(() => {});
+    r.encounters = await page.locator('#encounters .enc-row').evaluateAll((rows) => rows.map((row) => ({
+      name: row.dataset.name, zone: row.dataset.zone, raid: row.dataset.raid, attempts: Number(row.dataset.attempts),
+      killed: row.dataset.killed || null, result: row.querySelector('.result')?.textContent.trim() ?? null,
+      start: row.dataset.start, end: row.dataset.end })));
+    r.encounterTitle = await page.locator('#encounters .enc-title .value').textContent().catch(() => null);
+    for (const error of await page.locator('#encounters .notice.error').allInnerTexts()) problems.push(`${c.name}: Encounters says ${error}`);
+    problems.push(...encounterProblems(c, r.encounters));
+    const boss = page.locator('#encounters .enc-row').first();
+    if (await boss.count()) {
+      const range = await boss.evaluate((b) => ({ start: b.dataset.start, end: b.dataset.end }));
+      const sent = page.evaluate(() => new Promise((resolve) =>
+        document.addEventListener('forge:select-range', (e) => resolve(e.detail), { once: true })));
+      await boss.click();
+      r.encounterPick = await sent;
+      if (r.encounterPick.source !== 'encounters' || r.encounterPick.start !== range.start || r.encounterPick.end !== range.end) {
+        problems.push(`${c.name}: clicking a boss sent ${JSON.stringify(r.encounterPick)}, not ${JSON.stringify(range)} from encounters`);
+      }
+      const span = `${range.start.slice(11)} – ${range.end.slice(11)}`;
+      r.timelineFollowsEncounter = await page.waitForFunction((s) => document.querySelector('#timeline .tl-selected')?.textContent.includes(s),
+        span, { timeout: 10000 }).then(() => true, () => false);
+      if (!r.timelineFollowsEncounter) problems.push(`${c.name}: the timeline didn't mark the boss's fight ${span}`);
+      r.fightsFollowEncounter = await page.locator(`#fights .fight-detail[data-start="${range.start}"][data-end="${range.end}"]`)
+        .waitFor({ timeout: 120000 }).then(() => true, () => false);
+      if (!r.fightsFollowEncounter) problems.push(`${c.name}: Fights didn't show the boss's fight`);
+      if (!await boss.evaluate((b) => b.classList.contains('picked'))) problems.push(`${c.name}: the clicked boss isn't marked`);
+      await page.locator('#encounters').screenshot({ path: path.join(folder, 'encounters.png') });
+    }
+
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
     const saved = path.join(folder, download.suggestedFilename());
     await download.saveAs(saved);
     await idle();
     r.saved = await page.locator('#saved').innerText();
     await page.click('#copy-summary');
-    r.clipboard = (await page.evaluate(() => navigator.clipboard.readText())).split('\n')[0];
+    r.clipboard = (await page.evaluate(() => navigator.clipboard.readText())).split('\n').slice(0, 2);
+    for (const want of [c.encounters ?? []].flat().filter((e) => e.killed)) {
+      if (!/Killed: .*/.test(r.clipboard[1] ?? '') || !(r.clipboard[1] ?? '').includes(want.name)) problems.push(`${c.name}: the summary note doesn't say ${want.name} was killed`);
+    }
 
     const expected = native(c, start, end, folder);
     const web = fs.readFileSync(saved);

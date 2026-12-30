@@ -3,7 +3,7 @@ namespace Forge;
 public enum EventKind
 {
     Damage, Heal, Defense, Death, Cast, Identity, Zone, Loading, Fear, ControlLost, FearEnd, ControlEnd,
-    Release, Resurrection, Charm, CharmEnd, Loot, Task
+    Release, Resurrection, Charm, CharmEnd, Loot, Task, Reset
 }
 
 // Time is the observer's local wall clock, never converted to the machine's timezone.

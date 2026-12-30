@@ -8,7 +8,11 @@
 // - the stored master log must be byte for byte the command-line Forge's on the server's re-filtered clips, over the
 //   stored window;
 // - every stored view file must equal what the merge page's engine (worker.js and the Bridge, in Edge) returns for the
-//   same clips and window, and raid.js's Loot answers for other settings must equal the engine's;
+//   same clips and window (encounters.json too), and raid.js's Loot answers for other settings must equal the engine's;
+// - the bosses fought must be exactly the case's "encounters"; the manifest, the raid's results and (for listed raids) the
+//   raid list carry the name they suggest and what was fought, the creator's title stays, and raid.html's Encounters
+//   card lists the same bosses with no suggested name; clicking a boss whose span covers several stored fights picks
+//   one (its kill, else its last pull) and Fights shows it without an error;
 // - re-filtered clips must hold no chat; a broken upload must be turned away and can be removed with the edit link;
 //   unlisted raids stay off the list;
 // - starting a raid takes the guild code (Server/local.settings.json's hash is of CODE); a wrong one is refused;
@@ -31,7 +35,7 @@
 // which must not load the engine and is forgotten once started.
 // FORGE_E2E_API, FORGE_E2E_STORAGE, FORGE_E2E_CONNECTION and FORGE_E2E_SITE_PORT point it at another local backend
 // (the defaults are func's 7071, Azurite's 10000 and port 8080 for the pages).
-// Screenshots: raids.png, raid.png, add-my-log/*.png, start-from-log/*.png.
+// Screenshots: raids.png, raid.png, encounters.png, add-my-log/*.png, start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -64,6 +68,32 @@ const LOOT_SETTINGS = [
 ];
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.wasm': 'application/wasm', '.json': 'application/json', '.zip': 'application/zip' };
+
+// A case's "encounters" (one or a list of { name, zone, raid, attempts, killed }) must be exactly the bosses: same rows,
+// same order, no extras. A row's "result" text (when read from the page) must say "Killed hh:mm:ss" or, for
+// killed: null, "Not killed".
+function encounterProblems(c, rows) {
+  if (!('encounters' in c)) return [];
+  const expected = [c.encounters].flat();
+  const keys = ['name', 'zone', 'raid', 'attempts', 'killed'];
+  const value = (v) => v === '' || v === undefined ? null : v;
+  const problems = [];
+  if (rows.length !== expected.length) {
+    problems.push(`Encounters shows ${rows.length} rows (${rows.map((r) => r.name).join(', ')}), not ${expected.length}`);
+  }
+  expected.forEach((want, i) => {
+    const row = rows[i];
+    if (!row) return;
+    if (keys.some((k) => k in want && value(want[k]) !== value(row[k]))) {
+      problems.push(`Encounters row ${i + 1} is ${JSON.stringify(Object.fromEntries(keys.map((k) => [k, value(row[k])])))}, not ${JSON.stringify(want)}`);
+    }
+    if ('result' in row && 'killed' in want) {
+      const says = want.killed ? `Killed ${want.killed.slice(11)}` : 'Not killed';
+      if (row.result !== says) problems.push(`Encounters row ${i + 1} says "${row.result}", not "${says}"`);
+    }
+  });
+  return problems;
+}
 
 const helper = (...args) => JSON.parse(execFileSync(dotnet, ['run', path.join(__dirname, 'raidclips.cs'), '--', ...args],
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim().split(/\r?\n/).pop());
@@ -309,6 +339,7 @@ function native(reference, start, end, clips, folder) {
       for (const s of lootSettings) got.lootSettings.push(await call('loot', { settings: JSON.stringify(s) }));
       got.holders = [];
       for (const q of holderQueries) got.holders.push(await call('lootHolders', { query: q }));
+      got.encounters = await call('encounters');
       worker.terminate();
       return got;
     }, { files: clean.map((zip) => ({ url: `/__clips/${index}/${path.basename(zip)}`, name: path.basename(zip) })),
@@ -318,13 +349,27 @@ function native(reference, start, end, clips, folder) {
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     r.compared = [];
     const files = ['describe', ...manifest.timelines.map((b) => `timeline-${b}`), 'fights', 'fight-0',
-      ...engine.fights.fights.map((f) => `fight-${f.number}`), 'loot'];
+      ...engine.fights.fights.map((f) => `fight-${f.number}`), 'loot', 'encounters'];
     for (const name of files) {
       const mine = await read(`${name}.json`);
       if (!same(mine, engine[name])) problem(`${name}.json differs from the engine's answer`);
       else r.compared.push(name);
     }
     if (manifest.fights !== engine.fights.fights.length) problem(`the manifest lists ${manifest.fights} fights, the engine ${engine.fights.fights.length}`);
+    // What the raid fought: the case's bosses, and the name they suggest kept beside the creator's title, never over it.
+    for (const p of encounterProblems(c, engine.encounters.encounters)) problem(p);
+    r.encounters = { title: engine.encounters.title, fought: engine.encounters.fought, bosses: engine.encounters.encounters.length };
+    if (manifest.title !== engine.encounters.title || manifest.fought !== engine.encounters.fought) {
+      problem(`the manifest suggests "${manifest.title}" (${manifest.fought}), the engine "${engine.encounters.title}" (${engine.encounters.fought})`);
+    }
+    if (raid.results.suggested !== engine.encounters.title || (raid.results.fought ?? '') !== engine.encounters.fought) {
+      problem(`the raid's results suggest ${JSON.stringify([raid.results.suggested, raid.results.fought])}`);
+    }
+    if (raid.title !== `${c.name} (test)`) problem(`the merge changed the raid's title to ${raid.title}`);
+    if (!unlisted) {
+      const item = (await api('GET', 'raids')).raids.find((x) => x.id === id);
+      if ((item?.fought ?? '') !== engine.encounters.fought) problem(`the raid list says it fought ${item?.fought ?? 'nothing'}`);
+    }
     const note = (await read('note.txt', false)).toString('utf8');
     if (note !== engine.note) problem('note.txt differs from the engine\'s summary'); else r.compared.push('note');
     // raid.js's own answers (what timeline.js, fights.js and loot.js get on the raid page).
@@ -381,6 +426,45 @@ function native(reference, start, end, clips, folder) {
       [card.querySelector('.label').textContent, card.querySelector('.value').textContent])));
     for (const [label, value] of Object.entries(c.loot ?? {})) {
       if (r.page.loot[label] !== value) problem(`raid.html's Loot shows ${label} ${r.page.loot[label] ?? 'nothing'}, expected ${value}`);
+    }
+    // Encounters: one row per boss the engine found, and no suggested name (the page has its own title).
+    await page.waitForSelector('#encounters .enc-row, #encounters .notice', { timeout: 60000 }).catch(() => {});
+    r.page.encounters = await page.locator('#encounters .enc-row').evaluateAll((rows) => rows.map((row) =>
+      [row.dataset.name, row.dataset.start, row.dataset.end, row.dataset.killed || null]));
+    const bosses = engine.encounters.encounters.map((e) => [e.name, e.start, e.end, e.killed ?? null]);
+    if (!same(r.page.encounters, bosses)) problem(`raid.html's Encounters shows ${JSON.stringify(r.page.encounters)}, not ${JSON.stringify(bosses)}`);
+    const cardRows = await page.locator('#encounters .enc-row').evaluateAll((rows) => rows.map((row) => ({
+      name: row.dataset.name, zone: row.dataset.zone, raid: row.dataset.raid, attempts: Number(row.dataset.attempts),
+      killed: row.dataset.killed || null, result: row.querySelector('.result')?.textContent.trim() ?? null })));
+    for (const p of encounterProblems(c, cardRows)) problem(`raid.html's ${p}`);
+    if (await page.locator('#encounters .enc-title').count()) problem('raid.html suggests a raid page name');
+    const stray = await page.locator('#encounters').evaluate((e) => [...e.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).length);
+    if (stray) problem(`raid.html's Encounters card has ${stray} stray text nodes`);
+    for (const error of await page.locator('#encounters .notice.error').allInnerTexts()) problem(`Encounters says ${error}`);
+    if (r.page.encounters.length) await page.locator('#encounters').screenshot({ path: path.join(folder, 'encounters.png') });
+    // A boss whose span covers several stored fights (several attempts, or a raid with no boss found) picks one stored
+    // fight, the kill or else its last pull, because a raid page shows only those; Fights must show it, not an error.
+    const storedFights = engine.fights.fights;
+    r.page.encounterPicks = [];
+    for (const e of engine.encounters.encounters) {
+      if (storedFights.filter((f) => f.start <= e.end && f.end >= e.start).length < 2) continue;
+      const sent = page.evaluate(() => new Promise((resolve) =>
+        document.addEventListener('forge:select-range', (ev) => resolve(ev.detail), { once: true })));
+      await page.locator(`#encounters .enc-row[data-start="${e.start}"][data-end="${e.end}"]`).first().click();
+      const pick = await Promise.race([sent, new Promise((resolve) => setTimeout(() => resolve(null), 10000))]);
+      r.page.encounterPicks.push({ name: e.name, attempts: e.attempts, pick });
+      const fight = pick && storedFights.find((f) => f.start === pick.start && f.end === pick.end);
+      if (!fight) { problem(`clicking ${e.name} on raid.html picked ${JSON.stringify(pick)}, not a stored fight`); continue; }
+      if (e.killed && !(fight.start <= e.killed && e.killed <= fight.end)) problem(`clicking ${e.name} picked fight ${fight.number}, not its kill`);
+      const shown = await page.locator(`#fights .fight-detail[data-start="${fight.start}"][data-end="${fight.end}"]`)
+        .waitFor({ timeout: 60000 }).then(() => true, () => false);
+      if (!shown) problem(`clicking ${e.name} on raid.html didn't show fight ${fight.number} in Fights`);
+      for (const error of await page.locator('#fights .notice.error:visible').allInnerTexts()) {
+        if (error.trim()) problem(`after clicking ${e.name}, Fights says ${error}`);
+      }
+    }
+    if ([c.encounters ?? []].flat().some((e) => e.attempts > 1) && !r.page.encounterPicks.length) {
+      problem('no encounter on raid.html spans several stored fights to click');
     }
     if (r.page.download !== stored + manifest.fileName) problem(`the download link is ${r.page.download}`);
     await page.evaluate(() => window.scrollTo(0, 0));

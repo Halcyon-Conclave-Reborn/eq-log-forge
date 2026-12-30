@@ -9,8 +9,9 @@ public sealed record EditRaidRequest(string? Title, bool? Listed, string? Refere
 public sealed record UploadRequest(string? Name, string? FileName, long? Size);
 
 public sealed record CreatedRaid(string Id, string EditToken, RaidView Raid);
+// Fought: what the last merge found the raid fought ("Tick Tock, The Roots of Evil"), null until merged or when no boss was.
 public sealed record RaidListItem(string Id, string Title, string Created, string? Server, int Uploads, string Status,
-    string? Reference, string? Start, string? End);
+    string? Reference, string? Start, string? End, string? Fought);
 public sealed record RaidList(RaidListItem[] Raids);
 // Status: empty (no logs yet), checking (a new clip is being re-filtered), queued, building, ready or failed.
 // Results, when set, is the folder of the last finished merge; it stays while a newer one is being made.
@@ -18,7 +19,10 @@ public sealed record RaidView(string Id, string Title, bool Listed, string Creat
     string? Start, string? End, string Status, string? Message, bool Editor, UploadView[] Uploads, ResultsView? Results);
 public sealed record UploadView(string Id, string Name, string FileName, long Size, string State, string? Message,
     string[] Characters, int Lines, string Created);
-public sealed record ResultsView(string Base, string Reference, string Start, string End, string Built);
+// Fought and Suggested: what the merge found the raid fought, and the raid page name that suggests (the Title stays the
+// creator's).
+public sealed record ResultsView(string Base, string Reference, string Start, string End, string Built, string? Fought,
+    string? Suggested);
 // Upload the zip with an HTTP PUT to Url, with the header x-ms-blob-type: BlockBlob, before Expires; then confirm.
 public sealed record UploadTicket(string Id, string Url, string Expires, long MaxBytes);
 public sealed record Problem(string Error);
