@@ -93,7 +93,8 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
             Manifest manifest;
             try
             {
-                manifest = Builder.Run(clips, RaidState.Settings(raid), output, token);
+                manifest = Builder.Run(clips, RaidState.Settings(raid), output, token,
+                    (file, e) => log.LogError(e, "Raid {Raid} merged without {File}", id, file));
             }
             catch (Exception e) when (e is RuleException or ArgumentException or InvalidDataException or InvalidOperationException)
             {

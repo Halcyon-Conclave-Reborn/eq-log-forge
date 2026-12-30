@@ -123,6 +123,7 @@
     find: '',
     all: false,
     actor: null,
+    picks: null,         // the stretches the segment picker chose (segments.js), or null for all of them
     pending: null        // a range another view chose before the fights arrived
   };
   const parts = {};      // the card's long-lived elements
@@ -167,6 +168,7 @@
     state.pending = null;
     renderList();
     select(range, { announce: false, reveal: true });
+    window.ForgeViews?.segments?.show(call, parts.segments);
   }
 
   function clear() {
@@ -180,9 +182,11 @@
     if (parts.differ?.dialog.open) parts.differ.dialog.close();
     Object.assign(state, {
       list: null, fightSort: null, selected: null, detail: null, metric: 'dealt', amountSort: null, logSort: null, find: '',
-      all: false, actor: null, pending: null
+      all: false, actor: null, picks: null, pending: null
     });
+    window.ForgeViews?.segments?.clear();
     parts.error = el('p', { class: 'notice error', role: 'alert', hidden: true });
+    parts.segments = el('section', { class: 'seg', hidden: true });
     parts.list = el('div', { class: 'fight-list' });
     parts.detail = el('div', { class: 'fight-detail' });
     root.replaceChildren(
@@ -195,7 +199,7 @@
         "They're raw amounts added up from the merged log, so they include NPCs, pets are not folded into their " +
         "owners, and they are not EQLogParser's classified totals. For the parse itself, open the master log in " +
         'EQLogParser.'),
-      parts.error, parts.list, parts.detail);
+      parts.segments, parts.error, parts.list, parts.detail);
   }
 
   function swords() {
@@ -255,6 +259,21 @@
     select({ start, end }, { announce: false, reveal: true });
   });
 
+  // The segment picker (segments.js) chose some stretches: the list shows only the fights they touch.
+  document.addEventListener('forge:select-segments', (event) => {
+    const { ranges, fights, all } = event.detail ?? {};
+    if (!state.list || !Array.isArray(ranges)) return;
+    state.picks = all ? null : { ranges, fights: Array.isArray(fights) ? new Set(fights) : null };
+    renderList();
+  });
+
+  function picked(f) {
+    const picks = state.picks;
+    if (!picks) return true;
+    if (picks.fights) return picks.fights.has(f.number);
+    return picks.ranges.some((r) => f.start <= r.end && f.end >= r.start);
+  }
+
   // The fight before or after the selection; for a range that isn't a fight, the nearest one starting before or after it.
   function neighbour(offset) {
     const fights = state.list.fights;
@@ -293,8 +312,9 @@
 
   function renderList() {
     const list = state.list;
+    const rows = list.fights.filter(picked);
     const table = sortable({
-      className: 'fights-table', columns: fightColumns(), rows: list.fights, sort: state.fightSort, pinned: [wholeRaid()],
+      className: 'fights-table', columns: fightColumns(), rows, sort: state.fightSort, pinned: [wholeRaid()],
       onSort: (c) => { state.fightSort = nextSort(state.fightSort, c); renderList(); },
       decorate: (tr, f) => {
         tr.className = `fight-row${f.whole ? ' whole' : ''}`;
@@ -314,7 +334,9 @@
     const top = scroller?.scrollTop ?? 0;
     const fresh = el('div', { class: 'scroll fights-scroll' }, table);
     parts.list.replaceChildren(
-      el('p', { class: 'hint list-note' }, `${count(list.fights.length)} ${list.fights.length === 1 ? 'fight' : 'fights'}` +
+      el('p', { class: 'hint list-note' }, (state.picks ? `${count(rows.length)} of ` : '') +
+        `${count(list.fights.length)} ${list.fights.length === 1 ? 'fight' : 'fights'}` +
+        (state.picks ? ', the ones picked above' : '') +
         (list.logs.length > 1 ? '. Each log\'s column is how much of the fight\'s combat it recorded.' : '.')),
       fresh);
     fresh.scrollTop = top;
