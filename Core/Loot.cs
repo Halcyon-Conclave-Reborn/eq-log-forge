@@ -44,6 +44,8 @@ public sealed record LootGroup(string Id, DateTime Start, DateTime End, string T
 {
     // Boss loot is kept in chests; ordinary corpses are trash and hidden unless the reader asks for everything.
     public bool Wanted => Place is LootPlace.Chest or LootPlace.Boss;
+    // Trash may be won freely, but with greed: a need win on it is usually a slip worth seeing.
+    public bool Trash => Place == LootPlace.Corpse;
 }
 
 public sealed record LootMasterLooter(DateTime Time, string Player, bool Delegated);
@@ -67,13 +69,21 @@ public sealed record LootSettings(int NeedLimit = 0, string[]? Ignore = null, bo
     }
 }
 
-public sealed record LootPlayer(string Player, int Need, int Greed, int Random, int HandedOut, int Looted, int Items, bool OverLimit);
+// Need counts need wins on chest and boss loot only, the loot the need limit is about; TrashNeed counts need wins on trash,
+// shown or not.
+public sealed record LootPlayer(string Player, int Need, int Greed, int Random, int HandedOut, int Looted, int Items, bool OverLimit,
+    int TrashNeed = 0);
+
+// A need win on a trash corpse. Source is its corpse's title.
+public sealed record LootTrashNeed(string Id, DateTime Time, string Item, int Count, string Player, string Source);
 
 // What the Loot view shows for one raid with the reader's settings. Ignored lists the shown items that match the
-// ignore list, which only happens when everything is shown.
+// ignore list, which only happens when everything is shown. TrashNeeds lists every need win on trash, even hidden or
+// ignored ones.
 public sealed record LootView(string Id, string Reference, DateTime Start, DateTime End, LootSettings Settings,
     IReadOnlyList<LootGroup> Groups, IReadOnlyList<LootPlayer> Players, IReadOnlyList<string> Ignored,
-    int HiddenGroups, int HiddenItems, int IgnoredItems, IReadOnlyList<LootMasterLooter> MasterLooters);
+    int HiddenGroups, int HiddenItems, int IgnoredItems, IReadOnlyList<LootMasterLooter> MasterLooters,
+    IReadOnlyList<LootTrashNeed> TrashNeeds);
 
 public sealed record LootHolder(string Item, string Player, int Count, LootMethod Method, DateTime Time, string Source,
     string Raid, string AwardId)
@@ -419,20 +429,27 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
             if (items.Count + group.Randoms.Count > 0) shown.Add(group with { Items = items });
         }
         var skip = ignored.ToHashSet();
-        var players = shown.SelectMany(g => g.Items)
-            .Where(a => a.Method != LootMethod.Unclaimed && a.Player.Length > 0 && !skip.Contains(a.Id))
-            .GroupBy(a => a.Player, Names)
-            .Select(p =>
+        var trashNeeds = Groups.Where(g => g.Trash).SelectMany(g => g.Items
+                .Where(a => a.Method == LootMethod.Need && a.Player.Length > 0)
+                .Select(a => new LootTrashNeed(a.Id, a.Time, a.Item, a.Count, a.Player, g.Title)))
+            .OrderBy(t => t.Time).ToArray();
+        var counted = shown.SelectMany(g => g.Items.Select(a => (Award: a, g.Wanted)))
+            .Where(x => x.Award.Method != LootMethod.Unclaimed && x.Award.Player.Length > 0 && !skip.Contains(x.Award.Id))
+            .ToArray();
+        var players = counted.Select(x => x.Award.Player).Concat(trashNeeds.Select(t => t.Player))
+            .Distinct(Names)
+            .Select(name =>
             {
-                int Count(params LootMethod[] methods) => p.Count(a => methods.Contains(a.Method));
-                var need = Count(LootMethod.Need);
-                return new LootPlayer(p.Key, need, Count(LootMethod.Greed), Count(LootMethod.Random),
-                    Count(LootMethod.Given, LootMethod.Grabbed), Count(LootMethod.Looted), p.Sum(a => a.Count),
-                    settings.NeedLimit > 0 && need > settings.NeedLimit);
+                var mine = counted.Where(x => Names.Equals(x.Award.Player, name)).ToArray();
+                int Count(params LootMethod[] methods) => mine.Count(x => methods.Contains(x.Award.Method));
+                var need = mine.Count(x => x.Wanted && x.Award.Method == LootMethod.Need);
+                return new LootPlayer(name, need, Count(LootMethod.Greed), Count(LootMethod.Random),
+                    Count(LootMethod.Given, LootMethod.Grabbed), Count(LootMethod.Looted), mine.Sum(x => x.Award.Count),
+                    settings.NeedLimit > 0 && need > settings.NeedLimit, trashNeeds.Count(t => Names.Equals(t.Player, name)));
             })
             .OrderByDescending(p => p.Need).ThenByDescending(p => p.Items).ThenBy(p => p.Player, Names).ToArray();
         return new(Id, Reference, Start, End, settings, shown, players, ignored, hiddenGroups, hiddenItems, ignoredItems,
-            MasterLooters);
+            MasterLooters, trashNeeds);
     }
 
     // Who has an item, across several raids. The query matches part of a name, or a whole name with * wildcards.

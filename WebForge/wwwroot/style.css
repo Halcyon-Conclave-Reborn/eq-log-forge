@@ -577,6 +577,14 @@ button.item:hover:not(:disabled) { color: var(--teal); text-decoration: underlin
 
 .loot-players tr.over td { background: rgba(240, 128, 128, 0.12); }
 .loot-players .tag.over { color: var(--red); font-weight: 600; }
+.loot .tag.trash-need, .loot-players td.trash-need { color: var(--gold); font-weight: 600; }
+.loot-items tr.trash-need td { background: rgba(232, 184, 90, 0.08); }
+.loot-trash-need { margin: 14px 0 0; }
+.loot-trash-need button.link { padding: 0; font-weight: 600; }
+.loot-trash-need details { margin-top: 6px; color: var(--text); }
+.loot-trash-need summary { color: var(--teal); cursor: pointer; }
+.loot-trash { margin-top: 8px; }
+.loot-trash td:first-child { white-space: nowrap; }
 
 .loot-search { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .loot-search input { flex: 1 1 16rem; max-width: 24rem; }

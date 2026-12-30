@@ -1,5 +1,6 @@
 // EQ Log Forge page: the Loot view. After a merge it shows who got what from each chest or boss in the raid: the
-// winner, need or greed, hand-outs, the rolls, and who won more need rolls than the guild allows. "Who has this?"
+// winner, need or greed, hand-outs, the rolls, who won more need rolls on boss loot than the guild allows, and every
+// need win on trash (trash is free to win, but with greed). "Who has this?"
 // looks an item up across every raid merged since the page opened. The engine works it all out
 // (WebForge/Bridge.Loot.cs, Core/Loot.cs); this file only draws it and keeps the reader's settings.
 (function () {
@@ -17,6 +18,7 @@
     Unclaimed: ['No one rolled', 'No one was interested'],
     Transfer: ['Moved', 'An officer moved it']
   };
+  const TRASH_NEED = 'Won with need on a trash corpse. Trash is free to win, but with greed: need is for boss loot.';
   const PLACES = { Chest: 'Chest', Boss: 'Boss', Corpse: 'Corpse', Unknown: 'Source not seen' };
 
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -145,10 +147,11 @@
     lookUp(name);
   }
 
-  function itemRow(award, ignored) {
+  function itemRow(award, ignored, trash) {
     const unclaimed = award.method === 'Unclaimed';
-    return el('tr', { class: ignored.has(award.id) ? 'ignored' : null },
+    return el('tr', { class: [ignored.has(award.id) ? 'ignored' : '', trash.has(award.id) ? 'trash-need' : ''].join(' ').trim() || null },
       el('td', {}, itemName(award.item, award.count), ignored.has(award.id) ? el('span', { class: 'tag' }, ' ignored') : null,
+        trash.has(award.id) ? el('span', { class: 'tag trash-need', title: TRASH_NEED }, ' need on trash') : null,
         rolls(award.rolls, award.player)),
       el('td', {}, unclaimed ? el('span', { class: 'muted' }, 'No one') : award.player),
       el('td', {}, pill(award.method, award.method === 'Random' && award.range ? award.range : null)),
@@ -165,8 +168,8 @@
       el('td', {}, el('span', { class: 'muted', title: when(round.time) }, hhmm(round.time))));
   }
 
-  function groupCard(group, ignored) {
-    const rows = [...group.items.map((a) => ({ time: a.time, row: itemRow(a, ignored) })),
+  function groupCard(group, ignored, trash) {
+    const rows = [...group.items.map((a) => ({ time: a.time, row: itemRow(a, ignored, trash) })),
       ...group.randoms.map((r) => ({ time: r.time, row: randomRow(r) }))]
       .sort((a, b) => a.time.localeCompare(b.time)).map((r) => r.row);
     const items = group.items.reduce((n, a) => n + a.count, 0);
@@ -215,21 +218,24 @@
     if (!view.players.length) return null;
     const limit = view.settings.needLimit;
     const over = view.players.filter((p) => p.overLimit).length;
+    const trashy = (view.trashNeeds ?? []).length > 0;
     return [
       el('h3', {}, 'Per player'),
       limit > 0 ? el('p', { class: 'hint' }, over
-        ? `${plural(over, 'player')} won more than ${plural(limit, 'need roll')}.`
-        : `No one won more than ${plural(limit, 'need roll')}.`) : null,
+        ? `${plural(over, 'player')} won more than ${plural(limit, 'need roll')} on chest and boss loot.`
+        : `No one won more than ${plural(limit, 'need roll')} on chest and boss loot.`) : null,
       el('div', { class: 'scroll' }, el('table', { class: 'grid loot-players' },
         el('thead', {}, el('tr', {}, el('th', {}, 'Player'),
-          [['Need', 'Need rolls won; one roll for several copies counts once'], ['Greed', 'Greed rolls won'],
+          [['Need', 'Need rolls won on chest and boss loot; one roll for several copies counts once'],
+            ...(trashy ? [['Need on trash', 'Need rolls won on trash corpses, shown or not. Trash should be greed']] : []),
+            ['Greed', 'Greed rolls won'],
             ['/random', '/random rounds won'], ['Handed out', 'Given by the master looter, or grabbed without a roll'],
             ['Looted', 'Looted with no roll or hand-out seen'], ['Items', 'Every item, counting each copy']]
             .map(([h, title]) => el('th', { class: 'num', title }, h)))),
         el('tbody', {}, view.players.map((p) => el('tr', { class: p.overLimit ? 'over' : null },
           el('td', {}, p.player, p.overLimit ? el('span', { class: 'tag over' }, ' over the limit') : null),
-          [p.need, p.greed, p.random, p.handedOut, p.looted, p.items].map((n) => el('td', { class: 'num' },
-            n ? count(n) : el('span', { class: 'muted' }, '0'))))))))];
+          [p.need, ...(trashy ? [p.trashNeed] : []), p.greed, p.random, p.handedOut, p.looted, p.items].map((n, i) =>
+            el('td', { class: trashy && i === 1 && n ? 'num trash-need' : 'num' }, n ? count(n) : el('span', { class: 'muted' }, '0'))))))))];
   }
 
   function note(view) {
@@ -242,13 +248,45 @@
     return parts.length ? el('p', { class: 'hint' }, parts.join(' · ')) : null;
   }
 
+  // Every need win on trash, even while trash is hidden, so a raider rolling need by mistake is easy to spot.
+  function trashNeeds(view) {
+    const list = view.trashNeeds ?? [];
+    if (!list.length) return null;
+    const who = new Map();
+    for (const t of list) who.set(t.player, (who.get(t.player) ?? 0) + 1);
+    const people = [...who.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([player, n]) => `${player} ${count(n)}`).join(', ');
+    return el('div', { class: 'notice warn loot-trash-need', id: 'loot-trash-need' },
+      el('div', {}, el('strong', {}, `${plural(list.length, 'need win')} on trash`), ` (${people}). `,
+        'Trash is free to win, but with greed: need is for boss loot. ',
+        view.settings.everything ? null : el('button', { type: 'button', class: 'link', id: 'loot-show-trash',
+          onclick: () => changeSettings({ everything: true }) }, 'Show them')),
+      el('details', {},
+        el('summary', {}, 'List them'),
+        el('div', { class: 'scroll' }, el('table', { class: 'grid loot-trash' },
+          el('thead', {}, el('tr', {}, ['When', 'Player', 'Item', 'Corpse'].map((h) => el('th', {}, h)))),
+          el('tbody', {}, list.map((t) => el('tr', {},
+            el('td', { class: 'num' }, t.time.slice(11, 19)),
+            el('td', {}, t.player),
+            el('td', {}, itemName(t.item, t.count)),
+            el('td', {}, t.source))))))));
+  }
+
+  function changeSettings(update) {
+    Object.assign(state.settings, update);
+    save();
+    const box = document.getElementById('loot-everything');
+    if (box) box.checked = state.settings.everything;
+    refresh();
+  }
+
   function settingsPanel() {
     const s = state.settings;
-    const change = (update) => { Object.assign(state.settings, update); save(); refresh(); };
+    const change = changeSettings;
     return el('div', { class: 'loot-settings' },
       el('label', { class: 'field inline' }, 'Need wins limit',
         el('input', { type: 'number', id: 'loot-limit', min: '0', step: '1', value: String(s.needLimit),
-          title: 'Highlight anyone who won more need rolls than this. 0 turns it off.',
+          title: 'Highlight anyone who won more need rolls on chest and boss loot than this. Trash never counts. 0 turns it off.',
           onchange: (e) => change({ needLimit: Math.max(0, Math.floor(Number(e.target.value) || 0)) }) }),
         el('span', { class: 'muted' }, '0 is off')),
       el('label', { class: 'check' },
@@ -286,6 +324,8 @@
   function body(view) {
     if (!view) return [state.error ? el('p', { class: 'notice error' }, state.error) : null];
     const ignored = new Set(view.ignored);
+    const trash = new Set((view.trashNeeds ?? []).map((t) => t.id));
+    const wanted = new Set(view.groups.filter((g) => g.place === 'Chest' || g.place === 'Boss').flatMap((g) => g.items.map((a) => a.id)));
     const claimed = view.groups.flatMap((g) => g.items).filter((a) => a.method !== 'Unclaimed' && !ignored.has(a.id));
     const wins = (methods) => claimed.filter((a) => methods.includes(a.method)).length;
     const empty = !view.groups.length;
@@ -294,15 +334,17 @@
       empty ? null : el('div', { class: 'cards' },
         metric(view.settings.everything ? 'Chests and corpses' : 'Chests', count(view.groups.length)),
         metric('Items', count(claimed.reduce((n, a) => n + a.count, 0))),
-        metric('Need / greed wins', `${count(wins(['Need']))} / ${count(wins(['Greed']))}`),
+        metric('Need / greed wins', `${count(claimed.filter((a) => a.method === 'Need' && wanted.has(a.id)).length)} / ` +
+          `${count(wins(['Greed']))}`),
         metric('Handed out', count(wins(['Given', 'Grabbed'])))),
       note(view),
+      trashNeeds(view),
       empty ? el('p', { class: 'notice' }, view.hiddenGroups
         ? `No chest loot in this raid. Tick "Show everything" to see the ${plural(view.hiddenGroups, 'trash corpse')}.`
         : view.ignoredItems ? 'Every chest item in this raid is on the ignored list.'
           : 'No loot in this raid: no log recorded rolls, hand-outs or looted items. Clips made by the web clipper, or by '
             + 'EQLogClipper before it kept loot, leave loot out; merge the full logs or fresh clips to see it.') : null,
-      view.groups.map((g) => groupCard(g, ignored)),
+      view.groups.map((g) => groupCard(g, ignored, trash)),
       players(view)
     ];
   }
