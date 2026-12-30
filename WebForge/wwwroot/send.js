@@ -864,7 +864,7 @@
   //     total) updates the progress line. Throwing an error with `aborted` set says so without alarm;
   //   optional: extra (an element shown above the button), ready(characters) (called with the characters whose logs go
   //     in the zip whenever they change), abort() (Cancel while it delivers), once (hide the button once delivered),
-  //     preview(made, working) (the zip as soon as it can be made, see preview below).
+  //     preview(made, working) (the zip as soon as it can be made, see preview below), reset() (Start over).
   const saveToComputer = {
     button: 'Save zip',
     doing: 'Saving the zip…',
@@ -1042,6 +1042,7 @@
     stopEngine();
     startEngine();
     reset();
+    options.destination.reset?.();
     $('send-list').replaceChildren();
     $('send-identity').hidden = true;
     status(null);

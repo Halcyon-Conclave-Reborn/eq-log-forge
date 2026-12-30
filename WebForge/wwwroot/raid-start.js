@@ -82,40 +82,57 @@
       return values;
     }
 
+    // While a page made for the clip waits for it (a retry), what it was made with can't change: the retry sends to it.
+    let held = false;
     function lock(on) {
-      for (const input of Object.values(f)) input.disabled = on;
+      for (const [key, input] of Object.entries(f)) input.disabled = on || (held && key !== 'name');
     }
 
-    return { element, fill, named, read, lock };
+    function hold(on) {
+      held = on;
+      lock(false);
+    }
+
+    // Another raid: its name and times come from its clip again, even where the raider typed them for the last one.
+    function fresh() {
+      for (const key of ['title', 'reference', 'start', 'end']) typed.delete(key);
+    }
+
+    return { element, fill, named, read, lock, hold, fresh };
   }
 
   // ---------- Creating the raid page and sending the clip ----------
 
-  // A raid page created once: if the clip then doesn't get through, trying again sends it to the same page.
+  // Creates a raid page and sends the clip to it. Only a retry, for the same clip after it didn't get through, sends to
+  // the page already made; once sent, or after forget() (Start over, another raid or clip), the next start makes a new one.
   function starter() {
-    let made = null;
-    return async function start(values, file, fileName, { progress, checking, creating, signal }) {
-      if (!made) {
+    let pending = null;  // { made, key }: created for the clip `key`, which hasn't got through yet
+    const forget = () => { pending = null; };
+    async function start(values, file, fileName, { progress, checking, creating, signal }) {
+      const key = `${fileName}|${file.size ?? file.byteLength}`;
+      if (pending && pending.key !== key) pending = null;
+      if (!pending) {
         creating();
-        made = await api('POST', 'raids', { title: values.title, listed: values.listed, reference: values.reference || null,
+        const made = await api('POST', 'raids', { title: values.title, listed: values.listed, reference: values.reference || null,
           start: values.start || null, end: values.end || null }, null, { 'X-Create-Code': values.code });
         store.saveCode(values.code);
         store.saveEditToken(made.id, made.editToken);
         window.ForgeRaidsPage?.list();
+        pending = { made, key };
       }
+      const { made } = pending;
       try {
         await upload(made.id, file, { name: values.name, fileName, progress, checking, signal });
       } catch (error) {
-        if (error.aborted) {
-          error.message = 'Cancelled. The raid page is made: press the button again to send your clip to it.';
-        } else {
-          error.message += ' The raid page is made: press the button again to send your clip to it.';
-        }
+        const again = ' The raid page is made: press the button again to send your clip to it.';
+        error.message = error.aborted ? `Cancelled.${again}` : error.message + again;
         throw error;
       }
+      pending = null;
       window.ForgeRaidsPage?.list();
       return made;
-    };
+    }
+    return { start, forget, pending: () => pending !== null };
   }
 
   // What the raider needs next: the links, as a normal create shows them.
@@ -141,6 +158,13 @@
   const form = settings('start');
   const startRaid = starter();
   let controller = null;
+  let shown = null;  // the raid the form was filled for
+
+  // A clip that isn't the one a page was just made for: the next Create makes a new page.
+  function another() {
+    startRaid.forget();
+    form.hold(false);
+  }
 
   const toNewRaid = {
     button: 'Create the raid page and send my clip',
@@ -149,8 +173,17 @@
     extra: form.element,
     ready: (characters) => form.named(characters),
     async preview({ clip, character, start, end }, working) {
+      another();
+      const raid = `${character}|${start}|${end}`;
+      if (raid !== shown) form.fresh();
+      shown = raid;
       working('Finding the raids and bosses in your clip…');
       form.fill(await send.call('startView', { zip: clip.bytes, reference: character, start, end }));
+    },
+    reset() {
+      another();
+      form.fresh();
+      shown = null;
     },
     async deliver(clip, working) {
       const values = form.read();
@@ -159,7 +192,7 @@
       let made;
       try {
         const sending = `Sending ${clip.name} (${size(clip.size)}) to the new raid page…`;
-        made = await startRaid(values, new Blob([clip.bytes], { type: 'application/zip' }), clip.name, {
+        made = await startRaid.start(values, new Blob([clip.bytes], { type: 'application/zip' }), clip.name, {
           signal: controller.signal,
           creating: () => working('Creating the raid page…'),
           progress: (part) => working(sending, Math.round(part * 100), 100),
@@ -167,7 +200,7 @@
         });
       } finally {
         controller = null;
-        form.lock(false);
+        form.hold(startRaid.pending());
       }
       return { done: `Started the raid page “${values.title}” and sent ${clip.name} (${size(clip.size)}) to it as ` +
         `${values.name}.`, next: links(made, 'start') };
@@ -220,7 +253,7 @@
       buttons.forEach((button) => { button.disabled = true; });
       handed.lock(true);
       try {
-        const made = await startHanded(values, entry.bytes, entry.name, {
+        const made = await startHanded.start(values, entry.bytes, entry.name, {
           creating: () => say('Creating the raid page…'),
           progress: (part) => say(`Sending… ${Math.round(part * 100)}%`),
           checking: () => say('Checking…')
@@ -233,7 +266,7 @@
       } catch (error) {
         say(error.message);
         buttons.forEach((button) => { button.disabled = false; });
-        handed.lock(false);
+        handed.hold(startHanded.pending());
       }
     });
     $('start-handoff-dismiss').addEventListener('click', async () => {

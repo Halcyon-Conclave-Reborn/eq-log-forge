@@ -25,7 +25,8 @@
 // Then "Start from my log", with the same folder and raid: on raids.html, which must not load the engine before the raider
 // starts, the folder is dropped and the character and raid picked; the page's name must be CONFIG's send.raid.title and
 // its times and reference those of the raid. The raid page is started with the clip: the zip sent and the one stored
-// must be the clipper's, byte for byte, and the master log the command-line Forge's. Then the same from the merge page
+// must be the clipper's, byte for byte, and the master log the command-line Forge's. Start over and the same raid under
+// another name must start a second raid page and leave the first as it was. Then the same from the merge page
 // (Save zip, Start a raid page with it), which must make no request off its own site, and raids.html's offer of it,
 // which must not load the engine and is forgotten once started.
 // FORGE_E2E_API, FORGE_E2E_STORAGE, FORGE_E2E_CONNECTION and FORGE_E2E_SITE_PORT point it at another local backend
@@ -772,6 +773,29 @@ function native(reference, start, end, clips, folder) {
         s.fromFolder = await check(page, '#start-edit-link', s.form.title, 'from the folder');
         raids.push({ id: s.fromFolder.raid, title: s.form.title, unlisted: false });
         await shot(page, 's2-started.png', '#send-save');
+
+        // Start over, the same raid again under another name: a second raid page, the first one left as it was.
+        await page.click('#send-start-over');
+        await start(page);
+        await pickRaid(page);
+        s.again = { refilled: await page.inputValue('#start-title') };
+        if (s.again.refilled !== want.title) problem(`after Start over the name is "${s.again.refilled}", expected "${want.title}"`);
+        const title = `${want.title.slice(0, 70)} (again)`;
+        await page.fill('#start-title', title);
+        await page.click('#send-deliver');
+        await idle(page);
+        s.again.status = await status(page);
+        if (s.again.status) problem(`starting again says "${s.again.status}"`);
+        s.again.result = await page.locator('#send-result-file').innerText();
+        if (!s.again.result.startsWith(`Started the raid page “${title}”`)) problem(`after starting again: "${s.again.result}"`);
+        s.again.made = await check(page, '#start-edit-link', title, 'started again');
+        if (s.again.made.raid === s.fromFolder.raid) problem('Start over sent the second clip to the first raid page');
+        else raids.push({ id: s.again.made.raid, title, unlisted: false });
+        const first = await api('GET', `raids/${s.fromFolder.raid}`);
+        s.again.first = { title: first.title, uploads: first.uploads.length };
+        if (first.title !== s.form.title || first.uploads.length !== 1) {
+          problem(`starting again changed the first raid page: "${first.title}", ${first.uploads.length} uploads`);
+        }
         await Promise.all([page.waitForURL(/raid\.html#[^/]+$/), page.click('#start-open-raid')]);
         await page.waitForSelector('#uploads', { state: 'visible' });
         s.opened = { editor: await page.locator('#editor').isVisible(), title: await page.locator('#raid-title').innerText() };
@@ -836,7 +860,7 @@ function native(reference, start, end, clips, folder) {
   // The public list: listed raids only.
   const listed = (await api('GET', 'raids')).raids.map((x) => x.id);
   for (const raid of raids) {
-    if (listed.includes(raid.id) === raid.unlisted) problem(`${raid.title} is ${raid.unlisted ? '' : 'not '}on the public list`);
+    if (listed.includes(raid.id) === raid.unlisted) problems.push(`list: ${raid.title} is ${raid.unlisted ? '' : 'not '}on the public list`);
   }
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   await page.goto(base + 'raids.html');
