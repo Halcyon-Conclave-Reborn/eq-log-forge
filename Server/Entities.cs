@@ -52,6 +52,10 @@ public sealed class UploadEntity : ITableEntity
     public string? Server { get; set; }
     public int Lines { get; set; }
     public DateTimeOffset Created { get; set; }
+    // The uploaded blob as confirmed; the upload link stays valid a while, so a later replacement is refused.
+    public string? BlobETag { get; set; }
+    // Times the job started checking it; one that keeps crashing the job is rejected rather than retried forever.
+    public int Attempts { get; set; }
 }
 
 public static class UploadState

@@ -1,6 +1,7 @@
 using Azure;
 using Azure.Data.Tables;
 using Azure.Storage.Blobs.Models;
+using Azure.Storage.Queues.Models;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
 
@@ -13,16 +14,23 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
 {
     // One engine job at a time in this process: a big merge needs most of the instance's memory.
     private static readonly SemaphoreSlim Engine = new(1, 1);
+    // A message for a raid another instance is working on comes back after this.
+    public static readonly TimeSpan Busy = TimeSpan.FromSeconds(20);
+    // Tries per upload and per message (host.json allows 3 deliveries); the next try gives up with a reason instead.
+    public const int MaxAttempts = 2;
+
+    // Runs just before results are committed; tests use it to change the raid mid-merge.
+    public Func<Task>? BeforeCommit { get; set; }
 
     [Function("Rebuild")]
-    public async Task Run([QueueTrigger(Storage.RebuildQueue, Connection = "AzureWebJobsStorage")] string raidId,
+    public async Task Run([QueueTrigger(Storage.RebuildQueue, Connection = "AzureWebJobsStorage")] QueueMessage message,
         CancellationToken token)
     {
         await storage.Ready();
         await Engine.WaitAsync(token);
         try
         {
-            await Process(raidId.Trim(), token);
+            await Process(message.MessageText.Trim(), message.DequeueCount, token);
         }
         finally
         {
@@ -30,8 +38,16 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
         }
     }
 
-    private async Task Process(string id, CancellationToken token)
+    public async Task Process(string id, long delivery, CancellationToken token)
     {
+        if (await storage.Raid(id, token) == null) return;
+        await using var hold = await RaidLock.Take(storage.Clips, id, token);
+        if (hold == null)
+        {
+            await storage.Enqueue(id, token, Busy);
+            return;
+        }
+        token = hold.Token;
         var raid = await storage.Raid(id, token);
         if (raid == null) return;
         var work = Directory.CreateTempSubdirectory("forge-raid-").FullName;
@@ -45,13 +61,20 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
             var signature = RaidState.Signature(raid, ready);
             if (ready.Count == 0)
             {
-                await Save(id, new() { ["BuiltSignature"] = null, ["Uploads"] = 0, ["Server"] = null }, token);
-                await Prune(id, null, token);
+                await Commit(id, null, new() { ["BuiltSignature"] = null, ["Uploads"] = 0, ["Server"] = null }, token);
                 return;
             }
             if (signature == raid.BuiltSignature || signature == raid.FailedSignature)
             {
                 if (raid.Uploads != ready.Count) await Save(id, new() { ["Uploads"] = ready.Count }, token);
+                return;
+            }
+            if (delivery > MaxAttempts)
+            {
+                // Earlier tries of this message ended without a word (the instance ran out of memory or time, say).
+                log.LogWarning("Raid {Raid} gave up merging {Signature} after {Count} tries", id, signature, delivery - 1);
+                await Save(id, new() { ["FailedSignature"] = signature, ["Building"] = null, ["Uploads"] = ready.Count,
+                    ["FailedMessage"] = "The merge stopped before it finished. The raid's creator can press Merge again." }, token);
                 return;
             }
 
@@ -93,19 +116,52 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
                     }
                 }, token);
             }
-            await Save(id, new()
-            {
-                ["BuiltSignature"] = signature, ["BuiltReference"] = manifest.Reference, ["BuiltStart"] = manifest.Start,
-                ["BuiltEnd"] = manifest.End, ["BuiltAt"] = DateTimeOffset.UtcNow, ["Building"] = null, ["FailedSignature"] = null,
-                ["FailedMessage"] = null, ["Uploads"] = ready.Count
-            }, token);
-            await Prune(id, signature, token);
-            log.LogInformation("Raid {Raid} merged from {Count} clips ({Signature})", id, ready.Count, signature);
+            if (BeforeCommit != null) await BeforeCommit();
+            if (await Commit(id, signature, new()
+                {
+                    ["BuiltSignature"] = signature, ["BuiltReference"] = manifest.Reference, ["BuiltStart"] = manifest.Start,
+                    ["BuiltEnd"] = manifest.End, ["BuiltAt"] = DateTimeOffset.UtcNow, ["Building"] = null, ["FailedSignature"] = null,
+                    ["FailedMessage"] = null, ["Uploads"] = ready.Count
+                }, token))
+                log.LogInformation("Raid {Raid} merged from {Count} clips ({Signature})", id, ready.Count, signature);
         }
         finally
         {
             Directory.Delete(work, true);
         }
+    }
+
+    // Publishes a merge only if the raid still has the inputs it was made from: an upload removed or a setting changed
+    // meanwhile means these results are already out of date, so they're dropped and the raid is queued again. The raid
+    // row is written only if it hasn't changed since it was read.
+    private async Task<bool> Commit(string id, string? signature, Dictionary<string, object?> values, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var raid = await storage.Raid(id, token);
+            if (raid == null) return false;
+            var uploads = await storage.UploadsOf(id, token);
+            var current = uploads.Any(u => u.State == UploadState.Ready) ? RaidState.Signature(raid, uploads) : null;
+            if (current != signature)
+            {
+                log.LogInformation("Raid {Raid} changed while merging; merging again", id);
+                await Prune(id, raid.BuiltSignature, token);
+                await storage.Enqueue(id, token);
+                return false;
+            }
+            try
+            {
+                await storage.Raids.UpdateEntityAsync(Row(id, values), raid.ETag, TableUpdateMode.Merge, token);
+            }
+            catch (RequestFailedException e) when (e.Status == 412)
+            {
+                continue;
+            }
+            await Prune(id, signature, token);
+            return true;
+        }
+        await storage.Enqueue(id, token);
+        return false;
     }
 
     // Re-filters one confirmed upload into clean/<raid>/<upload>.zip, or rejects it with a reason the page shows.
@@ -116,9 +172,24 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
         Directory.CreateDirectory(folder);
         try
         {
-            var path = Path.Combine(folder, "upload.zip");
-            try { await incoming.DownloadToAsync(path, token); }
+            if (upload.Attempts >= MaxAttempts)
+                throw new RuleException("Checking that file stopped the server. Send a clip of just the raid instead.");
+            upload.Attempts++;
+            if (!await Update(upload, token)) return;
+
+            BlobProperties properties;
+            try { properties = (await incoming.GetPropertiesAsync(cancellationToken: token)).Value; }
             catch (RequestFailedException e) when (Storage.IsMissing(e)) { throw new RuleException("The upload went missing. Send it again."); }
+            if (properties.ContentLength > Rules.MaxUploadBytes) throw new RuleException(Rules.TooBig);
+            if (!string.IsNullOrEmpty(upload.BlobETag) && properties.ETag.ToString() != upload.BlobETag)
+                throw new RuleException(Changed);
+            var path = Path.Combine(folder, "upload.zip");
+            try
+            {
+                await incoming.DownloadToAsync(path, new BlobDownloadToOptions
+                    { Conditions = new BlobRequestConditions { IfMatch = properties.ETag } }, token);
+            }
+            catch (RequestFailedException e) when (e.Status is 404 or 412) { throw new RuleException(Changed); }
             var clean = Clips.Clean(path, Path.Combine(folder, "clean"), token);
             var server = string.IsNullOrEmpty(raid.Server) ? uploads.FirstOrDefault(u => u.State == UploadState.Ready)?.Server : raid.Server;
             if (server != null && server != clean.Server)
@@ -137,32 +208,63 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
         }
         catch (RuleException e)
         {
-            upload.State = UploadState.Rejected;
-            upload.Message = e.Message;
+            Reject(upload, e.Message);
         }
-        catch (InvalidDataException e)
+        catch (Exception e) when (e is not (OperationCanceledException or RequestFailedException))
         {
-            upload.State = UploadState.Rejected;
-            upload.Message = e.Message;
+            // Anything else about the file itself (a broken archive, or worse) rejects it; the raid carries on.
+            log.LogWarning(e, "Upload {Upload} of raid {Raid} couldn't be checked", upload.RowKey, raid.RowKey);
+            Reject(upload, e is InvalidDataException ? e.Message : "That file couldn't be checked. Send a clip of just the raid instead.");
         }
-        await storage.Uploads.UpdateEntityAsync(upload, ETag.All, TableUpdateMode.Replace, token);
+        if (!await Update(upload, token))
+        {
+            // Removed while it was being checked.
+            await storage.Clips.DeleteBlobIfExistsAsync(Storage.Clean(raid.RowKey, upload.RowKey), cancellationToken: token);
+            upload.State = UploadState.Rejected;
+        }
         await incoming.DeleteIfExistsAsync(cancellationToken: token);
     }
 
+    private const string Changed = "The upload changed after it was sent. Send it again.";
+
+    private static void Reject(UploadEntity upload, string message)
+    {
+        upload.State = UploadState.Rejected;
+        upload.Message = message;
+    }
+
+    // False if the row was removed or changed meanwhile.
+    private async Task<bool> Update(UploadEntity upload, CancellationToken token)
+    {
+        try
+        {
+            upload.ETag = (await storage.Uploads.UpdateEntityAsync(upload, upload.ETag, TableUpdateMode.Replace, token)).Headers.ETag
+                ?? upload.ETag;
+            return true;
+        }
+        catch (RequestFailedException e) when (e.Status is 404 or 412)
+        {
+            return false;
+        }
+    }
+
     // Writes only these columns, so an edit made meanwhile (a new title, say) isn't lost.
-    private Task Save(string id, Dictionary<string, object?> values, CancellationToken token)
+    private Task Save(string id, Dictionary<string, object?> values, CancellationToken token) =>
+        storage.Raids.UpdateEntityAsync(Row(id, values), ETag.All, TableUpdateMode.Merge, token);
+
+    private static TableEntity Row(string id, Dictionary<string, object?> values)
     {
         var entity = new TableEntity(RaidEntity.Partition, id);
         // Tables can't store null, so a cleared text column is empty.
         foreach (var (key, value) in values) entity[key] = value ?? "";
-        return storage.Raids.UpdateEntityAsync(entity, ETag.All, TableUpdateMode.Merge, token);
+        return entity;
     }
 
-    // Removes results other than the current ones.
+    // Removes results other than the ones the raid row points to. Only the lock holder writes results, so nothing newer exists.
     private async Task Prune(string id, string? keep, CancellationToken token)
     {
         await foreach (var blob in storage.Results.GetBlobsAsync(new GetBlobsOptions { Prefix = id + "/" }, token))
-            if (keep == null || !blob.Name.StartsWith($"{id}/{keep}/", StringComparison.Ordinal))
+            if (string.IsNullOrEmpty(keep) || !blob.Name.StartsWith($"{id}/{keep}/", StringComparison.Ordinal))
                 await storage.Results.DeleteBlobIfExistsAsync(blob.Name, cancellationToken: token);
     }
 }

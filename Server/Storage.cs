@@ -107,7 +107,8 @@ public sealed class Storage
         }
     }
 
-    public async Task Enqueue(string raid, CancellationToken token) => await Queue.SendMessageAsync(raid, token);
+    public async Task Enqueue(string raid, CancellationToken token, TimeSpan? delay = null) =>
+        await Queue.SendMessageAsync(raid, delay, cancellationToken: token);
 
     public async Task<RaidEntity?> Raid(string id, CancellationToken token)
     {

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Azure;
 using Azure.Data.Tables;
+using Azure.Storage.Blobs.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Azure.Functions.Worker;
@@ -108,8 +109,17 @@ public sealed class RaidApi(Storage storage, Limiter limiter, ILogger<RaidApi> l
             Size = Rules.Size(body.Size), State = UploadState.Waiting, Created = DateTimeOffset.UtcNow
         };
         var existing = await storage.UploadsOf(id, token);
-        if (existing.Count(u => u.State != UploadState.Rejected) >= Rules.MaxUploadsPerRaid)
-            throw new RuleException($"This raid already has {Rules.MaxUploadsPerRaid} logs.");
+        var now = DateTimeOffset.UtcNow;
+        foreach (var old in existing.Where(u => RaidState.Abandoned(u, now)))
+        {
+            try
+            {
+                await storage.Clips.DeleteBlobIfExistsAsync(Storage.Incoming(id, old.RowKey), cancellationToken: token);
+                await storage.Uploads.DeleteEntityAsync(id, old.RowKey, old.ETag, token);
+            }
+            catch (RequestFailedException e) when (e.Status is 404 or 412) { }
+        }
+        if (RaidState.Full(existing, now) is { } full) throw new RuleException(full);
         await storage.Uploads.AddEntityAsync(upload, token);
         var (url, expires) = await storage.UploadLink(Storage.Incoming(id, upload.RowKey), token);
         return Json(new UploadTicket(upload.RowKey, url.AbsoluteUri, expires.ToString("O"), Rules.MaxUploadBytes),
@@ -131,12 +141,19 @@ public sealed class RaidApi(Storage storage, Limiter limiter, ILogger<RaidApi> l
         var folder = Directory.CreateTempSubdirectory("forge-confirm-").FullName;
         try
         {
-            long size;
-            try { size = (await blob.GetPropertiesAsync(cancellationToken: token)).Value.ContentLength; }
+            BlobProperties properties;
+            try { properties = (await blob.GetPropertiesAsync(cancellationToken: token)).Value; }
             catch (RequestFailedException e) when (Storage.IsMissing(e)) { throw new RuleException("The upload didn't arrive. Try sending it again."); }
+            var (size, tag) = (properties.ContentLength, properties.ETag);
             if (size > Rules.MaxUploadBytes) throw new RejectedException(Rules.TooBig);
             var path = Path.Combine(folder, "upload.zip");
-            await blob.DownloadToAsync(path, token);
+            // Exactly the blob just measured; the job later refuses it if it's been replaced since.
+            try
+            {
+                await blob.DownloadToAsync(path, new BlobDownloadToOptions
+                    { Conditions = new BlobRequestConditions { IfMatch = tag } }, token);
+            }
+            catch (RequestFailedException e) when (e.Status is 404 or 412) { throw new RejectedException("The upload changed while it was being checked. Send it again."); }
             try
             {
                 var logs = Clips.Inspect(path);
@@ -151,6 +168,7 @@ public sealed class RaidApi(Storage storage, Limiter limiter, ILogger<RaidApi> l
                 throw new RejectedException(e.Message);
             }
             entity.Size = size;
+            entity.BlobETag = tag.ToString();
             entity.State = UploadState.Checking;
             await storage.Uploads.UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, token);
             await storage.Enqueue(id, token);

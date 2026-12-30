@@ -34,6 +34,20 @@ public static class RaidState
             status, message, editor, uploads.Where(u => u.State != UploadState.Waiting).Select(Upload).ToArray(), results);
     }
 
+    // An upload link that was never confirmed: its link has long expired, so the row only takes up room.
+    public static bool Abandoned(UploadEntity upload, DateTimeOffset now) =>
+        upload.State == UploadState.Waiting && now - upload.Created > Storage.UploadWindow + TimeSpan.FromMinutes(10);
+
+    // Why a raid can't take another upload right now, if it can't. Abandoned rows aren't counted.
+    public static string? Full(IEnumerable<UploadEntity> uploads, DateTimeOffset now)
+    {
+        var live = uploads.Where(u => u.State != UploadState.Rejected && !Abandoned(u, now)).ToList();
+        if (live.Count >= Rules.MaxUploadsPerRaid) return $"This raid already has {Rules.MaxUploadsPerRaid} logs.";
+        if (live.Count(u => u.State == UploadState.Waiting) >= Rules.MaxWaitingPerRaid)
+            return "Lots of people are sending logs to this raid right now. Try again in a few minutes.";
+        return null;
+    }
+
     public static UploadView Upload(UploadEntity u) => new(u.RowKey, u.Name, u.FileName, u.Size, u.State, u.Message,
         string.IsNullOrEmpty(u.Characters) ? [] : u.Characters.Split(','), u.Lines, u.Created.ToString("O"));
 

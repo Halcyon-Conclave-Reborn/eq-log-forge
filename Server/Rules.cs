@@ -9,6 +9,8 @@ public static partial class Rules
     public const string TimeFormat = "yyyy-MM-dd HH:mm:ss";
     public const long MaxUploadBytes = 25L << 20;
     public const int MaxUploadsPerRaid = 60;
+    // Upload links handed out but not yet confirmed, per raid at once.
+    public const int MaxWaitingPerRaid = 10;
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();

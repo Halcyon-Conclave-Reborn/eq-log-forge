@@ -1,7 +1,10 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Text.Json;
+using Azure.Storage.Blobs.Models;
 using ForgeServer;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Forge.Tests;
 
@@ -201,5 +204,184 @@ public sealed class ServerTests
         Assert.AreEqual("failed", RaidState.Status(raid, ready).Status);
         raid.BuiltSignature = signature;
         Assert.AreEqual("ready", RaidState.Status(raid, ready).Status);
+    }
+
+    [TestMethod]
+    public void AZipThatExpandsFarBeyondWhatItClaimsIsRefusedWhileReading()
+    {
+        // A .gz inside the zip: the zip only knows the compressed size, so the quick check passes.
+        var line = System.Text.Encoding.ASCII.GetBytes(Line(0, "You hit a giant for 505 points of damage.") + "\r\n");
+        var path = Path.Combine(folder, "bomb.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        using (var gzip = new GZipStream(zip.CreateEntry("eqlog_Aria_teek.txt.gz").Open(), CompressionLevel.SmallestSize))
+            for (var kept = 0L; kept <= Clips.MaxKept; kept += line.Length) gzip.Write(line);
+        Assert.IsTrue(new FileInfo(path).Length < 1 << 20);
+        Assert.AreEqual(1, Clips.Inspect(path).Count);
+
+        var refused = Assert.ThrowsExactly<RuleException>(() => Clips.Clean(path, Path.Combine(folder, "clean")));
+        StringAssert.Contains(refused.Message, "too big");
+        Assert.ThrowsExactly<RuleException>(() => Clips.Clean(path, Path.Combine(folder, "clean"), default, new ClipBudget(1 << 20, long.MaxValue)));
+    }
+
+    [TestMethod]
+    public void UnconfirmedUploadLinksExpireAndCantFillARaid()
+    {
+        var now = DateTimeOffset.UtcNow;
+        UploadEntity Upload(string state, double minutesAgo) => new() { State = state, Created = now.AddMinutes(-minutesAgo) };
+        var abandoned = Enumerable.Range(0, 100).Select(_ => Upload(UploadState.Waiting, 60)).ToList();
+        Assert.IsTrue(abandoned.All(u => RaidState.Abandoned(u, now)));
+        Assert.IsFalse(RaidState.Abandoned(Upload(UploadState.Waiting, 5), now));
+        Assert.IsFalse(RaidState.Abandoned(Upload(UploadState.Ready, 600), now));
+        Assert.IsNull(RaidState.Full(abandoned, now));
+
+        var sending = Enumerable.Range(0, Rules.MaxWaitingPerRaid).Select(_ => Upload(UploadState.Waiting, 1)).ToList();
+        Assert.IsNotNull(RaidState.Full(sending, now));
+        Assert.IsNull(RaidState.Full(sending.Skip(1), now));
+        var full = Enumerable.Range(0, Rules.MaxUploadsPerRaid).Select(_ => Upload(UploadState.Ready, 60)).ToList();
+        Assert.IsNotNull(RaidState.Full(full, now));
+        Assert.IsNull(RaidState.Full(full.Skip(1).Append(Upload(UploadState.Rejected, 1)), now));
+    }
+
+    // The job against storage. These run when FORGE_AZURITE holds a connection string (UseDevelopmentStorage=true with
+    // Azurite running and no Functions host using it); otherwise they're skipped.
+    private static async Task<Storage> Azurite()
+    {
+        var connection = Environment.GetEnvironmentVariable("FORGE_AZURITE");
+        if (string.IsNullOrEmpty(connection)) Assert.Inconclusive("Set FORGE_AZURITE to run the job against Azurite.");
+        var storage = new Storage(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["AzureWebJobsStorage"] = connection }).Build());
+        await storage.Ready();
+        await storage.Queue.ClearMessagesAsync();
+        return storage;
+    }
+
+    private static async Task<RaidEntity> NewRaid(Storage storage)
+    {
+        var raid = new RaidEntity { RowKey = Tokens.NewId(), Title = "Hate", EditHash = "-", Created = DateTimeOffset.UtcNow };
+        await storage.Raids.AddEntityAsync(raid);
+        return raid;
+    }
+
+    private int sent;
+
+    private async Task<UploadEntity> Send(Storage storage, RaidEntity raid, string zip, int attempts = 0)
+    {
+        var upload = new UploadEntity
+        {
+            PartitionKey = raid.RowKey, RowKey = Tokens.NewId(), Name = "Someone", FileName = "clip.zip", Size = new FileInfo(zip).Length,
+            State = UploadState.Checking, Created = DateTimeOffset.UtcNow.AddSeconds(sent++), Attempts = attempts
+        };
+        var blob = storage.Clips.GetBlobClient(Storage.Incoming(raid.RowKey, upload.RowKey));
+        upload.BlobETag = (await blob.UploadAsync(zip, overwrite: true)).Value.ETag.ToString();
+        await storage.Uploads.AddEntityAsync(upload);
+        return upload;
+    }
+
+    private static async Task<bool> Queued(Storage storage, string raid) =>
+        (await storage.Queue.PeekMessagesAsync(32)).Value.Any(m => m.MessageText == raid);
+
+    private static async Task<List<string>> Results(Storage storage, string raid)
+    {
+        var names = new List<string>();
+        await foreach (var blob in storage.Results.GetBlobsAsync(new GetBlobsOptions { Prefix = raid + "/" })) names.Add(blob.Name);
+        return names;
+    }
+
+    private (string Aria, string Borin) RaidZips()
+    {
+        var (aria, borin) = Raid();
+        return (Zip("aria.zip", ("eqlog_Aria_teek.txt", File.ReadAllText(aria))), Zip("borin.zip", ("eqlog_Borin_teek.txt", File.ReadAllText(borin))));
+    }
+
+    [TestMethod]
+    public async Task AMergeOvertakenByARemovalIsDroppedAndTheRaidMergedAgain()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var (aria, borin) = RaidZips();
+        var first = await Send(storage, raid, aria);
+        var second = await Send(storage, raid, borin);
+        var job = new Rebuild(storage, NullLogger<Rebuild>.Instance);
+        // What RemoveUpload does, while the job is merging both clips.
+        job.BeforeCommit = async () =>
+        {
+            await storage.Clips.DeleteBlobIfExistsAsync(Storage.Clean(raid.RowKey, second.RowKey));
+            await storage.Uploads.DeleteEntityAsync(raid.RowKey, second.RowKey);
+        };
+
+        await job.Process(raid.RowKey, 1, default);
+
+        var after = (await storage.Raid(raid.RowKey, default))!;
+        Assert.IsTrue(string.IsNullOrEmpty(after.BuiltSignature));
+        Assert.AreEqual(0, (await Results(storage, raid.RowKey)).Count);
+        Assert.IsTrue(await Queued(storage, raid.RowKey));
+
+        job.BeforeCommit = null;
+        await job.Process(raid.RowKey, 1, default);
+        after = (await storage.Raid(raid.RowKey, default))!;
+        var uploads = await storage.UploadsOf(raid.RowKey, default);
+        Assert.AreEqual(Builder.Signature([first.RowKey], new BuildSettings(null, null, null)), after.BuiltSignature);
+        var results = await Results(storage, raid.RowKey);
+        Assert.IsTrue(results.Count > 0);
+        Assert.IsTrue(results.All(n => n.StartsWith($"{raid.RowKey}/{after.BuiltSignature}/", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task ARaidAnotherJobHoldsIsLeftAloneAndQueuedAgain()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var upload = await Send(storage, raid, RaidZips().Aria);
+        await using (var held = await RaidLock.Take(storage.Clips, raid.RowKey, default))
+        {
+            Assert.IsNotNull(held);
+            Assert.IsNull(await RaidLock.Take(storage.Clips, raid.RowKey, default));
+            await new Rebuild(storage, NullLogger<Rebuild>.Instance).Process(raid.RowKey, 1, default);
+        }
+        Assert.AreEqual(UploadState.Checking, (await storage.Uploads.GetEntityAsync<UploadEntity>(raid.RowKey, upload.RowKey)).Value.State);
+        // Queued again, out of sight for a while.
+        Assert.IsFalse(await Queued(storage, raid.RowKey));
+        Assert.AreEqual(1, (await storage.Queue.GetPropertiesAsync()).Value.ApproximateMessagesCount);
+        await using var again = await RaidLock.Take(storage.Clips, raid.RowKey, default);
+        Assert.IsNotNull(again);
+    }
+
+    [TestMethod]
+    public async Task AReplacedOrRepeatedlyFailingUploadIsRejectedAndTheRestStillMerge()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var (aria, borin) = RaidZips();
+        var replaced = await Send(storage, raid, aria);
+        // The upload link is still valid after confirming; whatever is put there later is refused unread.
+        await storage.Clips.GetBlobClient(Storage.Incoming(raid.RowKey, replaced.RowKey)).UploadAsync(borin, overwrite: true);
+        var crashing = await Send(storage, raid, aria, attempts: Rebuild.MaxAttempts);
+        var good = await Send(storage, raid, borin);
+
+        await new Rebuild(storage, NullLogger<Rebuild>.Instance).Process(raid.RowKey, 1, default);
+
+        var uploads = (await storage.UploadsOf(raid.RowKey, default)).ToDictionary(u => u.RowKey);
+        Assert.AreEqual((UploadState.Rejected, "The upload changed after it was sent. Send it again."),
+            (uploads[replaced.RowKey].State, uploads[replaced.RowKey].Message));
+        Assert.AreEqual(UploadState.Rejected, uploads[crashing.RowKey].State);
+        Assert.AreEqual((UploadState.Ready, 1), (uploads[good.RowKey].State, uploads[good.RowKey].Attempts));
+        Assert.AreEqual(Builder.Signature([good.RowKey], new BuildSettings(null, null, null)),
+            (await storage.Raid(raid.RowKey, default))!.BuiltSignature);
+    }
+
+    [TestMethod]
+    public async Task AMergeThatKeepsStoppingEndsUpFailedInsteadOfRetryingForever()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var upload = await Send(storage, raid, RaidZips().Aria);
+
+        await new Rebuild(storage, NullLogger<Rebuild>.Instance).Process(raid.RowKey, Rebuild.MaxAttempts + 1, default);
+
+        var after = (await storage.Raid(raid.RowKey, default))!;
+        var uploads = await storage.UploadsOf(raid.RowKey, default);
+        Assert.AreEqual(UploadState.Ready, uploads.Single().State);
+        Assert.AreEqual(("failed", RaidState.Signature(after, uploads)), (RaidState.Status(after, uploads).Status, after.FailedSignature));
+        Assert.AreEqual(0, (await Results(storage, raid.RowKey)).Count);
     }
 }
