@@ -13,7 +13,8 @@
 // Encounters must list exactly the case's optional "encounters" bosses ({ name, zone, raid, attempts, killed }, same rows
 // in the same order, killed: null for "Not killed"); clicking the first must pick its fight on the timeline and in Fights
 // (encounters.png), and the copied summary note must name each expected kill. The segment picker's sums must add up
-// (segments.cjs; segments.png, segments-kills.png).
+// (segments.cjs; segments.png, segments-kills.png), and so must every pick's player breakdowns, which must also match each
+// fight's detail in Fights (breakdown.cjs; breakdown-*.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');

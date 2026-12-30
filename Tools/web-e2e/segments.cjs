@@ -5,8 +5,10 @@
 // hits, healing over every fight with something picked, the deaths that go with them, the fights and the picked time.
 // Everything must also equal the whole raid's Fights detail. The picker must announce each pick, the Fights list must
 // then show just the picked fights and the timeline shade the picked stretches.
-// Screenshots: segments.png (everything picked), segments-kills.png (Kills only).
+// Screenshots: segments.png (everything picked), segments-kills.png (Kills only). Every pick's player breakdowns are
+// checked against it too (breakdown.cjs).
 const path = require('path');
+const breakdown = require('./breakdown.cjs');
 
 const METRICS = ['dealt', 'taken', 'healing'];
 
@@ -161,6 +163,8 @@ async function checkSegments(page, folder) {
     const want = expected(seg, (f, m) => pick.on(f, m));
     const label = pick.name ? `${pick.key} ${pick.name}` : pick.key;
     problems.push(...compare(label, want, got));
+    // Each actor's breakdown adds up to their Summary rows (breakdown.cjs).
+    problems.push(...await breakdown.checkPick(page, label));
     if (detail.source !== 'segments' || detail.all !== (pick.key === 'all') || detail.fights.join() !== want.fights.join()) {
       problems.push(`${label}: announced ${JSON.stringify({ ...detail, ranges: detail.ranges.length })}`);
     }
@@ -170,6 +174,10 @@ async function checkSegments(page, folder) {
       const whole = await page.evaluate(() => window.ForgeViews.segments.whole());
       problems.push(...compareWhole(whole, got));
       await page.locator('.seg').screenshot({ path: path.join(folder, 'segments.png') });
+      const fights = await breakdown.checkFights(page);
+      const clicks = await breakdown.checkClicks(page, folder);
+      r.breakdown = { ...fights.r, ...clicks.r };
+      problems.push(...fights.problems.map((p) => `breakdown: ${p}`), ...clicks.problems.map((p) => `breakdown: ${p}`));
     } else {
       // The Fights list shows just the picked fights, and the timeline shades the picked stretches.
       const starts = await page.locator('#fights .fight-row:not(.whole)').evaluateAll((rows) => rows.map((row) => row.dataset.start));
@@ -179,6 +187,7 @@ async function checkSegments(page, folder) {
       if (!shaded.includes(`Shaded: ${want.ranges} stretch`)) problems.push(`${label}: the timeline says "${shaded}"`);
     }
     if (pick.key === 'kills') await page.locator('.seg').screenshot({ path: path.join(folder, 'segments-kills.png') });
+    if (pick.key === 'mob') problems.push(...(await breakdown.checkMob(page, folder, label)).map((p) => `breakdown: ${p}`));
   }
   await page.locator('.seg [data-chip="all"]').click();
   return { r, problems };

@@ -17,6 +17,9 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // segments.json is stored too: not for raids built before the segment picker, nor when the picker's data failed (the
     // rest of the raid is still published; raid.js then leaves the picker hidden).
     public bool Segments { get; init; }
+    // And every fight's breakdown-N.json, the player breakdowns that add up to the segments: not for raids built before
+    // them, nor when the segments or the breakdowns failed.
+    public bool Breakdown { get; init; }
 }
 
 public static class Builder
@@ -33,6 +36,8 @@ public static class Builder
     public static string Fight(int number) => $"fight-{number}.json";
     // The segment picker's bosses, pulls, trash and mobs (RaidSegments).
     public const string Segments = "segments.json";
+    // A fight's ability rows and death recaps (Breakdowns), numbered like fight-N.json.
+    public static string Breakdown(int number) => $"breakdown-{number}.json";
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -84,19 +89,38 @@ public static class Builder
                 ViewJson.Default.FightDetail));
         }
         Write(Loot, JsonSerializer.Serialize(LootLedger.Build(raid).View(LootStored), LootViewJson.Default.LootView));
-        var segments = false;
+        SegmentView? segments = null;
         try
         {
-            Write(Segments, JsonSerializer.Serialize(RaidSegments.Build(view), SegmentJson.Default.SegmentView));
-            segments = true;
+            segments = RaidSegments.Build(view);
+            Write(Segments, JsonSerializer.Serialize(segments, SegmentJson.Default.SegmentView));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
+            segments = null;
             skipped?.Invoke(Segments, e);
+        }
+        var breakdowns = false;
+        if (segments is not null)
+        {
+            try
+            {
+                foreach (var fight in Breakdowns.Build(view, segments))
+                {
+                    token.ThrowIfCancellationRequested();
+                    Write(Breakdown(fight.Number), JsonSerializer.Serialize(fight, ViewJson.Default.BreakdownFight));
+                }
+                breakdowns = true;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                foreach (var file in Directory.EnumerateFiles(output, "breakdown-*.json")) File.Delete(file);
+                skipped?.Invoke("breakdown-N.json", e);
+            }
         }
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
-            encounters.Fought, RaidRoster.Of(raid)) { Segments = segments };
+            encounters.Fought, RaidRoster.Of(raid)) { Segments = segments is not null, Breakdown = breakdowns };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
     }

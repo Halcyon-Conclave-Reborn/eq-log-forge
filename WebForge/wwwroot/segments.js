@@ -393,9 +393,9 @@
         }
       }
       for (const row of fight.healing) add(healing, row[0], row, HEAL);
-      for (const [offset, dead, killer, mob] of fight.deaths) {
-        if (mob < 0 || picked[fight.leaves[mob]]) deaths.push({ at: fight.from + offset * 1000, dead, killer, fight });
-      }
+      fight.deaths.forEach(([offset, dead, killer, mob], index) => {
+        if (mob < 0 || picked[fight.leaves[mob]]) deaths.push({ at: fight.from + offset * 1000, dead, killer, fight, index });
+      });
       if (on.length === fight.leaves.length) stretches.push({ from: fight.from, to: fight.to });
       else for (const i of on) stretches.push({ from: model.leaves[i].from, to: model.leaves[i].to });
     }
@@ -487,8 +487,9 @@
           el('thead', {}, el('tr', {},
             el('th', { scope: 'col' }, 'Name'), el('th', { scope: 'col', class: 'num' }, 'Amount'),
             el('th', { scope: 'col', class: 'num' }, '%'), el('th', { scope: 'col', class: 'num' }, p.rate))),
-          el('tbody', {}, rows.slice(0, limit).map((a) => el('tr', { 'data-actor': name(a.actor), 'data-amount': a.union },
-            el('td', { class: 'who', title: name(a.actor) }, name(a.actor)),
+          el('tbody', {}, rows.slice(0, limit).map((a) => el('tr', { 'data-actor': name(a.actor), 'data-amount': a.union,
+            class: 'bd-open', onclick: () => drill(a.actor, p.key) },
+            el('td', { class: 'who', title: name(a.actor) }, el('button', { type: 'button', class: 'bd-link' }, name(a.actor))),
             el('td', { class: 'num amount' }, bar('seg-bar', a.union / top), el('span', {}, count(a.union))),
             el('td', { class: 'num share' }, share(a.union, total)),
             el('td', { class: 'num rate' }, count(a.union / t.seconds)))))),
@@ -505,9 +506,10 @@
           el('thead', {}, el('tr', {},
             el('th', { scope: 'col' }, 'Time'), el('th', { scope: 'col' }, 'Name'), el('th', { scope: 'col' }, 'Killed by'),
             el('th', { scope: 'col' }, 'Fight'))),
-          el('tbody', {}, deaths.slice(0, limit).map((d) => el('tr', { 'data-actor': name(d.dead) },
+          el('tbody', {}, deaths.slice(0, limit).map((d) => el('tr', { 'data-actor': name(d.dead), class: 'bd-open',
+            onclick: () => drill(d.dead, 'deaths', { fight: d.fight.number, index: d.index }) },
             el('td', { class: 'when' }, time(stamp(d.at))),
-            el('td', { class: 'who', title: name(d.dead) }, name(d.dead)),
+            el('td', { class: 'who', title: name(d.dead) }, el('button', { type: 'button', class: 'bd-link' }, name(d.dead))),
             el('td', { class: 'killer', title: d.killer >= 0 ? name(d.killer) : null }, d.killer >= 0 ? name(d.killer) : '—'),
             el('td', { class: 'fight', title: `Fight ${d.fight.number}: ${d.fight.label}` }, d.fight.label))))),
       deaths.length > limit ? el('button', { type: 'button', class: 'more',
@@ -577,5 +579,11 @@
   // The whole raid's Fights detail, which everything picked adds up to (also for the end-to-end checks).
   const whole = () => seg ? call('fight', { start: seg.start, end: seg.end }) : null;
 
-  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { segments: { show, clear, current, whole, data: () => seg } });
+  // A Summary row opens that actor's breakdown (breakdown.js) over the pick: the picked mobs of each fight; a death, its recap.
+  const breakdown = () => latest && { call, key: seg, seconds: latest.seconds, labels: Object.fromEntries(latest.fights.map((f) => [f.number, f.label])),
+    fights: latest.fights.map((f) => ({ number: f.number, mobs: f.leaves.every((leaf) => picked[leaf]) ? null
+      : f.leaves.flatMap((leaf, m) => picked[leaf] ? [m] : []) })) };
+  const drill = (actor, tab, death) => window.ForgeViews.breakdown?.open({ ...breakdown(), actor: seg.actors[actor], tab, death });
+
+  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { segments: { show, clear, current, whole, breakdown, data: () => seg } });
 })();

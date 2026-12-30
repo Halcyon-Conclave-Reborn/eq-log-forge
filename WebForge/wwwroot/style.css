@@ -764,3 +764,139 @@ button.enc-row.picked { background: rgba(232, 184, 90, 0.09); box-shadow: inset 
 }
 
 .raid-list .fought { color: var(--muted); font-size: 0.85rem; }
+
+/* breakdown */
+/* One player's breakdown (breakdown.js), opened from a row of the segment picker's Summary. */
+.seg-bars tr.bd-open { cursor: pointer; }
+.seg-bars tr.bd-open:hover td.who { color: rgb(var(--c)); }
+button.bd-link {
+  all: unset; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 4px;
+}
+button.bd-link:hover { text-decoration: underline; }
+button.bd-link:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+
+dialog.bd-dialog {
+  width: min(1180px, calc(100vw - 32px)); max-width: none; height: min(860px, calc(100vh - 32px)); max-height: none; padding: 0;
+  color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+dialog.bd-dialog[open] { display: flex; flex-direction: column; }
+dialog.bd-dialog::backdrop { background: rgba(5, 8, 14, 0.72); }
+.bd-dialog-top {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 20px;
+  border-bottom: 1px solid var(--line); background: var(--card);
+}
+.bd-dialog-title { color: var(--muted); font-size: 0.74rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.bd-dialog-top .close { padding: 5px 14px; }
+.bd-dialog-body { overflow: auto; min-height: 0; flex: 1; padding: 14px 20px 20px; }
+
+.bd { --c: 232, 184, 90; }
+.bd[data-tab="healing"] { --c: 127, 209, 199; }
+.bd[data-tab="taken"] { --c: 240, 128, 128; }
+.bd[data-tab="deaths"] { --c: 184, 194, 214; }
+.bd-loading { color: var(--muted); }
+.bd-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+.bd-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.bd-who h3 { margin: 0; font-size: 1.35rem; font-weight: 600; overflow-wrap: anywhere; }
+.bd-pet-of {
+  color: var(--teal); font-size: 0.8rem; padding: 1px 9px; border-radius: 999px; border: 1px solid rgba(127, 209, 199, 0.35);
+  background: rgba(127, 209, 199, 0.08); white-space: nowrap;
+}
+.bd-scope { margin: 0; color: var(--muted); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.bd-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+button.bd-tab {
+  --c: 230, 235, 243; display: grid; justify-items: start; gap: 0; padding: 9px 14px 10px; text-align: left; min-width: 0;
+  border-radius: 10px; background: var(--card-2); border: 1px solid var(--line); box-shadow: inset 0 2px 0 rgba(var(--c), 0.5);
+}
+button.bd-tab.dealt { --c: 232, 184, 90; }
+button.bd-tab.healing { --c: 127, 209, 199; }
+button.bd-tab.taken { --c: 240, 128, 128; }
+button.bd-tab.deaths { --c: 184, 194, 214; }
+button.bd-tab.on { border-color: rgba(var(--c), 0.75); background: rgba(var(--c), 0.1); box-shadow: inset 0 3px 0 rgb(var(--c)); }
+button.bd-tab:hover:not(:disabled) { border-color: rgba(var(--c), 0.75); }
+.bd-tab .k { color: var(--muted); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
+.bd-tab .v { font-size: 1.4rem; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; color: rgb(var(--c)); }
+.bd-tab .s { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+.bd-modes { margin: 0 0 10px; }
+.bd-empty { color: var(--muted); margin: 12px 0 0; }
+.bd .hint { margin: 4px 0 10px; font-size: 0.86rem; }
+
+.bd-scroll { border: 1px solid var(--line); border-radius: 10px; background: rgba(12, 17, 26, 0.6); }
+table.bd-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+.bd-table th {
+  padding: 6px 8px; text-align: left; color: var(--muted); font-size: 0.68rem; font-weight: 600; letter-spacing: 0.07em;
+  text-transform: uppercase; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: #151c29; z-index: 1;
+}
+.bd-table th.num { text-align: right; }
+.bd-table th button.sort {
+  all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; color: inherit;
+}
+.bd-table th.num button.sort { flex-direction: row-reverse; }
+.bd-table th button.sort:hover, .bd-table th[aria-sort] { color: var(--text); }
+.bd-table th button.sort:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.bd-table th .arrow { color: var(--gold); font-size: 0.7rem; min-width: 0.7em; }
+.bd-table td { padding: 4px 8px; border-bottom: 1px solid rgba(45, 58, 82, 0.4); white-space: nowrap; }
+.bd-table td.num { text-align: right; }
+.bd-table td.muted, .bd-table span.muted { color: var(--muted); }
+.bd-table tbody tr:hover td { background: rgba(255, 255, 255, 0.03); }
+.bd-table td.name { max-width: 22em; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.bd-label { margin-right: 8px; }
+.bd-table td.amount { position: relative; width: 32%; min-width: 9em; }
+.bd-table td.amount span:not(.bd-bar) { position: relative; }
+.bd-bar { position: absolute; inset: 4px 8px 4px 0; pointer-events: none; }
+.bd-bar i {
+  display: block; height: 100%; width: var(--w); border-radius: 4px;
+  background: linear-gradient(90deg, rgba(var(--c), 0.55), rgba(var(--c), 0.18));
+}
+.bd-table tr.pet td.name { color: var(--teal); }
+.bd-kind {
+  display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 0.7rem; font-weight: 500; line-height: 1.5;
+  color: var(--muted); border: 1px solid var(--line); vertical-align: 1px;
+}
+.bd-kind.k0 { color: #e8c98a; border-color: rgba(232, 201, 138, 0.35); }
+.bd-kind.k1 { color: #a9b8ff; border-color: rgba(169, 184, 255, 0.4); }
+.bd-kind.k2 { color: #9be29b; border-color: rgba(155, 226, 155, 0.4); }
+.bd-kind.k3 { color: #f2a65a; border-color: rgba(242, 166, 90, 0.4); }
+.bd-kind.kh0, .bd-kind.kh1 { color: var(--teal); border-color: rgba(127, 209, 199, 0.4); }
+.bd-from { margin-left: 6px; color: var(--muted); font-size: 0.78rem; }
+button.bd-toggle { all: unset; cursor: pointer; border-radius: 4px; }
+button.bd-toggle::before {
+  content: ''; display: inline-block; margin-right: 8px; border: 4px solid transparent; border-left: 6px solid var(--muted);
+  transition: transform 0.15s; transform-origin: 3px 50%;
+}
+button.bd-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+button.bd-toggle:hover { color: rgb(var(--c)); }
+button.bd-toggle:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.bd-table tr.bd-sub td { background: rgba(255, 255, 255, 0.02); font-size: 0.82rem; color: var(--muted); }
+.bd-table tr.bd-sub td.name { padding-left: 30px; font-weight: 400; color: var(--text); }
+.bd button.more { margin-top: 8px; padding: 4px 12px; font-size: 0.85rem; }
+.bd-pets-head { margin: 22px 0 0; font-size: 1rem; }
+.bd-pet { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 10px 0 6px; }
+.bd-pet-name { font-weight: 600; color: var(--teal); }
+.bd-pet-sum { color: var(--muted); font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+
+ol.bd-deaths { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.bd-death { border: 1px solid var(--line); border-radius: 10px; background: rgba(12, 17, 26, 0.6); overflow: hidden; }
+.bd-death.open { border-color: rgba(240, 128, 128, 0.45); }
+button.bd-death-head {
+  all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: grid; gap: 2px 14px; padding: 9px 14px;
+  grid-template-columns: 5.2rem minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); align-items: baseline;
+}
+button.bd-death-head:hover { background: rgba(255, 255, 255, 0.03); }
+button.bd-death-head:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; }
+.bd-death-head .when { color: var(--muted); font-variant-numeric: tabular-nums; }
+.bd-death-head .what { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-death-head .blow { color: var(--red); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-death-head .fight { color: var(--muted); font-size: 0.86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.bd-recap { padding: 0 14px 12px; }
+.bd-recap-sum { margin: 4px 0 8px; color: var(--muted); font-size: 0.86rem; }
+.bd-death .bd-empty { margin: 0; padding: 0 14px 12px; font-size: 0.88rem; }
+table.bd-events { border: 1px solid var(--line); border-radius: 8px; }
+.bd-events tr.hit td.amount { color: var(--red); }
+.bd-events tr.heal td.amount { color: #7ee2a8; }
+.bd-events tr:last-child td { border-bottom: none; }
+
+@media (max-width: 700px) {
+  button.bd-death-head { grid-template-columns: 4.6rem minmax(0, 1fr); }
+  .bd-death-head .blow, .bd-death-head .fight { grid-column: 2; text-align: left; }
+}
