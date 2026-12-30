@@ -20,6 +20,9 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // And every fight's breakdown-N.json, the player breakdowns that add up to the segments: not for raids built before
     // them, nor when the segments or the breakdowns failed.
     public bool Breakdown { get; init; }
+    // And every fight's actions-N.json, the Abilities and Buffs & Debuffs tabs' casts and effects: not for raids built
+    // before them, nor when they failed.
+    public bool Actions { get; init; }
 }
 
 public static class Builder
@@ -38,6 +41,8 @@ public static class Builder
     public const string Segments = "segments.json";
     // A fight's ability rows and death recaps (Breakdowns), numbered like fight-N.json.
     public static string Breakdown(int number) => $"breakdown-{number}.json";
+    // A fight's casts, abilities, interrupts and spell effects (RaidActions), numbered like fight-N.json.
+    public static string Actions(int number) => $"actions-{number}.json";
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -118,9 +123,24 @@ public static class Builder
                 skipped?.Invoke("breakdown-N.json", e);
             }
         }
+        var actions = false;
+        try
+        {
+            foreach (var fight in RaidActions.Build(view))
+            {
+                token.ThrowIfCancellationRequested();
+                Write(Actions(fight.Number), JsonSerializer.Serialize(fight, ActionsJson.Default.ActionFight));
+            }
+            actions = true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            foreach (var file in Directory.EnumerateFiles(output, "actions-*.json")) File.Delete(file);
+            skipped?.Invoke("actions-N.json", e);
+        }
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
-            encounters.Fought, RaidRoster.Of(raid)) { Segments = segments is not null, Breakdown = breakdowns };
+            encounters.Fought, RaidRoster.Of(raid)) { Segments = segments is not null, Breakdown = breakdowns, Actions = actions };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
     }

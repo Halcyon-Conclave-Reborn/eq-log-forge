@@ -423,6 +423,8 @@
     window.ForgeViews?.fights?.clear();
     window.ForgeViews?.loot?.clear();
     window.ForgeViews?.encounters?.clear();
+    window.ForgeViews?.abilities?.clear();
+    window.ForgeViews?.buffs?.clear();
   }
 
   function metric(label, value) {
@@ -455,6 +457,8 @@
     window.ForgeViews?.encounters?.show(call, r);
     window.ForgeViews?.fights?.show(call, r);
     window.ForgeViews?.loot?.show(call, busy);
+    window.ForgeViews?.abilities?.show(call, r);
+    window.ForgeViews?.buffs?.show(call, r);
   }
 
   async function download() {

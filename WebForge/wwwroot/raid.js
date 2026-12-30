@@ -75,6 +75,9 @@
         case 'breakdown':
           // Raids built before the breakdowns have no breakdown-N.json; breakdown.js says so.
           return manifest.breakdown ? get(`breakdown-${args.number}.json`) : null;
+        case 'actions':
+          // Raids built before the Abilities and Buffs & Debuffs tabs have no actions-N.json; the tabs say so.
+          return manifest.actions ? get(`actions-${args.number}.json`) : null;
         default:
           // timelineDetail and whatDiffered need the engine; the views manage without them.
           throw new Error('Not available on a shared raid page.');
@@ -249,6 +252,8 @@
     window.ForgeViews?.fights?.clear();
     window.ForgeViews?.loot?.clear();
     window.ForgeViews?.encounters?.clear();
+    window.ForgeViews?.abilities?.clear();
+    window.ForgeViews?.buffs?.clear();
     $('step-result').hidden = true;
     if (!base) return;
     const read = async (name, json = true) => {
@@ -290,6 +295,8 @@
     window.ForgeViews?.encounters?.show(call, r, { suggest: false, storedFights: true });
     window.ForgeViews?.fights?.show(call, r, { differ: false });
     window.ForgeViews?.loot?.show(call);
+    window.ForgeViews?.abilities?.show(call, r);
+    window.ForgeViews?.buffs?.show(call, r);
   }
 
   // ---------- Sending a clip ----------

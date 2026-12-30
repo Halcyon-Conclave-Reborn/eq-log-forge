@@ -14,7 +14,9 @@
 // in the same order, killed: null for "Not killed"); clicking the first must pick its fight on the timeline and in Fights
 // (encounters.png), and the copied summary note must name each expected kill. The segment picker's sums must add up
 // (segments.cjs; segments.png, segments-kills.png), and so must every pick's player breakdowns, which must also match each
-// fight's detail in Fights (breakdown.cjs; breakdown-*.png).
+// fight's detail in Fights (breakdown.cjs; breakdown-*.png). The Abilities and Buffs & Debuffs tabs must add up to each
+// fight's actions, whose spells begun must be the downloaded master log's cast lines, and draw a constructed fight with
+// effects as worked out by hand (actions.cjs; abilities*.png, buffs*.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -22,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { checkSegments } = require('./segments.cjs');
+const actions = require('./actions.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -327,6 +330,13 @@ function native(c, start, end, folder) {
     r.segments = segments.r;
     problems.push(...segments.problems.map((p) => `${c.name}: segments: ${p}`));
 
+    // Abilities and Buffs & Debuffs (actions.cjs); the casts are checked against the master log once it's downloaded.
+    const actionData = await actions.checkData(page);
+    const actionViews = await actions.checkViews(page, folder);
+    r.actions = { bytes: actionData.bytes, largest: actionData.largest, views: actionViews.r };
+    problems.push(...[...actionData.problems, ...actionViews.problems].map((p) => `${c.name}: actions: ${p}`));
+    if (!Object.keys(results).length) problems.push(...(await actions.checkSample(context, page.url(), folder)).map((p) => `actions: ${p}`));
+
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
     const saved = path.join(folder, download.suggestedFilename());
     await download.saveAs(saved);
@@ -344,6 +354,10 @@ function native(c, start, end, folder) {
     r.sameName = expected.name === download.suggestedFilename();
     r.identical = web.equals(expected.bytes);
     r.bytes = web.length;
+    const cast = actions.countLog(web.toString('utf8'), actionData.fights);
+    const sums = (key) => actionData.fights.reduce((n, f) => n + f[key], 0);
+    Object.assign(r.actions, cast.r, Object.fromEntries(['abilities', 'interrupts', 'landings', 'carried', 'timed', 'fades', 'deaths'].map((k) => [k, sums(k)])));
+    problems.push(...cast.problems.map((p) => `${c.name}: actions: ${p}`));
     if (!r.identical || !r.sameName) problems.push(`${c.name}: web master log differs from the command-line Forge`);
 
     if (c.startOver) {

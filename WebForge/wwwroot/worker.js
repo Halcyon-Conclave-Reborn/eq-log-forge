@@ -77,6 +77,8 @@ const commands = {
   segments: () => JSON.parse(bridge.Segments()),
   // One fight's ability rows and death recaps, for a player's breakdown (breakdown.js).
   breakdown: ({ number }) => JSON.parse(bridge.Breakdown(number)),
+  // One fight's casts, abilities, interrupts and spell effects, for the Abilities and Buffs & Debuffs tabs (abilities.js, buffs.js).
+  actions: ({ number }) => JSON.parse(bridge.Actions(number)),
   // The Loot view (loot.js).
   loot: ({ settings }) => JSON.parse(bridge.Loot(settings)),
   lootHolders: ({ query }) => JSON.parse(bridge.LootHolders(query)),
