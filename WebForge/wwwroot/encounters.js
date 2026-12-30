@@ -47,10 +47,12 @@
   let call = null;
   let generation = 0;
   let root = null;
-  const state = { view: null, raid: null, range: null, suggest: true };
+  const state = { view: null, raid: null, range: null, suggest: true, storedFights: false };
 
   // engineCall: the page's engine call (app.js) or raid.js's stored results. result: the merge's RaidResult (its start
-  // and end tell a pick of the whole raid apart). options.suggest false leaves out the suggested raid page name.
+  // and end tell a pick of the whole raid apart). options.suggest false leaves out the suggested raid page name;
+  // options.storedFights (raid pages, which can only show the stored fights) picks one stored fight of a boss rather
+  // than its whole span.
   async function show(engineCall, result, options = {}) {
     call = engineCall;
     root = document.getElementById('encounters');
@@ -60,6 +62,7 @@
     state.range = null;
     state.raid = result ? { start: result.start, end: result.end } : null;
     state.suggest = options.suggest !== false;
+    state.storedFights = options.storedFights === true;
     root.hidden = false;
     root.replaceChildren(head(), el('p', { class: 'hint loading-note' }, 'Finding the bosses…'));
     try {
@@ -90,7 +93,8 @@
     return el('div', { class: 'enc-head' },
       el('h2', {}, crown(), 'Encounters'),
       el('p', { class: 'hint' }, 'The named bosses the raid fought for a while, by the game\'s raid they belong to. ' +
-        'Choose one to see its stretch on the coverage timeline and in Fights.'));
+        (state.storedFights ? 'Choose one to see its kill, or its last pull, on the coverage timeline and in Fights.'
+          : 'Choose one to see its stretch on the coverage timeline and in Fights.')));
   }
 
   // Raids in the order the raid first fought in them; bosses outside any raid the game names go by their zone.
@@ -161,7 +165,8 @@
     // A raid fought with no boss found in it is named after the raid.
     const wholeRaid = r.raid && r.name === r.raid;
     return el('button', {
-      type: 'button', class: `enc-row ${r.killed ? 'killed' : 'standing'}`, title: 'Show this fight on the timeline and in Fights',
+      type: 'button', class: `enc-row ${r.killed ? 'killed' : 'standing'}`,
+      title: state.storedFights ? 'Show its kill, or its last pull, on the timeline and in Fights' : 'Show this fight on the timeline and in Fights',
       'data-start': r.start, 'data-end': r.end, 'data-name': r.name, 'data-raid': r.raid ?? '', 'data-zone': r.zone ?? '',
       'data-attempts': r.attempts, 'data-killed': r.killed ?? '', onclick: () => pick(r)
     },
@@ -175,10 +180,29 @@
         r.killed ? ['Killed ', el('b', {}, r.killed.slice(11))] : 'Not killed'));
   }
 
-  function pick(r) {
-    state.range = { start: r.start, end: r.end };
+  async function pick(r) {
+    const mine = generation;
+    const range = state.storedFights ? await storedFight(r) : { start: r.start, end: r.end };
+    if (mine !== generation) return;
+    state.range = range;
     mark();
-    document.dispatchEvent(new CustomEvent('forge:select-range', { detail: { start: r.start, end: r.end, source: 'encounters' } }));
+    document.dispatchEvent(new CustomEvent('forge:select-range', { detail: { ...range, source: 'encounters' } }));
+  }
+
+  // A raid page shows only the stored fights: the one the boss died in, else the last one within its span, else the
+  // last one overlapping it. Without any, the whole span (Fights then says what it can show).
+  async function storedFight(r) {
+    let fights = [];
+    try {
+      fights = (await call('fights'))?.fights ?? [];
+    } catch {
+      // Fights shows its own error.
+    }
+    const last = (list) => list.length ? list.reduce((a, b) => (b.end > a.end ? b : a)) : null;
+    const fight = (r.killed && fights.find((f) => f.start <= r.killed && r.killed <= f.end))
+      ?? last(fights.filter((f) => f.start >= r.start && f.end <= r.end))
+      ?? last(fights.filter((f) => f.start <= r.end && f.end >= r.start));
+    return fight ? { start: fight.start, end: fight.end } : { start: r.start, end: r.end };
   }
 
   // A boss is marked while the range picked here or in another view overlaps its fight.

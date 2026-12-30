@@ -279,7 +279,7 @@
     // Tools/web-e2e/raidpages.cjs checks these answers against the engine's.
     window.ForgeRaidResults = call;
     window.ForgeViews?.timeline?.show(call);
-    window.ForgeViews?.encounters?.show(call, r, { suggest: false });
+    window.ForgeViews?.encounters?.show(call, r, { suggest: false, storedFights: true });
     window.ForgeViews?.fights?.show(call, r, { differ: false });
     window.ForgeViews?.loot?.show(call);
   }
