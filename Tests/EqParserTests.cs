@@ -132,9 +132,14 @@ public class EqParserTests
     [TestMethod]
     [DataRow("As Miragul loses interest in you, the scene before you fades.", "The Force of Eternity")]
     [DataRow("The Queen grows bored. You have failed.", "Queen Velazul Di`Zok")]
+    [DataRow("Alas, time is against you and you have failed.", "Tick Tock")]
+    [DataRow("Bob tells the raid,  'Alas, time is against you and you have failed.'", null)]
     [DataRow("Bob tells the raid,  'As Miragul loses interest in you, the scene before you fades.'", null)]
     [DataRow(":~ Bob As Miragul loses interest in you, the scene before you fades.", null)]
     [DataRow("As Miragul loses interest in you, the scene before you fades. ", null)]
+    [DataRow("Bob tells the guild, 'The Queen grows bored. You have failed.'", null)]
+    // Its trigger matches this text anywhere in a line, so the game's whole line isn't known.
+    [DataRow("Your lack of attention to the battle gives the enemy a chance to recover and reset their defenses.", null)]
     public void RaidResetLinesAreReadButNeverExported(string action, string? raid)
     {
         var parsed = EqParser.Parse(default, 1, "Aria", action);
