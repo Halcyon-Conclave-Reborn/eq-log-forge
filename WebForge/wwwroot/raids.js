@@ -53,4 +53,6 @@
   $('copy-share').addEventListener('click', (e) => copy($('share-link').textContent, e.target));
   $('copy-edit').addEventListener('click', (e) => copy($('edit-link').textContent, e.target));
   list();
+  // Start from my log (raid-start.js) shows the raid it started.
+  window.ForgeRaidsPage = { list };
 })();

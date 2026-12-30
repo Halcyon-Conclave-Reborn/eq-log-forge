@@ -1,0 +1,248 @@
+// EQ Log Forge: raids.html's "Start from my log". The raider's clip is made right here by the merge page's Send my raid
+// log view (send.js, with its engine loaded only once they start), which also reads it as the raid server will
+// (Bridge.Start.cs): the new raid page is named after the raids and bosses in it and gets its times, all for the raider
+// to change. Then the page is created and the clip sent to it. A clip handed over from the merge page's "Start a raid
+// page with it" (send.js handoff, already read there) is offered here too, without loading the engine.
+(function () {
+  'use strict';
+
+  const send = window.ForgeViews?.send;
+  const { el, api, store, raidLink, editLink, size, copy, upload } = window.ForgeRaidsUi;
+  const $ = (id) => document.getElementById(id);
+  if (!send || !$('start')) return;
+
+  const NAME_MAX = 40;
+  const nameFor = (characters) => (store.name() || characters.join(' + ')).slice(0, NAME_MAX);
+  const clock = (stamp) => stamp?.slice(11, 16) ?? '';
+
+  // ---------- The new raid page's settings ----------
+
+  // A form for the settings, filled from the clip (fill) without overwriting what the raider typed. read() checks them.
+  function settings(prefix) {
+    const typed = new Set();
+    const text = (key, attrs = {}) => {
+      const input = el('input', { type: 'text', id: `${prefix}-${key}`, spellcheck: 'false', autocomplete: 'off', ...attrs });
+      input.addEventListener('input', () => typed.add(key));
+      return input;
+    };
+    const f = {
+      title: text('title', { maxlength: '80' }),
+      reference: text('reference', { maxlength: '24' }),
+      start: text('start', { placeholder: 'yyyy-MM-dd HH:mm' }),
+      end: text('end', { placeholder: 'yyyy-MM-dd HH:mm' }),
+      unlisted: el('input', { type: 'checkbox', id: `${prefix}-unlisted` }),
+      code: el('input', { type: 'password', id: `${prefix}-code`, maxlength: '200', autocomplete: 'off', spellcheck: 'false',
+        placeholder: "From your guild's officers", value: store.code() }),
+      name: text('name', { maxlength: String(NAME_MAX) })
+    };
+    const found = el('ul', { class: 'plain', id: `${prefix}-found` });
+    const element = el('div', { class: 'raid-form start-settings' },
+      el('label', { class: 'field' }, 'Name of the raid page', f.title),
+      el('div', { class: 'start-found' }, el('p', { class: 'hint' }, 'Found in your clip'), found),
+      el('div', { class: 'window' },
+        el('label', { class: 'field' }, 'Whose clock', f.reference),
+        el('label', { class: 'field' }, 'From', f.start),
+        el('label', { class: 'field' }, 'To', f.end)),
+      el('label', { class: 'check' }, f.unlisted, ' Unlisted: only people with the link can find it'),
+      el('label', { class: 'field' }, 'Guild code', f.code),
+      el('label', { class: 'field' }, 'Your name on this raid page', f.name));
+
+    function fill(view) {
+      for (const key of ['title', 'reference', 'start', 'end']) if (!typed.has(key)) f[key].value = view[key];
+      named(view.characters);
+      found.replaceChildren(...(view.encounters.length ? view.encounters.map((row) => {
+        const where = row.raid ?? row.zone;
+        return el('li', {}, el('strong', {}, row.name), ` · ${where && where !== row.name ? `${where} · ` : ''}`,
+          row.killed ? `killed at ${clock(row.killed)}`
+            : `${row.attempts} ${row.attempts === 1 ? 'attempt' : 'attempts'} from ${clock(row.start)}, not killed`);
+      }) : [el('li', { class: 'muted' }, 'No raid bosses in it. Name the raid page yourself.')]));
+    }
+
+    function named(characters) {
+      if (!typed.has('name')) f.name.value = nameFor(characters);
+    }
+
+    // The settings to create the raid page with, or an error naming what's missing (its field gets the focus).
+    function read() {
+      const need = (input, message) => {
+        if (input.value.trim()) return input.value.trim();
+        input.focus();
+        throw new Error(message);
+      };
+      const values = {
+        title: need(f.title, 'Give the raid page a name.'),
+        code: need(f.code, "Type your guild's code: starting a raid page takes it."),
+        name: need(f.name, 'Type your name, so the other raiders know whose clip it is.'),
+        reference: f.reference.value.trim(),
+        start: f.start.value.trim(),
+        end: f.end.value.trim(),
+        listed: !f.unlisted.checked
+      };
+      if (typed.has('name')) store.saveName(values.name);
+      return values;
+    }
+
+    function lock(on) {
+      for (const input of Object.values(f)) input.disabled = on;
+    }
+
+    return { element, fill, named, read, lock };
+  }
+
+  // ---------- Creating the raid page and sending the clip ----------
+
+  // A raid page created once: if the clip then doesn't get through, trying again sends it to the same page.
+  function starter() {
+    let made = null;
+    return async function start(values, file, fileName, { progress, checking, creating, signal }) {
+      if (!made) {
+        creating();
+        made = await api('POST', 'raids', { title: values.title, listed: values.listed, reference: values.reference || null,
+          start: values.start || null, end: values.end || null }, null, { 'X-Create-Code': values.code });
+        store.saveCode(values.code);
+        store.saveEditToken(made.id, made.editToken);
+        window.ForgeRaidsPage?.list();
+      }
+      try {
+        await upload(made.id, file, { name: values.name, fileName, progress, checking, signal });
+      } catch (error) {
+        if (error.aborted) {
+          error.message = 'Cancelled. The raid page is made: press the button again to send your clip to it.';
+        } else {
+          error.message += ' The raid page is made: press the button again to send your clip to it.';
+        }
+        throw error;
+      }
+      window.ForgeRaidsPage?.list();
+      return made;
+    };
+  }
+
+  // What the raider needs next: the links, as a normal create shows them.
+  function links(made, prefix) {
+    const row = (id, text) => {
+      const code = el('code', { id }, text);
+      return el('div', { class: 'link-row' }, code,
+        el('button', { type: 'button', onclick: (e) => copy(code.textContent, e.target) }, 'Copy'));
+    };
+    return [
+      el('p', {}, 'Share this link with the other raiders so they can add their clips:'),
+      row(`${prefix}-share-link`, raidLink(made.id)),
+      el('p', {}, 'This is ', el('b', {}, 'your edit link'), '. Keep it: anyone who has it can rename the raid, hide it, ' +
+        "choose its times and remove uploads. There's no other way to get it back."),
+      row(`${prefix}-edit-link`, editLink(made.id, made.editToken)),
+      el('div', { class: 'actions' }, el('a', { class: 'button primary', id: `${prefix}-open-raid`,
+        href: `raid.html#${made.id}/${made.editToken}` }, 'Open the raid page'))
+    ];
+  }
+
+  // ---------- Making the clip here ----------
+
+  const form = settings('start');
+  const startRaid = starter();
+  let controller = null;
+
+  const toNewRaid = {
+    button: 'Create the raid page and send my clip',
+    doing: 'Making the clip…',
+    once: true,
+    extra: form.element,
+    ready: (characters) => form.named(characters),
+    async preview({ clip, character, start, end }, working) {
+      working('Finding the raids and bosses in your clip…');
+      form.fill(await send.call('startView', { zip: clip.bytes, reference: character, start, end }));
+    },
+    async deliver(clip, working) {
+      const values = form.read();
+      controller = new AbortController();
+      form.lock(true);
+      let made;
+      try {
+        const sending = `Sending ${clip.name} (${size(clip.size)}) to the new raid page…`;
+        made = await startRaid(values, new Blob([clip.bytes], { type: 'application/zip' }), clip.name, {
+          signal: controller.signal,
+          creating: () => working('Creating the raid page…'),
+          progress: (part) => working(sending, Math.round(part * 100), 100),
+          checking: () => working('The server is checking the clip…')
+        });
+      } finally {
+        controller = null;
+        form.lock(false);
+      }
+      return { done: `Started the raid page “${values.title}” and sent ${clip.name} (${size(clip.size)}) to it as ` +
+        `${values.name}.`, next: links(made, 'start') };
+    },
+    abort() {
+      controller?.abort();
+    }
+  };
+
+  let mounted = false;
+  function begin() {
+    if (mounted) return;
+    mounted = true;
+    send.mount($('send-view'), { destination: toNewRaid, title: 'Start the raid page', about: 'raid' });
+    $('send-view').hidden = false;
+    $('start-begin').hidden = true;
+  }
+
+  $('start-open').addEventListener('click', () => {
+    begin();
+    $('send-view').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  // Logs dragged onto the page start it too; send.js takes the drop.
+  document.addEventListener('dragenter', (event) => {
+    if ([...(event.dataTransfer?.types ?? [])].includes('Files')) begin();
+  }, true);
+
+  // ---------- A clip handed over from the merge page ----------
+
+  async function offer() {
+    const entry = await send.handoff.take(send.handoff.NEW);
+    if (!entry) return;
+    const handed = settings('start-handoff');
+    const startHanded = starter();
+    const say = (message) => { $('start-handoff-status').textContent = message; };
+    $('start-handoff-file').textContent = entry.name;
+    $('start-handoff-detail').textContent = `${entry.characters.join(', ')} · ${size(entry.size)}`;
+    $('start-handoff-settings').append(handed.element);
+    handed.fill(entry.start);
+    $('start-handoff').hidden = false;
+    $('start-handoff-create').addEventListener('click', async () => {
+      const buttons = $('start-handoff-actions').querySelectorAll('button');
+      let values;
+      try {
+        values = handed.read();
+      } catch (error) {
+        say(error.message);
+        return;
+      }
+      buttons.forEach((button) => { button.disabled = true; });
+      handed.lock(true);
+      try {
+        const made = await startHanded(values, entry.bytes, entry.name, {
+          creating: () => say('Creating the raid page…'),
+          progress: (part) => say(`Sending… ${Math.round(part * 100)}%`),
+          checking: () => say('Checking…')
+        });
+        await send.handoff.clear();
+        $('start-handoff-settings').hidden = true;
+        $('start-handoff-actions').hidden = true;
+        say(`Started the raid page “${values.title}” and sent ${entry.name} to it as ${values.name}.`);
+        $('start-handoff-made').replaceChildren(...links(made, 'start-handoff'));
+      } catch (error) {
+        say(error.message);
+        buttons.forEach((button) => { button.disabled = false; });
+        handed.lock(false);
+      }
+    });
+    $('start-handoff-dismiss').addEventListener('click', async () => {
+      await send.handoff.clear();
+      $('start-handoff').hidden = true;
+    });
+  }
+
+  offer().then(() => {
+    if (location.hash === '#start') $('start').scrollIntoView({ block: 'start' });
+  });
+})();

@@ -102,5 +102,40 @@
     }
   }
 
-  window.ForgeRaidsUi = { config, el, api, store, raidLink, editLink, when, span, created, count, size, STATUS, copy };
+  // ---------- Sending a clip to a raid (raid.html, and raids.html once it has started one) ----------
+
+  const MAX_BYTES = 25 * 1024 * 1024;
+  const aborted = () => Object.assign(new Error('Cancelled. Nothing was added to this raid.'), { aborted: true });
+
+  function put(url, file, progress, signal) {
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open('PUT', url);
+      request.setRequestHeader('x-ms-blob-type', 'BlockBlob');
+      request.setRequestHeader('Content-Type', 'application/zip');
+      request.upload.onprogress = (e) => e.lengthComputable && progress(e.loaded / e.total);
+      request.onload = () => request.status >= 200 && request.status < 300 ? resolve()
+        : reject(new Error(`The upload failed (${request.status}). Try again.`));
+      request.onerror = () => reject(new Error("The upload didn't get through. Check your connection and try again."));
+      request.onabort = () => reject(aborted());
+      signal?.addEventListener('abort', () => request.abort(), { once: true });
+      request.send(file);
+    });
+  }
+
+  // Sends a clip to a raid: a ticket from the server, the zip straight to storage, then the server checks it.
+  // progress(part) gets 0..1 while the zip goes up, checking() once it's there. Aborting the signal stops it before the
+  // server is told it's there.
+  async function upload(raid, file, { name, fileName, progress = () => {}, checking = () => {}, signal = null }) {
+    if (file.size > MAX_BYTES) throw new Error('That clip is over 25 MB, more than a raid page takes.');
+    const uploads = `raids/${encodeURIComponent(raid)}/uploads`;
+    const ticket = await api('POST', uploads, { name, fileName, size: file.size });
+    if (signal?.aborted) throw aborted();
+    await put(ticket.url, file, progress, signal);
+    if (signal?.aborted) throw aborted();
+    checking();
+    await api('POST', `${uploads}/${encodeURIComponent(ticket.id)}/confirm`, {});
+  }
+
+  window.ForgeRaidsUi = { config, el, api, store, raidLink, editLink, when, span, created, count, size, STATUS, copy, upload };
 })();

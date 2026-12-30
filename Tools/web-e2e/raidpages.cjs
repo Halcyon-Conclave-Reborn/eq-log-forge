@@ -22,7 +22,15 @@
 // zip, Send it to a raid page, the offer on the raid page), which must make no request off its own site. Neither may
 // change the master log, and the hand-over is forgotten once sent. A clip zip dropped on the raid page must go to
 // "Add a zip I already made" without loading the engine.
-// Screenshots: raids.png, raid.png, add-my-log/*.png.
+// Then "Start from my log", with the same folder and raid: on raids.html, which must not load the engine before the raider
+// starts, the folder is dropped and the character and raid picked; the page's name must be CONFIG's send.raid.title and
+// its times and reference those of the raid. The raid page is started with the clip: the zip sent and the one stored
+// must be the clipper's, byte for byte, and the master log the command-line Forge's. Then the same from the merge page
+// (Save zip, Start a raid page with it), which must make no request off its own site, and raids.html's offer of it,
+// which must not load the engine and is forgotten once started.
+// FORGE_E2E_API, FORGE_E2E_STORAGE, FORGE_E2E_CONNECTION and FORGE_E2E_SITE_PORT point it at another local backend
+// (the defaults are func's 7071, Azurite's 10000 and port 8080 for the pages).
+// Screenshots: raids.png, raid.png, add-my-log/*.png, start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -39,11 +47,14 @@ const { clipper, unzip, raidLine } = require('./clipper.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
-const API = 'http://localhost:7071/api';
-const STORAGE = 'http://127.0.0.1:10000/devstoreaccount1';
-const CONNECTION = 'UseDevelopmentStorage=true';
+// Another backend (say a second worktree's) can run beside the default one: FORGE_E2E_API, FORGE_E2E_STORAGE,
+// FORGE_E2E_CONNECTION and FORGE_E2E_SITE_PORT override the API, blob storage, storage connection string and the
+// pages' port.
+const API = process.env.FORGE_E2E_API || 'http://localhost:7071/api';
+const STORAGE = process.env.FORGE_E2E_STORAGE || 'http://127.0.0.1:10000/devstoreaccount1';
+const CONNECTION = process.env.FORGE_E2E_CONNECTION || 'UseDevelopmentStorage=true';
 const CODE = 'local-guild-code';
-const PORT = 8080; // Server/local.settings.json allows this origin
+const PORT = Number(process.env.FORGE_E2E_SITE_PORT || 8080); // Server/local.settings.json allows this origin
 const LOOT_SETTINGS = [
   { needLimit: 0, ignore: [], everything: false },
   { needLimit: 1, ignore: ['*Rune*', 'Cloth Cap'], everything: false },
@@ -499,10 +510,10 @@ function native(reference, start, end, clips, folder) {
       await idle(page);
     };
     // The raid once it has merged this many clips, and its master log.
-    const merged = async (count) => {
+    const merged = async (count, raidId = id) => {
       const until = Date.now() + 900000;
       for (;;) {
-        const raid = await api('GET', `raids/${id}`);
+        const raid = await api('GET', `raids/${raidId}`);
         const ready = raid.uploads.filter((u) => u.state === 'ready');
         if (raid.status === 'ready' && ready.length === count) {
           const manifest = await (await fetch(`${raid.results.base}manifest.json`)).json();
@@ -687,7 +698,139 @@ function native(reference, start, end, clips, folder) {
       problem(e.message);
     }
     results.addMyLog = r;
+    results.startFromLog = await startFromLog();
     await context.close();
+
+    // Start from my log: a raid page started on raids.html from the raider's folder, then from the merge page's zip.
+    async function startFromLog() {
+      const s = {};
+      const problem = (text) => problems.push(`Start from my log: ${text}`);
+      const dir = path.join(out, 'start-from-log');
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      const shot = (page, name, part) => part ? page.locator(part).screenshot({ path: path.join(dir, name) })
+        : page.screenshot({ path: path.join(dir, name), fullPage: true });
+      const characters = [want.character, ...want.boxed].join(' + ').slice(0, 40);
+      const engineLoaded = (page, requests) => page.workers().length + requests.filter((url) => /_framework\/|worker\.js/.test(url)).length;
+      // The raid made, its clip as sent and stored, and its master log against the command-line Forge's.
+      const check = async (page, editLinkId, title, name) => {
+        const editLink = await page.locator(editLinkId).innerText();
+        const [, raidId, token] = editLink.match(/#([^/]+)\/(.+)$/);
+        const made = await merged(1, raidId);
+        const upload = made.raid.uploads[0];
+        const [stored] = helper('fetch', CONNECTION, raidId, path.join(clipRoot, `start-${name}`), upload.id);
+        const got = { raid: raidId, title: made.raid.title, reference: made.raid.reference, start: made.raid.start,
+          end: made.raid.end, listed: made.raid.listed, uploader: upload.name, fileName: upload.fileName,
+          sentSame: (await sentZip(page))?.equals(clip) ?? null, storedSame: fs.readFileSync(stored).equals(clip),
+          tokenKept: await page.evaluate(([id, t]) => window.ForgeRaidsUi.store.editToken(id) === t, [raidId, token]) };
+        if (got.title !== title) problem(`${name}: the raid is called "${got.title}", not "${title}"`);
+        if (got.fileName !== path.basename(expected.zip)) problem(`${name}: the clip was sent as ${got.fileName}`);
+        if (!got.sentSame) problem(`${name}: the zip sent differs from the clipper's`);
+        if (!got.storedSame) problem(`${name}: the stored clip differs from the clipper's zip`);
+        if (!got.tokenKept) problem(`${name}: the edit link wasn't kept in this browser`);
+        if (got.reference?.toLowerCase() !== want.character.toLowerCase() || !got.start || !got.end) {
+          problem(`${name}: the raid's times are ${got.reference} ${got.start}–${got.end}`);
+        }
+        if (made.master) {
+          const cli = native(made.manifest.reference, made.manifest.start, made.manifest.end, [stored], path.join(dir, `native-${name}`));
+          got.master = { name: made.manifest.fileName, identical: cli.bytes.equals(made.master), sameName: cli.name === made.manifest.fileName };
+          if (!got.master.identical || !got.master.sameName) problem(`${name}: the master log differs from the command-line Forge's (${cli.name})`);
+        } else problem(`${name}: the clip gave no master log`);
+        return got;
+      };
+
+      try {
+        // 1. On raids.html: the folder dropped, the character and raid picked; the settings come from the clip.
+        const page = await context.newPage();
+        watch(page, 'raids.html');
+        const requests = [];
+        page.on('request', (req) => requests.push(req.url()));
+        await page.goto(`${base}raids.html`);
+        await page.waitForFunction(() => !document.getElementById('list-status').textContent.startsWith('Loading'));
+        await wait(500);
+        s.engineBeforeStart = engineLoaded(page, requests);
+        if (s.engineBeforeStart) problem('raids.html loaded the engine before the raider started');
+        await start(page);
+        await pickRaid(page);
+        s.form = await page.evaluate(() => Object.fromEntries(['title', 'reference', 'start', 'end', 'name', 'code']
+          .map((key) => [key, document.getElementById(`start-${key}`).value])));
+        s.found = await page.locator('#start-found li').allInnerTexts();
+        if (s.form.title !== want.title) problem(`the name is "${s.form.title}", expected "${want.title}"`);
+        if (s.form.reference.toLowerCase() !== want.character.toLowerCase()) problem(`whose clock: "${s.form.reference}"`);
+        if (!s.form.start.includes(want.time) || !s.form.end) problem(`the times are ${s.form.start}–${s.form.end}`);
+        if (s.form.name.toLowerCase() !== characters.toLowerCase()) problem(`your name is "${s.form.name}", expected "${characters}"`);
+        if (!s.found.length || s.found.some((row) => /No raid bosses/.test(row))) problem('no raids or bosses were found');
+        await page.fill('#start-code', CODE);
+        await page.locator('#send-save').scrollIntoViewIfNeeded();
+        await shot(page, 's1-ready.png', '#start');
+        await page.click('#send-deliver');
+        await idle(page);
+        s.status = await status(page);
+        if (s.status) problem(`starting says "${s.status}"`);
+        s.result = await page.locator('#send-result-file').innerText();
+        if (!/^Started the raid page /.test(s.result)) problem(`after starting: "${s.result}"`);
+        s.fromFolder = await check(page, '#start-edit-link', s.form.title, 'from the folder');
+        raids.push({ id: s.fromFolder.raid, title: s.form.title, unlisted: false });
+        await shot(page, 's2-started.png', '#send-save');
+        await Promise.all([page.waitForURL(/raid\.html#[^/]+$/), page.click('#start-open-raid')]);
+        await page.waitForSelector('#uploads', { state: 'visible' });
+        s.opened = { editor: await page.locator('#editor').isVisible(), title: await page.locator('#raid-title').innerText() };
+        if (!s.opened.editor) problem('the edit link did not open the editor');
+        await page.close();
+
+        // 2. From the merge page: Save zip, Start a raid page with it, then the offer on raids.html.
+        const index = await context.newPage();
+        watch(index, 'index.html');
+        let onIndex = true;
+        const offSite = [];
+        const after = [];
+        index.on('request', (req) => {
+          if (onIndex && !/^(blob|data):/.test(req.url()) && !req.url().startsWith(base)) offSite.push(req.url());
+          if (!onIndex) after.push(req.url());
+        });
+        // raids.html's own requests start once it has replaced the merge page.
+        index.on('framenavigated', (frame) => {
+          if (frame === index.mainFrame() && /raids\.html/.test(frame.url())) onIndex = false;
+        });
+        await index.goto(`${base}index.html#send`);
+        await start(index);
+        await pickRaid(index);
+        await Promise.all([index.waitForEvent('download'), index.click('#send-deliver')]);
+        await idle(index);
+        await shot(index, 'h1-merge-page.png', '#send-save');
+        await index.click('#send-start-raid');
+        await index.waitForURL(/raids\.html#start$/, { timeout: 120000 });
+        s.handoff = { offSite };
+        if (offSite.length) problem(`the merge page made requests off its site: ${offSite.join(', ')}`);
+        await index.waitForSelector('#start-handoff', { state: 'visible', timeout: 30000 });
+        s.handoff.offer = (await index.locator('#start-handoff > p').first().innerText()).replace(/\s+/g, ' ').trim();
+        if (!s.handoff.offer.includes(path.basename(expected.zip))) problem(`the offer names no ${path.basename(expected.zip)}: "${s.handoff.offer}"`);
+        s.handoff.title = await index.inputValue('#start-handoff-title');
+        if (s.handoff.title !== want.title) problem(`the handed-over name is "${s.handoff.title}", expected "${want.title}"`);
+        s.handoff.engine = engineLoaded(index, after);
+        if (s.handoff.engine) problem('the hand-over offer loaded the engine');
+        await index.fill('#start-handoff-code', CODE);
+        await index.check('#start-handoff-unlisted');
+        await shot(index, 'h2-offer.png', '#start');
+        await index.click('#start-handoff-create');
+        await index.waitForFunction(() => !/^(Creating|Sending|Checking)|^$/.test(document.getElementById('start-handoff-status').textContent),
+          null, { timeout: 120000 });
+        s.handoff.status = await index.locator('#start-handoff-status').innerText();
+        if (!/^Started the raid page /.test(s.handoff.status)) problem(`the hand-over says "${s.handoff.status}"`);
+        s.handoff.made = await check(index, '#start-handoff-edit-link', s.handoff.title, 'handed over');
+        if (s.handoff.made.listed) problem('the unlisted hand-over raid is listed');
+        raids.push({ id: s.handoff.made.raid, title: s.handoff.title, unlisted: true });
+        await shot(index, 'h3-started.png', '#start');
+        await index.reload();
+        await index.waitForFunction(() => !document.getElementById('list-status').textContent.startsWith('Loading'));
+        s.handoff.kept = await index.evaluate(() => window.ForgeViews.send.handoff.take('new').then((entry) => entry !== null));
+        if (s.handoff.kept || await index.locator('#start-handoff').isVisible()) problem('the hand-over is still offered after starting');
+        await index.close();
+      } catch (e) {
+        problem(e.message);
+      }
+      return s;
+    }
   }
 
   // The public list: listed raids only.

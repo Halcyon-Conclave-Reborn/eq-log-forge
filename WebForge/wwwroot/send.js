@@ -21,6 +21,7 @@
     identities: {},     // log id -> { character, server } given for renamed logs, so a restarted engine can be told again
     main: null,         // the chosen character's log
     raids: [],
+    raid: null,         // the raid picked (Bridge RaidSession)
     part: null,         // the chosen character's lines for the raid
     checks: new Map(),  // other log id -> why it isn't in the zip, or code 'boxed'
     smaller: new Map(), // other log id -> why it isn't in the zip although it's boxed (another copy has more)
@@ -143,6 +144,7 @@
         ${o.merge ? `<div class="actions">
           <button type="button" id="send-to-merge">Add it to Merge logs</button>
           <button type="button" id="send-handoff">Send it to a raid page</button>
+          <button type="button" id="send-start-raid">Start a raid page with it</button>
         </div>
         <form id="send-handoff-form" class="handoff" hidden>
           <label class="field">The raid page's link
@@ -749,7 +751,7 @@
     $('send-extra').hidden = false;
     $('send-summary').textContent = '';
     status(null);
-    Object.assign(state, { part: null, checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null });
+    Object.assign(state, { raid, part: null, checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null });
     const main = state.main;
     working('Copying the raid…');
     const part = await fresh(() => call('sendClip', { log: main.id, start: raid.start, end: raid.end }));
@@ -765,6 +767,7 @@
       state.checks.set(id, await check(id));
     }
     await boxedChanged();
+    await preview();
     $('send-deliver').hidden = false;
   }
 
@@ -804,6 +807,7 @@
         $('send-deliver').hidden = false;
         renderLeftOut();
         options.destination.ready?.(characters());
+        if (options.destination.preview) busy(preview);
       });
       return el('li', {}, el('label', {}, box, el('span', {}, el('strong', {}, part.character),
         el('span', { class: 'detail' }, `  ${count(part.combat)} combat lines · ${part.label}`))));
@@ -859,7 +863,8 @@
   //   deliver(clip, working): returns { done: a sentence, next: page content for what to do next }. working(text, done,
   //     total) updates the progress line. Throwing an error with `aborted` set says so without alarm;
   //   optional: extra (an element shown above the button), ready(characters) (called with the characters whose logs go
-  //     in the zip whenever they change), abort() (Cancel while it delivers), once (hide the button once delivered).
+  //     in the zip whenever they change), abort() (Cancel while it delivers), once (hide the button once delivered),
+  //     preview(made, working) (the zip as soon as it can be made, see preview below).
   const saveToComputer = {
     button: 'Save zip',
     doing: 'Saving the zip…',
@@ -888,6 +893,16 @@
   async function makeClip() {
     const clip = await call('sendSave', { characters: boxedTicked().join(',') });
     return { ...clip, characters: characters(), lastModified: Date.now() };
+  }
+
+  // A destination that needs the zip before it's delivered (raid-start.js names a new raid page from it) gets it whenever
+  // the characters in it change, with the raid it's of: preview({ clip, character, start, end }, working).
+  async function preview() {
+    if (!options.destination.preview) return;
+    working('Making the clip…');
+    const clip = await makeClip();
+    await options.destination.preview({ clip, character: state.main.character, start: state.raid.start, end: state.raid.end },
+      working);
   }
 
   async function deliver() {
@@ -955,6 +970,8 @@
   });
 
   const handoff = {
+    // What a zip for a new raid page is kept for instead of a raid's id.
+    NEW: 'new',
     // A raid page's id from its link (raid.html#id, or with the edit link's /token), or the id itself.
     raid(text) {
       const m = /(?:^|#)([A-Za-z0-9_-]{22})(?:\/[^\s]*)?$/.exec(text.trim());
@@ -1001,11 +1018,23 @@
     location.href = `raid.html#${raid}`;
   }
 
+  // The same, for a raid page that doesn't exist yet: raids.html (raid-start.js) offers to start one with this zip, named
+  // after the raids and bosses in it. Those are found here, so raids.html needn't load the engine for them.
+  async function toNewRaid() {
+    const clip = state.clip;
+    working('Finding the raids and bosses in the zip…');
+    const start = await call('startView', { zip: clip.bytes, reference: state.main.character, start: state.raid.start,
+      end: state.raid.end });
+    await handoff.put({ raid: handoff.NEW, name: clip.name, size: clip.size, characters: clip.characters, start,
+      bytes: new Blob([clip.bytes], { type: 'application/zip' }) });
+    location.href = 'raids.html#start';
+  }
+
   // ---------- Starting over and cancelling ----------
 
   function reset() {
     if (state.download) URL.revokeObjectURL(state.download);
-    Object.assign(state, { items: [], logs: [], refused: [], identities: {}, main: null, raids: [], part: null,
+    Object.assign(state, { items: [], logs: [], refused: [], identities: {}, main: null, raids: [], raid: null, part: null,
       checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null, download: null, noWindow: false });
   }
 
@@ -1171,6 +1200,7 @@
       });
       $('send-handoff-link').addEventListener('input', () => { $('send-handoff-error').hidden = true; });
       $('send-handoff-form').addEventListener('submit', (event) => busy(() => toRaidPage(event)));
+      $('send-start-raid').addEventListener('click', () => busy(toNewRaid));
     }
 
     const drop = $('send-drop');
@@ -1216,7 +1246,7 @@
   }
 
   window.ForgeViews = window.ForgeViews || {};
-  window.ForgeViews.send = { go, mount, handoff, windowChanged };
+  window.ForgeViews.send = { go, mount, handoff, windowChanged, call };
   // The merge page shows this view as one of its two paths; a raid page mounts it itself (raid-send.js).
   if (document.querySelector('.paths')) mount($('send-view'), { paths: true, merge: true });
 })();
