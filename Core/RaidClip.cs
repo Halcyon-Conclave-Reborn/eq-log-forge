@@ -38,8 +38,10 @@ public sealed class ClipPart
 }
 
 // Copies one raid from character logs into a small archive for sharing. This is an allowlist: a line is kept
-// only when Forge recognizes it as combat, a cast, an observer status, a zone change, a raid notice or a pet naming
-// its owner ("Fennix says, 'My leader is Orlen.'", exactly that sentence, which EQLogParser uses to assign the pet).
+// only when Forge recognizes it as combat, a cast, an observer status, a zone change, a raid notice, a pet naming
+// its owner ("Fennix says, 'My leader is Orlen.'", exactly that sentence, which EQLogParser uses to assign the pet),
+// or a loot line: rolls and their results, looted items, hand-outs, /random results, master looter changes and
+// "has been defeated by a group of hardy adventurers" announcements, each matched as the game's whole sentence.
 // Tells, says, /em emotes (which the game starts with ":"), guild, group, raid and channel chat are never copied.
 // Kept lines are byte-for-byte the original text.
 public static class RaidClip

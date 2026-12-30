@@ -21,6 +21,7 @@ public static partial class SessionFinder
     private static readonly TimeSpan RejoinGap = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan IdleGap = TimeSpan.FromMinutes(45);
     private static readonly TimeSpan LongBreak = TimeSpan.FromHours(2);
+    private static readonly TimeSpan LootTail = TimeSpan.FromMinutes(5);
 
     [GeneratedRegex(@"^(?<who>[A-Za-z]+) (?<verb>joined|has joined|has left|was removed from|has been removed from) the raid[.!]$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -59,6 +60,14 @@ public static partial class SessionFinder
             var signal = Membership(action.TrimEnd(), source.Character);
             if (signal == Signal.None)
             {
+                // Chests are rolled and looted after the last fight; the raid lasts until they are done.
+                if (start.HasValue && time >= last && time - last <= LootTail && EqParser.MaybeLoot(action) &&
+                    EqParser.Parse(time, line, source.Character, action.ToString()) is
+                        { Loot.Action: not (LootAction.Defeated or LootAction.Random or LootAction.MasterLooter or LootAction.MasterLooterEnd) })
+                {
+                    last = time;
+                    return;
+                }
                 if (time == lastCombat || !LooksLikeCombat(action) ||
                     EqParser.Parse(time, line, source.Character, action.ToString()) is not { IsCombat: true }) return;
                 signal = Signal.Combat;

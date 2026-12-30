@@ -14,6 +14,7 @@
   <script src="timeline.js" defer></script>
   <script src="fights.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="loot.js" defer></script>
 </head>
 <body>
   <header class="hero">
@@ -111,6 +112,7 @@
     </section>
 
     <section class="card fights" id="fights" hidden></section>
+    <section class="card loot" id="loot" hidden></section>
 
     <section class="card">
       <h2>How it works</h2>
@@ -119,10 +121,12 @@
           share, then writes each event once, in the form EverQuest uses, so EQLogParser reads it like any log.</li>
         <li>When two logs record what looks like the same hit a second apart, it's counted once. The summary says how
           far that doubt could move the top numbers.</li>
-        <li>Only combat, spell casts, deaths, zone changes and who-owns-which-pet lines go in the master log. Chat
-          never does.</li>
+        <li>Only combat, spell casts, deaths, zone changes, who-owns-which-pet and loot lines (rolls, hand-outs and
+          looted items) go in the master log. Chat never does.</li>
         <li>After a merge, the coverage timeline shows when each log was recording and what it missed, and Fights shows
           each stretch of combat and what each log saw and missed. The Windows version of Forge adds zoom and an audit.</li>
+        <li>The Loot view lists who got what from each chest: need or greed, the rolls, items handed out, and who won
+          more need rolls than your limit. Trash corpses stay hidden unless you ask for everything.</li>
       </ul>
     </section>
   </main>
