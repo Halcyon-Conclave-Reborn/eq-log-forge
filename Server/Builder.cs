@@ -16,6 +16,8 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
 {
     // segments.json is stored too; the manifests of raids built before the segment picker don't say so.
     public bool Segments => true;
+    // And every fight's breakdown-N.json, since the player breakdowns.
+    public bool Breakdown => true;
 }
 
 public static class Builder
@@ -32,6 +34,8 @@ public static class Builder
     public static string Fight(int number) => $"fight-{number}.json";
     // The segment picker's bosses, pulls, trash and mobs (RaidSegments).
     public const string Segments = "segments.json";
+    // A fight's ability rows and death recaps (Breakdowns), numbered like fight-N.json.
+    public static string Breakdown(int number) => $"breakdown-{number}.json";
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -82,7 +86,13 @@ public static class Builder
                 ViewJson.Default.FightDetail));
         }
         Write(Loot, JsonSerializer.Serialize(LootLedger.Build(raid).View(LootStored), LootViewJson.Default.LootView));
-        Write(Segments, JsonSerializer.Serialize(RaidSegments.Build(view), SegmentJson.Default.SegmentView));
+        var segments = RaidSegments.Build(view);
+        Write(Segments, JsonSerializer.Serialize(segments, SegmentJson.Default.SegmentView));
+        foreach (var fight in Breakdowns.Build(view, segments))
+        {
+            token.ThrowIfCancellationRequested();
+            Write(Breakdown(fight.Number), JsonSerializer.Serialize(fight, ViewJson.Default.BreakdownFight));
+        }
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
             encounters.Fought);
