@@ -13,7 +13,8 @@
       $('raids').hidden = raids.length === 0;
       $('raids').tBodies[0].replaceChildren(...raids.map((r) => el('tr', {},
         el('td', {}, el('a', { href: `raid.html#${r.id}` }, r.title),
-          store.editToken(r.id) ? el('span', { class: 'tag' }, ' yours') : null),
+          store.editToken(r.id) ? el('span', { class: 'tag' }, ' yours') : null,
+          r.fought ? el('div', { class: 'fought' }, r.fought) : null),
         el('td', {}, r.start ? span(r.start, r.end) : `Started ${created(r.created)}`),
         el('td', {}, r.server ?? ''),
         el('td', { class: 'num' }, String(r.uploads)),

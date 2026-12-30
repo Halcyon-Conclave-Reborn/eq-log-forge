@@ -76,7 +76,9 @@ const commands = {
   // The Loot view (loot.js).
   loot: ({ settings }) => JSON.parse(bridge.Loot(settings)),
   lootHolders: ({ query }) => JSON.parse(bridge.LootHolders(query)),
-  lootScan: ({ reference }) => JSON.parse(bridge.LootScan(reference))
+  lootScan: ({ reference }) => JSON.parse(bridge.LootScan(reference)),
+  // The Encounters view (encounters.js).
+  encounters: () => JSON.parse(bridge.Encounters())
 };
 Object.assign(commands, sendCommands(() => ({ bridge, FS }), { mount, unmount, folders }));
 

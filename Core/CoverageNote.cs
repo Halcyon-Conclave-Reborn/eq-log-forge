@@ -9,13 +9,15 @@ public static partial class CoverageNote
     [GeneratedRegex(@"^[A-Z][a-z]+$")]
     private static partial Regex PlayerName();
 
-    public static string Create(Analysis view)
+    // encounters: RaidEncounters.Find(view), if the caller already has them.
+    public static string Create(Analysis view, IReadOnlyList<RaidEncounter>? encounters = null)
     {
         var raid = view.Raid;
         var lines = new List<string>();
         var span = $"{raid.Start:ddd MMM d HH:mm}–" + (raid.End.Date == raid.Start.Date ? $"{raid.End:HH:mm}" : $"{raid.End:MMM d HH:mm}");
         lines.Add($"**Merged raid parse** · {span} ({raid.Reference}'s clock)" +
             (MainZone(view) is { } zone ? $" · mostly {zone}" : ""));
+        if (Fought(encounters ?? RaidEncounters.Find(view)) is { } fought) lines.Add(fought);
 
         string Percent(double value) => $"{Math.Round(value * 100):0}%";
         string Covers(string name) => raid.FileSpans.TryGetValue(name, out var file) &&
@@ -46,6 +48,22 @@ public static partial class CoverageNote
         }
         lines.Add("Hits that no log recorded are still missing, so anyone far from every logger may still be low.");
         return string.Join(Environment.NewLine, lines);
+    }
+
+    // "Raids: A, B. Killed: X, Y ×2. Not killed: Z.", leaving out empty parts; null when the raid fought no boss.
+    private static string? Fought(IReadOnlyList<RaidEncounter> encounters)
+    {
+        var names = StringComparer.OrdinalIgnoreCase;
+        var raids = encounters.Select(e => e.Raid).OfType<string>().Distinct(names).ToArray();
+        var killed = encounters.Where(e => e.Killed != null).GroupBy(e => e.Name, names)
+            .Select(g => g.Count() > 1 ? $"{g.Key} ×{g.Count()}" : g.Key).ToArray();
+        var standing = encounters.Where(e => e.Killed == null).Select(e => e.Name).Distinct(names)
+            .Where(n => !encounters.Any(e => e.Killed != null && names.Equals(e.Name, n))).ToArray();
+        var parts = new List<string>();
+        if (raids.Length > 0) parts.Add($"Raids: {string.Join(", ", raids)}.");
+        if (killed.Length > 0) parts.Add($"Killed: {string.Join(", ", killed)}.");
+        if (standing.Length > 0) parts.Add($"Not killed: {string.Join(", ", standing)}.");
+        return parts.Count == 0 ? null : string.Join(" ", parts);
     }
 
     // The agreed zone with the most combat, if the observers agreed on any.

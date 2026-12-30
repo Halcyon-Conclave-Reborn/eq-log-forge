@@ -1,5 +1,6 @@
 // EQ Log Forge: raid.html, one shared raid. Shows who sent which clip, takes new ones, lets the creator (with the edit
-// link) change the raid, and draws the merged results with the merge page's own timeline.js, fights.js and loot.js.
+// link) change the raid, and draws the merged results with the merge page's own timeline.js, encounters.js, fights.js and
+// loot.js.
 // Here those views read the JSON the server stored after merging (Server/Builder.cs) instead of asking the engine
 // worker; engine() below answers their calls from those files.
 (function () {
@@ -61,6 +62,9 @@
           throw new Error('A shared raid page shows the whole raid or one fight at a time. Choose a fight in the list, ' +
             'or merge the clips on the merge page to look at any stretch.');
         }
+        case 'encounters':
+          // Raids merged before the Encounters view have no encounters.json; the view then stays hidden.
+          return get('encounters.json').catch(() => null);
         case 'loot':
           return lootView(await get('loot.json'), JSON.parse(args.settings));
         case 'lootHolders':
@@ -237,6 +241,7 @@
     window.ForgeViews?.timeline?.clear();
     window.ForgeViews?.fights?.clear();
     window.ForgeViews?.loot?.clear();
+    window.ForgeViews?.encounters?.clear();
     $('step-result').hidden = true;
     if (!base) return;
     const read = async (name, json = true) => {
@@ -274,6 +279,7 @@
     // Tools/web-e2e/raidpages.cjs checks these answers against the engine's.
     window.ForgeRaidResults = call;
     window.ForgeViews?.timeline?.show(call);
+    window.ForgeViews?.encounters?.show(call, r, { suggest: false, storedFights: true });
     window.ForgeViews?.fights?.show(call, r, { differ: false });
     window.ForgeViews?.loot?.show(call);
   }

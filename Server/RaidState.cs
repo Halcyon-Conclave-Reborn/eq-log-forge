@@ -28,7 +28,7 @@ public static class RaidState
         var (status, message) = Status(raid, uploads);
         ResultsView? results = raid.BuiltSignature is { Length: > 0 } built && storage != null
             ? new(storage.ResultsBase(raid.RowKey, built), raid.BuiltReference ?? "", raid.BuiltStart ?? "", raid.BuiltEnd ?? "",
-                raid.BuiltAt?.ToString("O") ?? "")
+                raid.BuiltAt?.ToString("O") ?? "", Value(raid.BuiltFought), Value(raid.BuiltTitle))
             : null;
         return new(raid.RowKey, raid.Title, raid.Listed, raid.Created.ToString("O"), Value(raid.Server), Value(raid.Reference), Value(raid.Start), Value(raid.End),
             status, message, editor, uploads.Where(u => u.State != UploadState.Waiting).Select(Upload).ToArray(), results);
@@ -59,7 +59,7 @@ public static class RaidState
         var built = !string.IsNullOrEmpty(raid.BuiltSignature);
         return new(raid.RowKey, raid.Title, raid.Created.ToString("O"), Value(raid.Server), raid.Uploads,
             built ? "ready" : raid.Uploads > 0 ? "building" : "empty", Value(built ? raid.BuiltReference : raid.Reference),
-            Value(built ? raid.BuiltStart : raid.Start), Value(built ? raid.BuiltEnd : raid.End));
+            Value(built ? raid.BuiltStart : raid.Start), Value(built ? raid.BuiltEnd : raid.End), built ? Value(raid.BuiltFought) : null);
     }
 
     private static string? Value(string? text) => string.IsNullOrEmpty(text) ? null : text;

@@ -15,6 +15,7 @@
   <script src="raid-config.js" defer></script>
   <script src="raid-common.js" defer></script>
   <script src="timeline.js" defer></script>
+  <script src="encounters.js" defer></script>
   <script src="fights.js" defer></script>
   <script src="loot.js" defer></script>
   <script src="send.js" defer></script>
@@ -149,10 +150,12 @@
         <summary>Summary text</summary>
         <textarea id="summary-text" readonly rows="7"></textarea>
       </details>
-      <p class="hint">Fights below can show the whole raid or one fight at a time. To look at any other stretch, or to
-        compare a row's exact events, open the master log in EQLogParser, or merge the clips on <a href="index.html">the merge page</a>.</p>
+      <p class="hint">Encounters below lists the bosses the raid fought; choose one to see its kill, or its last pull, in Fights. Fights can show the
+        whole raid or one fight at a time. To look at any other stretch, or to compare a row's exact events, open the
+        master log in EQLogParser, or merge the clips on <a href="index.html">the merge page</a>.</p>
     </section>
 
+    <section class="card encounters" id="encounters" hidden></section>
     <section class="card fights" id="fights" hidden></section>
     <section class="card loot" id="loot" hidden></section>
   </main>

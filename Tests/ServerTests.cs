@@ -180,7 +180,7 @@ public sealed class ServerTests
         CollectionAssert.AreEqual(File.ReadAllBytes(expected), File.ReadAllBytes(Path.Combine(output, manifest.FileName!)));
 
         var files = Directory.EnumerateFiles(output).Select(Path.GetFileName).ToHashSet();
-        foreach (var name in new[] { Builder.Describe, Builder.Note, Builder.Fights, Builder.Loot, Builder.ManifestFile, Builder.Fight(0) }
+        foreach (var name in new[] { Builder.Describe, Builder.Note, Builder.Fights, Builder.Loot, Builder.Encounters, Builder.ManifestFile, Builder.Fight(0) }
                      .Concat(Builder.TimelineBins.Select(Builder.Timeline)).Concat(Enumerable.Range(1, manifest.Fights).Select(Builder.Fight)))
             Assert.IsTrue(files.Remove(name), name);
         CollectionAssert.AreEqual(new[] { manifest.FileName }, files.ToArray());
@@ -188,6 +188,10 @@ public sealed class ServerTests
         Assert.IsFalse(File.ReadAllText(Path.Combine(output, Builder.Note)).Contains('\r'));
         using var loot = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, Builder.Loot)));
         Assert.IsTrue(loot.RootElement.GetProperty("settings").GetProperty("everything").GetBoolean());
+        using var encounters = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, Builder.Encounters)));
+        Assert.AreEqual(manifest.Title, encounters.RootElement.GetProperty("title").GetString());
+        Assert.AreEqual(manifest.Fought, encounters.RootElement.GetProperty("fought").GetString());
+        StringAssert.Contains(manifest.Title, "Sun Dec 27");
     }
 
     [TestMethod]
@@ -363,6 +367,9 @@ public sealed class ServerTests
         after = (await storage.Raid(raid.RowKey, default))!;
         var uploads = await storage.UploadsOf(raid.RowKey, default);
         Assert.AreEqual(Builder.Signature([first.RowKey], new BuildSettings(null, null, null)), after.BuiltSignature);
+        // The suggested name is kept beside the creator's, never over it.
+        StringAssert.Contains(after.BuiltTitle, "Dec 27");
+        Assert.AreEqual(raid.Title, after.Title);
         var results = await Results(storage, raid.RowKey);
         Assert.IsTrue(results.Count > 0);
         Assert.IsTrue(results.All(n => n.StartsWith($"{raid.RowKey}/{after.BuiltSignature}/", StringComparison.Ordinal)));

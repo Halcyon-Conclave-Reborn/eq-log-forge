@@ -35,12 +35,36 @@ public static class RaidViews
             !single && view.Combat > 0, status, clocks, zones);
     }
 
-    // The bosses and raids the merged raid fought (RaidEncounters), and the raid page name they suggest.
-    public static RaidEncounterView Encounters(Analysis view)
+    // What a raid list shows a raid fought, at most this long.
+    public const int MaxFought = 160;
+
+    // The bosses and raids the merged raid fought (RaidEncounters), the raid page name they suggest, and what that name
+    // lists without the day (empty when it fought no boss).
+    public static RaidEncounterView Encounters(Analysis view) => Encounters(view.Raid.Start, RaidEncounters.Find(view));
+
+    public static RaidEncounterView Encounters(DateTime start, IReadOnlyList<RaidEncounter> found) =>
+        new(RaidEncounters.Title(start, found), Fought(found),
+            [.. found.Select(e => new RaidEncounterRow(e.Name, e.Raid, e.Zone, Stamp(e.Start), Stamp(e.End), e.Attempts,
+                e.Killed is { } killed ? Stamp(killed) : null, e.Events))]);
+
+    // What RaidEncounters.Title lists after the day, with room for MaxFought characters: the raids fought, or the bosses
+    // when none was in a raid the game names, only the ones killed when any were; "A, B + 2 more" when they don't fit.
+    private static string Fought(IReadOnlyList<RaidEncounter> found)
     {
-        var found = RaidEncounters.Find(view);
-        return new(RaidEncounters.Title(view.Raid.Start, found), [.. found.Select(e => new RaidEncounterRow(e.Name, e.Raid,
-            e.Zone, Stamp(e.Start), Stamp(e.End), e.Attempts, e.Killed is { } killed ? Stamp(killed) : null, e.Events))]);
+        var raids = found.Where(e => e.Raid != null).ToArray();
+        var fought = raids.Length > 0 ? raids : found;
+        var killed = fought.Where(e => e.Killed != null).ToArray();
+        var names = (killed.Length > 0 ? killed : fought).Select(e => e.Raid ?? e.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (names.Length == 0) return "";
+        for (var shown = names.Length; shown > 1; shown--)
+        {
+            var more = names.Length - shown;
+            var text = string.Join(", ", names.Take(shown)) + (more > 0 ? $" + {more} more" : "");
+            if (text.Length <= MaxFought) return text;
+        }
+        var only = names[0] + (names.Length > 1 ? $" + {names.Length - 1} more" : "");
+        return only.Length <= MaxFought ? only : only[..(MaxFought - 1)] + "…";
     }
 
     private static string Stamp(DateTime time) => time.ToString(Format, CultureInfo.InvariantCulture);
@@ -52,7 +76,7 @@ public sealed record RaidZoneRow(string Time, string Text, string[] Observers);
 // Name is the boss, or the raid's name for a raid fought with no boss found in it; Killed is null when it didn't die.
 public sealed record RaidEncounterRow(string Name, string? Raid, string? Zone, string Start, string End, int Attempts,
     string? Killed, int Events);
-public sealed record RaidEncounterView(string Title, RaidEncounterRow[] Encounters);
+public sealed record RaidEncounterView(string Title, string Fought, RaidEncounterRow[] Encounters);
 public sealed record RaidResult(string Reference, string Server, string Start, string End, string FileName, int Aligned,
     int Observers, int Combat, int Recovered, int Uncertain, int LeanMatches, int PossibleLag, bool Exportable,
     string Status, RaidClock[] Clocks, RaidZoneRow[] Zones);
