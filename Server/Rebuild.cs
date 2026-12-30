@@ -1,0 +1,168 @@
+using Azure;
+using Azure.Data.Tables;
+using Azure.Storage.Blobs.Models;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Extensions.Logging;
+
+namespace ForgeServer;
+
+// The queue job "rebuild": re-filters newly sent clips, then merges all of a raid's clips with Core, exactly as the
+// command-line Forge would, and writes the master log and the view JSON to results/<raid>/<signature>/. The signature
+// changes with the inputs, so running the job twice for the same inputs does nothing the second time.
+public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
+{
+    // One engine job at a time in this process: a big merge needs most of the instance's memory.
+    private static readonly SemaphoreSlim Engine = new(1, 1);
+
+    [Function("Rebuild")]
+    public async Task Run([QueueTrigger(Storage.RebuildQueue, Connection = "AzureWebJobsStorage")] string raidId,
+        CancellationToken token)
+    {
+        await storage.Ready();
+        await Engine.WaitAsync(token);
+        try
+        {
+            await Process(raidId.Trim(), token);
+        }
+        finally
+        {
+            Engine.Release();
+        }
+    }
+
+    private async Task Process(string id, CancellationToken token)
+    {
+        var raid = await storage.Raid(id, token);
+        if (raid == null) return;
+        var work = Directory.CreateTempSubdirectory("forge-raid-").FullName;
+        try
+        {
+            var uploads = await storage.UploadsOf(id, token);
+            foreach (var upload in uploads.Where(u => u.State == UploadState.Checking))
+                await Clean(raid, upload, uploads, work, token);
+
+            var ready = uploads.Where(u => u.State == UploadState.Ready).ToList();
+            var signature = RaidState.Signature(raid, ready);
+            if (ready.Count == 0)
+            {
+                await Save(id, new() { ["BuiltSignature"] = null, ["Uploads"] = 0, ["Server"] = null }, token);
+                await Prune(id, null, token);
+                return;
+            }
+            if (signature == raid.BuiltSignature || signature == raid.FailedSignature)
+            {
+                if (raid.Uploads != ready.Count) await Save(id, new() { ["Uploads"] = ready.Count }, token);
+                return;
+            }
+
+            await Save(id, new() { ["Building"] = signature, ["BuildingSince"] = DateTimeOffset.UtcNow }, token);
+            var inputs = Path.Combine(work, "in");
+            Directory.CreateDirectory(inputs);
+            var clips = new List<string>();
+            for (var i = 0; i < ready.Count; i++)
+            {
+                var path = Path.Combine(inputs, $"{i + 1:D3}-{ready[i].RowKey}.zip");
+                await storage.Clips.GetBlobClient(Storage.Clean(id, ready[i].RowKey)).DownloadToAsync(path, token);
+                clips.Add(path);
+            }
+            var output = Path.Combine(work, "out");
+            Manifest manifest;
+            try
+            {
+                manifest = Builder.Run(clips, RaidState.Settings(raid), output, token);
+            }
+            catch (Exception e) when (e is RuleException or ArgumentException or InvalidDataException or InvalidOperationException)
+            {
+                log.LogWarning("Raid {Raid} didn't merge: {Message}", id, e.Message);
+                await Save(id, new() { ["FailedSignature"] = signature, ["FailedMessage"] = e.Message, ["Building"] = null,
+                    ["Uploads"] = ready.Count }, token);
+                return;
+            }
+
+            foreach (var file in Directory.EnumerateFiles(output))
+            {
+                var name = Path.GetFileName(file);
+                var text = name.EndsWith(".json", StringComparison.Ordinal) ? "application/json" : "text/plain";
+                await storage.Results.GetBlobClient($"{id}/{signature}/{name}").UploadAsync(file, new BlobUploadOptions
+                {
+                    HttpHeaders = new BlobHttpHeaders
+                    {
+                        ContentType = text + "; charset=utf-8",
+                        CacheControl = "public, max-age=31536000, immutable",
+                        ContentDisposition = name == manifest.FileName ? $"attachment; filename=\"{name}\"" : null
+                    }
+                }, token);
+            }
+            await Save(id, new()
+            {
+                ["BuiltSignature"] = signature, ["BuiltReference"] = manifest.Reference, ["BuiltStart"] = manifest.Start,
+                ["BuiltEnd"] = manifest.End, ["BuiltAt"] = DateTimeOffset.UtcNow, ["Building"] = null, ["FailedSignature"] = null,
+                ["FailedMessage"] = null, ["Uploads"] = ready.Count
+            }, token);
+            await Prune(id, signature, token);
+            log.LogInformation("Raid {Raid} merged from {Count} clips ({Signature})", id, ready.Count, signature);
+        }
+        finally
+        {
+            Directory.Delete(work, true);
+        }
+    }
+
+    // Re-filters one confirmed upload into clean/<raid>/<upload>.zip, or rejects it with a reason the page shows.
+    private async Task Clean(RaidEntity raid, UploadEntity upload, List<UploadEntity> uploads, string work, CancellationToken token)
+    {
+        var incoming = storage.Clips.GetBlobClient(Storage.Incoming(raid.RowKey, upload.RowKey));
+        var folder = Path.Combine(work, "clean-" + upload.RowKey);
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var path = Path.Combine(folder, "upload.zip");
+            try { await incoming.DownloadToAsync(path, token); }
+            catch (RequestFailedException e) when (Storage.IsMissing(e)) { throw new RuleException("The upload went missing. Send it again."); }
+            var clean = Clips.Clean(path, Path.Combine(folder, "clean"), token);
+            var server = string.IsNullOrEmpty(raid.Server) ? uploads.FirstOrDefault(u => u.State == UploadState.Ready)?.Server : raid.Server;
+            if (server != null && server != clean.Server)
+                throw new RuleException($"This raid's logs are from {server}; that clip is from {clean.Server}.");
+            await storage.Clips.GetBlobClient(Storage.Clean(raid.RowKey, upload.RowKey)).UploadAsync(clean.Path, overwrite: true, token);
+            upload.State = UploadState.Ready;
+            upload.Characters = string.Join(",", clean.Characters);
+            upload.Server = clean.Server;
+            upload.Lines = clean.Lines;
+            upload.Message = null;
+            if (string.IsNullOrEmpty(raid.Server))
+            {
+                raid.Server = clean.Server;
+                await Save(raid.RowKey, new() { ["Server"] = clean.Server }, token);
+            }
+        }
+        catch (RuleException e)
+        {
+            upload.State = UploadState.Rejected;
+            upload.Message = e.Message;
+        }
+        catch (InvalidDataException e)
+        {
+            upload.State = UploadState.Rejected;
+            upload.Message = e.Message;
+        }
+        await storage.Uploads.UpdateEntityAsync(upload, ETag.All, TableUpdateMode.Replace, token);
+        await incoming.DeleteIfExistsAsync(cancellationToken: token);
+    }
+
+    // Writes only these columns, so an edit made meanwhile (a new title, say) isn't lost.
+    private Task Save(string id, Dictionary<string, object?> values, CancellationToken token)
+    {
+        var entity = new TableEntity(RaidEntity.Partition, id);
+        // Tables can't store null, so a cleared text column is empty.
+        foreach (var (key, value) in values) entity[key] = value ?? "";
+        return storage.Raids.UpdateEntityAsync(entity, ETag.All, TableUpdateMode.Merge, token);
+    }
+
+    // Removes results other than the current ones.
+    private async Task Prune(string id, string? keep, CancellationToken token)
+    {
+        await foreach (var blob in storage.Results.GetBlobsAsync(new GetBlobsOptions { Prefix = id + "/" }, token))
+            if (keep == null || !blob.Name.StartsWith($"{id}/{keep}/", StringComparison.Ordinal))
+                await storage.Results.DeleteBlobIfExistsAsync(blob.Name, cancellationToken: token);
+    }
+}

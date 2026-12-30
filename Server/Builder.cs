@@ -1,0 +1,82 @@
+using System.Text;
+using System.Text.Json;
+using Forge;
+
+namespace ForgeServer;
+
+// What the raid's creator chose. Unset parts are picked the way the merge page picks them by default.
+public sealed record BuildSettings(string? Reference, DateTime? Start, DateTime? End);
+
+// The results of one rebuild, as files for the page. The view files hold exactly the JSON WebForge's Bridge returns for
+// the same merge, so raid.html draws them with the merge page's own timeline.js and fights.js.
+public sealed record Manifest(string Reference, string Start, string End, bool ChosenWindow, int Aligned, bool Exportable,
+    string? FileName, int[] Timelines, int Fights);
+
+public static class Builder
+{
+    // The coverage timeline is stored at these widths; the page takes the one that fits (timeline.js asks for 24 to 400).
+    public static readonly int[] TimelineBins = [100, 200, 300, 400];
+    public const string Describe = "describe.json", Note = "note.txt", Fights = "fights.json", ManifestFile = "manifest.json";
+    public static string Timeline(int bins) => $"timeline-{bins}.json";
+    // Fight 0 is the whole raid.
+    public static string Fight(int number) => $"fight-{number}.json";
+
+    private static readonly UTF8Encoding Utf8 = new(false);
+
+    // Merges the clips, in this order, exactly as the command-line Forge would (Raid.Build, then Raid.Export for the
+    // master log), and writes the view files into output.
+    public static Manifest Run(IReadOnlyList<string> clips, BuildSettings settings, string output, CancellationToken token = default)
+    {
+        var sources = LogReader.Discover(clips);
+        if (sources.Count == 0) throw new RuleException("No logs to merge yet.");
+        var names = StringComparer.OrdinalIgnoreCase;
+        var reference = sources.FirstOrDefault(s => names.Equals(s.Character, settings.Reference))?.Character ?? sources[0].Character;
+        DateTime start, end;
+        var chosen = settings is { Start: not null, End: not null };
+        if (chosen) (start, end) = (settings.Start!.Value, settings.End!.Value);
+        else
+        {
+            // The merge page's default: the first raid it suggests in the reference character's logs.
+            var session = RaidViews.Sessions(sources.Where(s => names.Equals(s.Character, reference)).ToArray(), token).FirstOrDefault()
+                ?? throw new RuleException($"No raid or combat found in {reference}'s log. The raid's creator can set the times.");
+            (start, end) = (Rules.Time(session.Start), Rules.Time(session.End));
+        }
+
+        var raid = Raid.Build(sources, reference, start, end, token);
+        var view = new Analysis(raid);
+        Directory.CreateDirectory(output);
+        void Write(string file, string text) => File.WriteAllText(Path.Combine(output, file), text, Utf8);
+
+        var result = RaidViews.Describe(view);
+        Write(Describe, JsonSerializer.Serialize(result, ViewJson.Default.RaidResult));
+        if (result.Exportable)
+        {
+            // The browser's engine writes "\n" between the note's lines; Environment.NewLine is "\r\n" on Windows.
+            Write(Note, CoverageNote.Create(view).ReplaceLineEndings("\n"));
+            raid.Export(Path.Combine(output, raid.FileName), false, token);
+        }
+        foreach (var bins in TimelineBins)
+            Write(Timeline(bins), JsonSerializer.Serialize(CoverageTimeline.Create(view, bins), ViewJson.Default.CoverageTimeline));
+        var list = FightViews.List(view);
+        Write(Fights, JsonSerializer.Serialize(list, ViewJson.Default.FightList));
+        Write(Fight(0), JsonSerializer.Serialize(FightViews.Detail(view, raid.Start, raid.End), ViewJson.Default.FightDetail));
+        foreach (var fight in list.Fights)
+        {
+            token.ThrowIfCancellationRequested();
+            Write(Fight(fight.Number), JsonSerializer.Serialize(FightViews.Detail(view, Rules.Time(fight.Start), Rules.Time(fight.End)),
+                ViewJson.Default.FightDetail));
+        }
+        var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
+            result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length);
+        Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
+        return manifest;
+    }
+
+    // Changes whenever the merge's inputs do: the clips (in upload order) and the creator's choices.
+    public static string Signature(IEnumerable<string> uploads, BuildSettings settings)
+    {
+        var text = string.Join("\n", uploads) + "\n" + settings.Reference + "\n" +
+            (settings.Start is { } s ? Rules.Stamp(s) : "") + "\n" + (settings.End is { } e ? Rules.Stamp(e) : "");
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Utf8.GetBytes(text)))[..20];
+    }
+}

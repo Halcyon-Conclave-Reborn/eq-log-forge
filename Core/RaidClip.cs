@@ -57,8 +57,21 @@ public static class RaidClip
     {
         if (source.NeedsIdentity) throw new ArgumentException("Choose the character who recorded this log first.");
         if (end < start) throw new ArgumentException("The raid ends before it starts.");
-        var from = start - Lead;
-        var to = end + Tail;
+        return Copy(source, start, end, start - Lead, end + Tail, Name(source, start) + ".txt", token);
+    }
+
+    // The whole log through the same allowlist, for the shared-raid server: whatever someone uploads, only these lines
+    // are kept. A clip made by Collect passes through unchanged. entry is the file name to give it in an archive.
+    public static ClipPart Filter(LogSource source, string entry, CancellationToken token = default)
+    {
+        if (source.NeedsIdentity) throw new ArgumentException("Choose the character who recorded this log first.");
+        return Copy(source, DateTime.MinValue, DateTime.MaxValue, DateTime.MinValue, DateTime.MaxValue, entry, token);
+    }
+
+    // Lines from `from` through `to`, after the last zone entered before them. Combat counts between start and end.
+    private static ClipPart Copy(LogSource source, DateTime start, DateTime end, DateTime from, DateTime to, string entry,
+        CancellationToken token)
+    {
         int kept = 0, scanned = 0, combat = 0;
         DateTime first = default, last = default;
         using var buffer = new MemoryStream();
@@ -93,7 +106,7 @@ public static class RaidClip
                 last = time;
             });
         }
-        return new(source, start, Name(source, start) + ".txt", buffer.ToArray(), kept, scanned, combat, first, last);
+        return new(source, start == DateTime.MinValue ? first : start, entry, buffer.ToArray(), kept, scanned, combat, first, last);
     }
 
     // One archive with a file per character. Several characters share it when one person boxes them in the same raid.

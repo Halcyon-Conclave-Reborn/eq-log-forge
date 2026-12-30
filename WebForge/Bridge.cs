@@ -64,14 +64,9 @@ public static partial class Bridge
 
     // Raids and combat sessions in the reference character's logs, likely raids first, newest first.
     [JSExport]
-    public static string Sessions(string reference)
-    {
-        var logs = sources.Where(s => !s.NeedsIdentity && s.Character.Equals(reference, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-        if (logs.Length == 0) return Json(Array.Empty<Session>());
-        return Json(SessionFinder.Find(logs).OrderByDescending(s => s.LikelyRaid).Select(s => new Session(
-            Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence)).ToArray());
-    }
+    public static string Sessions(string reference) => JsonSerializer.Serialize(RaidViews.Sessions(sources
+        .Where(s => !s.NeedsIdentity && s.Character.Equals(reference, StringComparison.OrdinalIgnoreCase)).ToArray()),
+        ViewJson.Default.RaidSessionArray);
 
     [JSExport]
     public static string Build(string reference, string start, string end)
@@ -80,7 +75,7 @@ public static partial class Bridge
         var raid = Raid.Build(sources.ToArray(), reference, Parse(start), Parse(end), default, new Reporter());
         Progress("Summarizing...");
         analysis = new Analysis(raid);
-        return Json(Describe(analysis));
+        return JsonSerializer.Serialize(RaidViews.Describe(analysis), ViewJson.Default.RaidResult);
     }
 
     // The master log for EQLogParser, written the same way the Windows app writes it.
@@ -110,28 +105,6 @@ public static partial class Bridge
     private static Source[] List() => sources.Select(s => new Source(Key(s), s.Path, s.Entry, s.Label, s.Character, s.Server,
         s.NeedsIdentity, s.Entry is null && File.Exists(s.Path) ? new FileInfo(s.Path).Length : null)).ToArray();
 
-    // The same figures and wording as the Windows app's summary cards, Clocks & zones table and status line.
-    private static Result Describe(Analysis view)
-    {
-        var raid = view.Raid;
-        var excluded = raid.Observers - view.Names.Length;
-        var clocks = raid.Result.Alignments.Select(a => new Clock(a.Character, a.Offset, a.Evidence, a.Reason,
-            string.Join("   ·   ", raid.Result.Leans.Where(l => l.Late == a.Character).Select(l =>
-                $"1 s after {l.Early} in {l.Share * 100:0.0}% of {l.Agree + l.Against:N0}" + (l.Learned ? "" : " (not learned)"))))).ToArray();
-        var zones = raid.Zones.Select(z => new Zone(Stamp(z.Time), z.Text, z.Observers.ToArray())).ToArray();
-        var single = view.Names.Length == 1;
-        var status = single
-            ? $"{raid.Reference} only. " + (excluded > 0 ? $"{excluded} excluded; see Clocks. " : "") +
-                "Only recorded activity is visible. Coverage comparisons and master export need two aligned logs."
-            : $"{view.Observations:N0} observations → {raid.Result.Events.Count:N0} log lines. " +
-                (excluded == 0 ? "" : $"{excluded} excluded; see Clocks. ") +
-                $"{view.LeanMatches:N0} one-second matches follow the learned clock lean and {view.Uncertain:N0} stay uncertain; both count once. " +
-                $"{view.PossibleLag:N0} possible lag events kept separate. Export uses the full window.";
-        return new Result(raid.Reference, raid.Server, Stamp(raid.Start), Stamp(raid.End), raid.FileName, view.Names.Length,
-            raid.Observers, view.Combat, view.Recovered, view.Uncertain, view.LeanMatches, view.PossibleLag,
-            !single && view.Combat > 0, status, clocks, zones);
-    }
-
     private static string Json<T>(T value) => JsonSerializer.Serialize(value, typeof(T), BridgeJson.Default);
 
     private sealed class Reporter : IProgress<string>
@@ -144,17 +117,9 @@ public sealed record Source(string Key, string Path, string? Entry, string Label
     bool NeedsIdentity, long? Size);
 public sealed record Added(int Found, Source[] Sources);
 public sealed record Hint(string Key, string Character, int Matches);
-public sealed record Session(string Start, string End, string Kind, bool LikelyRaid, int Rejoins, string Evidence);
-public sealed record Clock(string Character, int? Offset, int Evidence, string Reason, string Lean);
-public sealed record Zone(string Time, string Text, string[] Observers);
-public sealed record Result(string Reference, string Server, string Start, string End, string FileName, int Aligned,
-    int Observers, int Combat, int Recovered, int Uncertain, int LeanMatches, int PossibleLag, bool Exportable,
-    string Status, Clock[] Clocks, Zone[] Zones);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Source[]))]
 [JsonSerializable(typeof(Added))]
 [JsonSerializable(typeof(Hint[]))]
-[JsonSerializable(typeof(Session[]))]
-[JsonSerializable(typeof(Result))]
 internal sealed partial class BridgeJson : JsonSerializerContext;
