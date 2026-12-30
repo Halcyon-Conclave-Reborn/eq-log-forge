@@ -233,6 +233,7 @@ public sealed class ServerTests
         CollectionAssert.AreEqual(new[] { "b", "c", "d" }, found.Select(m => m.Id).ToArray());
 
         Assert.AreEqual(3, RaidMatcher.Characters(new(null, null, "Aria", ["Borin", "a rotdog", "BORIN", "Cyke`s pet", "Dorn"])).Length);
+        Assert.AreEqual(1, RaidMatcher.Characters(new(null, null, null, [null!, "Borin"])).Length);
         Assert.ThrowsExactly<RuleException>(() => RaidMatcher.Characters(new(null, null, null, Names("Raider", 251))));
     }
 

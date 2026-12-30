@@ -81,7 +81,7 @@ public static class RaidRoster
     }
 
     // A player's name: letters only, as the game allows. "You" is a log's own character and "Raidmaster" the master log's.
-    public static bool Character(string name) => name.Length is > 0 and <= 24 && name.All(char.IsAsciiLetter) &&
+    public static bool Character(string? name) => name is { Length: > 0 and <= 24 } && name.All(char.IsAsciiLetter) &&
         !name.Equals("Raidmaster", StringComparison.OrdinalIgnoreCase) && !name.Equals("You", StringComparison.OrdinalIgnoreCase);
 
     private static string Tidy(string name) => char.ToUpperInvariant(name[0]) + name[1..].ToLowerInvariant();
