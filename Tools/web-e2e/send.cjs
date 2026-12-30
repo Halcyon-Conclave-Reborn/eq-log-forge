@@ -302,11 +302,16 @@ function compare(name, web, native) {
     await page.locator('#send-list button').filter({ hasText: 'Renamed log' }).click();
     await page.waitForSelector('#send-working', { state: 'visible' });
     await page.click('#send-cancel');
+    // Cancelling the restart as well must not lose the logs.
+    await page.waitForFunction(() => /Restarting/.test(document.getElementById('send-working').innerText));
+    await page.click('#send-cancel');
     await idle(page);
     await allLogs(page);
     r.cancelled = { status: await status(page), logs: await page.locator('#send-list li').count() };
-    check(r.cancelled.status.startsWith('Cancelled') && r.cancelled.logs === files.length,
-      `B: after Cancel: "${r.cancelled.status}", ${r.cancelled.logs} logs`);
+    if (!check(r.cancelled.status.startsWith('Cancelled') && r.cancelled.logs === files.length,
+      `B: after Cancel twice: "${r.cancelled.status}", ${r.cancelled.logs} logs`)) {
+      throw new Error(problems.at(-1));
+    }
 
     await page.locator('#send-list button').filter({ hasText: 'Renamed log' }).click();
     await idle(page);
@@ -333,6 +338,16 @@ function compare(name, web, native) {
       identity: renamed
     });
     r.parity = compare('B', web, native.zip);
+
+    // Opened on #send, only the send engine runs until the zip goes to Merge logs.
+    for (let i = 0; i < 50 && page.workers().length !== 1; i++) await page.waitForTimeout(100);
+    r.engines = page.workers().length;
+    check(r.engines === 1, `B: ${r.engines} engines running on Send my raid log`);
+    await page.click('#send-to-merge');
+    await page.waitForFunction(() => document.body.dataset.path === 'merge' && !document.body.classList.contains('busy') &&
+      document.querySelectorAll('#sources .source').length > 0, null, { timeout: 300000 });
+    r.merged = await page.locator('#sources .source').count();
+    check(r.merged === r.parity.entries.length, `B: Merge logs lists ${r.merged} logs from the zip`);
     results.B = r;
     await page.context().close();
   }

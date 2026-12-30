@@ -235,11 +235,13 @@
   let worker = null;
   let ready = null;
   let stopReady = null;
+  let engines = 0;
   const pending = new Map();
   let next = 0;
   const cancelled = () => Object.assign(new Error('Cancelled.'), { cancelled: true });
 
   function startEngine() {
+    engines++;
     worker = new Worker('worker.js', { type: 'module' });
     ready = new Promise((resolve, reject) => {
       stopReady = reject;
@@ -830,36 +832,53 @@
     busy(restore);
   }
 
+  // What a restart gives the new engine, kept until it has all of it, so cancelling the restart too loses nothing.
+  let restoring = null;
+
   async function restore() {
-    const { items, identities } = state;
-    reset();
-    state.identities = identities;
-    working('Restarting…');
-    const lost = [];
-    for (const item of items) {
-      if (item.reopen) item.file = await item.reopen().catch(() => item.file);
-      try {
-        const result = await call('sendAdd', { file: item.file, origin: item.origin, install: item.install,
-          named: item.named, ...times(item.file) });
-        for (const old of result.unused) for (const other of state.items) if (other.path === old) other.path = null;
-        item.path = result.path;
-        state.logs = result.logs;
-        state.refused = result.refused;
-      } catch (error) {
-        if (error.cancelled) throw error;
-        item.path = null;
-        lost.push(item.file.name);
+    restoring ??= { items: state.items, identities: state.identities };
+    const { items, identities } = restoring;
+    const engine = engines;
+    // A restart that was itself cancelled stops here, instead of adding files to the engine that replaced its own.
+    const current = () => { if (engine !== engines) throw cancelled(); };
+    try {
+      reset();
+      state.identities = identities;
+      working('Restarting…');
+      const lost = [];
+      for (const item of items) {
+        if (item.reopen) item.file = await item.reopen().catch(() => item.file);
+        current();
+        try {
+          const result = await call('sendAdd', { file: item.file, origin: item.origin, install: item.install,
+            named: item.named, ...times(item.file) });
+          current();
+          for (const old of result.unused) for (const other of state.items) if (other.path === old) other.path = null;
+          item.path = result.path;
+          state.logs = result.logs;
+          state.refused = result.refused;
+        } catch (error) {
+          if (error.cancelled) throw error;
+          item.path = null;
+          lost.push(item.file.name);
+        }
+        state.items.push(item);
       }
-      state.items.push(item);
+      for (const [id, known] of Object.entries(identities)) {
+        if (logOf(id)?.needsIdentity) {
+          const logs = await call('sendIdentify', { log: id, ...known });
+          current();
+          state.logs = logs;
+        }
+      }
+      labelPickers();
+      if (state.logs.length) showLogs();
+      else show(1);
+      status(lost.length === 0 ? 'Cancelled.' : `Cancelled. ${lost.join(', ')} couldn't be read again, so ` +
+        `${lost.length === 1 ? "it isn't" : "they aren't"} listed any more.`, lost.length > 0);
+    } finally {
+      if (engine === engines) restoring = null;
     }
-    for (const [id, known] of Object.entries(identities)) {
-      if (logOf(id)?.needsIdentity) state.logs = await call('sendIdentify', { log: id, ...known });
-    }
-    labelPickers();
-    if (state.logs.length) showLogs();
-    else show(1);
-    status(lost.length === 0 ? 'Cancelled.' : `Cancelled. ${lost.join(', ')} couldn't be read again, so ` +
-      `${lost.length === 1 ? "it isn't" : "they aren't"} listed any more.`, lost.length > 0);
   }
 
   // ---------- The two paths: send a log (#send), or merge logs (app.js; the page opens on it) ----------
