@@ -10,6 +10,7 @@
   const color = (index) => index === -1 ? '#b0c4de' : index === -2 ? '#c0c0c0' : PALETTE[index % PALETTE.length];
   const AMOUNT_ROWS = 40;
   const EVENT_ROWS = 200;
+  const MAX_EVENT_ROWS = 5000; // Bridge.Fights.cs MaxEventRows: WhatDiffered never returns more rows than this.
   const OUTSIDE_SPAN = 'Outside shared span';
 
   // ---------- Formatting (times are 'yyyy-MM-dd HH:mm:ss' on the reference clock) ----------
@@ -563,7 +564,7 @@
     p.contexts = el('div', { class: 'contexts' });
     p.events = el('div', { class: 'scroll events' });
     p.more = el('button', { type: 'button', class: 'link more', hidden: true, onclick: () => {
-      differ.query.limit += EVENT_ROWS;
+      differ.query.limit = Math.min(differ.query.limit + EVENT_ROWS, MAX_EVENT_ROWS);
       differ.keepScroll = true;
       refresh();
     } });
@@ -808,8 +809,12 @@
       table.querySelector(`th button.sort[data-key="${differ.refocus}"]`)?.focus();
       differ.refocus = null;
     }
+    const capped = x.events.length >= MAX_EVENT_ROWS;
     p.more.hidden = x.shown <= x.events.length;
-    p.more.textContent = `Show ${count(Math.min(EVENT_ROWS, x.shown - x.events.length))} more of ${count(x.shown)}`;
+    p.more.disabled = capped;
+    p.more.textContent = capped
+      ? `Showing the first ${count(MAX_EVENT_ROWS)} of ${count(x.shown)}. Narrow the filter or search to see the rest.`
+      : `Show ${count(Math.min(EVENT_ROWS, x.shown - x.events.length))} more of ${count(x.shown)}`;
     const keep = x.events.find((e) => e.index === differ.chosen) ?? x.events[0];
     if (keep) evidence(keep.index, table.tBodies[0].querySelector(`tr[data-index="${keep.index}"]`));
     else {
