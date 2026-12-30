@@ -422,6 +422,7 @@
     window.ForgeViews?.timeline?.clear();
     window.ForgeViews?.fights?.clear();
     window.ForgeViews?.loot?.clear();
+    window.ForgeViews?.events?.clear();
     window.ForgeViews?.encounters?.clear();
   }
 
@@ -455,6 +456,7 @@
     window.ForgeViews?.encounters?.show(call, r);
     window.ForgeViews?.fights?.show(call, r);
     window.ForgeViews?.loot?.show(call, busy);
+    window.ForgeViews?.events?.show(call, r);
   }
 
   async function download() {
