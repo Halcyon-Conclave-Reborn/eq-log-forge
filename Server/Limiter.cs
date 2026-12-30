@@ -21,7 +21,7 @@ public sealed class Limiter(Storage storage)
     public async Task<bool> Allow(HttpRequest request, string action, CancellationToken token)
     {
         var limit = PerHour[action];
-        var row = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("forge-raids|" + Address(request))))[..32];
+        var row = Key(request);
         for (var attempt = 0; attempt < 4; attempt++)
         {
             var now = DateTimeOffset.UtcNow;
@@ -48,6 +48,10 @@ public sealed class Limiter(Storage storage)
         }
         return true;
     }
+
+    // The caller's address, hashed: what the limits (and uploads' senders) store instead of the address.
+    public static string Key(HttpRequest request) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("forge-raids|" + Address(request))))[..32];
 
     // Azure's front end adds the caller's address to the end of X-Forwarded-For.
     public static string Address(HttpRequest request)

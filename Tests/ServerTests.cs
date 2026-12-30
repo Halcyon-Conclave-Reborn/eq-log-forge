@@ -256,6 +256,32 @@ public sealed class ServerTests
         var full = Enumerable.Range(0, Rules.MaxUploadsPerRaid).Select(_ => Upload(UploadState.Ready, 60)).ToList();
         Assert.IsNotNull(RaidState.Full(full, now));
         Assert.IsNull(RaidState.Full(full.Skip(1).Append(Upload(UploadState.Rejected, 1)), now));
+
+        // One address asking for links it never uses holds only a few, and everyone else can still send.
+        var hoarded = Enumerable.Range(0, Rules.MaxWaitingPerSender)
+            .Select(_ => new UploadEntity { State = UploadState.Waiting, Created = now.AddMinutes(-1), Sender = "a" }).ToList();
+        Assert.IsNotNull(RaidState.Full(hoarded, now, "a"));
+        Assert.IsNull(RaidState.Full(hoarded, now, "b"));
+    }
+
+    [TestMethod]
+    public async Task ARaidLockThatCantBeRenewedForAnyReasonStopsTheJob()
+    {
+        // Azure.Core gives up on a network failure with an AggregateException, not a RequestFailedException.
+        await using var held = new RaidLock(new FailingLease(), CancellationToken.None, TimeSpan.FromMilliseconds(10));
+        await Task.Delay(TimeSpan.FromSeconds(5), held.Token).ContinueWith(_ => { });
+        Assert.IsTrue(held.Token.IsCancellationRequested);
+    }
+
+    private sealed class FailingLease : Azure.Storage.Blobs.Specialized.BlobLeaseClient
+    {
+        public override Task<Azure.Response<BlobLease>> RenewAsync(Azure.RequestConditions? conditions = null,
+            CancellationToken cancellationToken = default) =>
+            throw new AggregateException("Retry failed after 4 tries.", new IOException("The connection was reset."));
+
+        public override Task<Azure.Response<ReleasedObjectInfo>> ReleaseAsync(Azure.RequestConditions? conditions = null,
+            CancellationToken cancellationToken = default) =>
+            throw new AggregateException("Retry failed after 4 tries.", new IOException("The connection was reset."));
     }
 
     // The job against storage. These run when FORGE_AZURITE holds a connection string (UseDevelopmentStorage=true with

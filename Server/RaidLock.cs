@@ -9,15 +9,17 @@ namespace ForgeServer;
 // job runs. If renewing fails, Token is cancelled so the job stops before writing anything more.
 public sealed class RaidLock : IAsyncDisposable
 {
-    private static readonly TimeSpan Length = TimeSpan.FromSeconds(60), Renew = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Length = TimeSpan.FromSeconds(60);
 
     private readonly BlobLeaseClient lease;
+    private readonly TimeSpan renew;
     private readonly CancellationTokenSource work, end = new();
     private readonly Task renewing;
 
-    private RaidLock(BlobLeaseClient lease, CancellationToken token)
+    internal RaidLock(BlobLeaseClient lease, CancellationToken token, TimeSpan? renew = null)
     {
         this.lease = lease;
+        this.renew = renew ?? TimeSpan.FromSeconds(20);
         work = CancellationTokenSource.CreateLinkedTokenSource(token);
         renewing = KeepAlive();
     }
@@ -48,10 +50,12 @@ public sealed class RaidLock : IAsyncDisposable
         {
             while (true)
             {
-                await Task.Delay(Renew, end.Token);
+                await Task.Delay(renew, end.Token);
                 try { await lease.RenewAsync(cancellationToken: end.Token); }
-                catch (RequestFailedException)
+                catch (Exception e) when (e is not OperationCanceledException || !end.IsCancellationRequested)
                 {
+                    // Lost or unrenewable (storage refused it, or the network gave out after its retries): stop the job
+                    // before the lease runs out and another instance takes the raid.
                     await work.CancelAsync();
                     return;
                 }
@@ -64,8 +68,9 @@ public sealed class RaidLock : IAsyncDisposable
     {
         await end.CancelAsync();
         await renewing;
+        // Best effort: a lease that isn't released runs out by itself within a minute.
         try { await lease.ReleaseAsync(); }
-        catch (RequestFailedException) { }
+        catch (Exception) { }
         work.Dispose();
         end.Dispose();
     }

@@ -128,7 +128,7 @@ public sealed class RaidApi(Storage storage, Limiter limiter, IConfiguration con
         var upload = new UploadEntity
         {
             PartitionKey = raid.RowKey, RowKey = Tokens.NewId(), Name = Rules.Uploader(body.Name), FileName = Rules.FileName(body.FileName),
-            Size = Rules.Size(body.Size), State = UploadState.Waiting, Created = DateTimeOffset.UtcNow
+            Size = Rules.Size(body.Size), State = UploadState.Waiting, Created = DateTimeOffset.UtcNow, Sender = Limiter.Key(request)
         };
         var existing = await storage.UploadsOf(id, token);
         var now = DateTimeOffset.UtcNow;
@@ -141,7 +141,7 @@ public sealed class RaidApi(Storage storage, Limiter limiter, IConfiguration con
             }
             catch (RequestFailedException e) when (e.Status is 404 or 412) { }
         }
-        if (RaidState.Full(existing, now) is { } full) throw new RuleException(full);
+        if (RaidState.Full(existing, now, upload.Sender) is { } full) throw new RuleException(full);
         await storage.Uploads.AddEntityAsync(upload, token);
         var (url, expires) = await storage.UploadLink(Storage.Incoming(id, upload.RowKey), token);
         return Json(new UploadTicket(upload.RowKey, url.AbsoluteUri, expires.ToString("O"), Rules.MaxUploadBytes),

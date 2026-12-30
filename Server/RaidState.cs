@@ -38,12 +38,15 @@ public static class RaidState
     public static bool Abandoned(UploadEntity upload, DateTimeOffset now) =>
         upload.State == UploadState.Waiting && now - upload.Created > Storage.UploadWindow + TimeSpan.FromMinutes(10);
 
-    // Why a raid can't take another upload right now, if it can't. Abandoned rows aren't counted.
-    public static string? Full(IEnumerable<UploadEntity> uploads, DateTimeOffset now)
+    // Why a raid can't take another upload from this sender right now, if it can't. Abandoned rows aren't counted.
+    public static string? Full(IEnumerable<UploadEntity> uploads, DateTimeOffset now, string? sender = null)
     {
         var live = uploads.Where(u => u.State != UploadState.Rejected && !Abandoned(u, now)).ToList();
         if (live.Count >= Rules.MaxUploadsPerRaid) return $"This raid already has {Rules.MaxUploadsPerRaid} logs.";
-        if (live.Count(u => u.State == UploadState.Waiting) >= Rules.MaxWaitingPerRaid)
+        var waiting = live.Where(u => u.State == UploadState.Waiting).ToList();
+        if (sender != null && waiting.Count(u => u.Sender == sender) >= Rules.MaxWaitingPerSender)
+            return $"You already have {Rules.MaxWaitingPerSender} logs on their way to this raid. Let them finish, or try again in half an hour.";
+        if (waiting.Count >= Rules.MaxWaitingPerRaid)
             return "Lots of people are sending logs to this raid right now. Try again in a few minutes.";
         return null;
     }

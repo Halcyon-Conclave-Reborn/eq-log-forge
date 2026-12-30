@@ -56,6 +56,8 @@ public sealed class UploadEntity : ITableEntity
     public string? BlobETag { get; set; }
     // Times the job started checking it; one that keeps crashing the job is rejected rather than retried forever.
     public int Attempts { get; set; }
+    // Who asked for the upload link: the hashed address the rate limiter counts, never the address itself.
+    public string? Sender { get; set; }
 }
 
 public static class UploadState
