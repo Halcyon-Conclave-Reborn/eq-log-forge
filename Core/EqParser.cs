@@ -122,6 +122,9 @@ public static class EqParser
             return loot;
         if (MaybeTask(action) && Character.IsMatch(character) && ParseTask(time, line, character, action) is { } task)
             return task;
+        if (RaidResets.RaidOf(action) is { } reset && Character.IsMatch(character))
+            return new(time, line, EventKind.Reset, character, reset, 0,
+                FormattableString.Invariant($"{EventKind.Reset}|{action}").ToUpperInvariant(), action);
         if (action.StartsWith("You regain ", StringComparison.OrdinalIgnoreCase) &&
             ResurrectionXp.IsMatch(action) && Character.IsMatch(character))
             return new(time, line, EventKind.Resurrection, character, "", 0, nameof(EventKind.Resurrection), action);

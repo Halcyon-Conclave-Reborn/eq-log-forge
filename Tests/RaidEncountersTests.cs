@@ -74,6 +74,17 @@ public sealed class RaidEncountersTests
     }
 
     [TestMethod]
+    public void AResetSeenByEveryLogIsOneReset()
+    {
+        Boundary Reset(string who, int second) =>
+            new(who, Start.AddSeconds(second), "As Miragul loses interest in you, the scene before you fades.", EventKind.Reset);
+        var raid = new Raid("teek", "Aria", Start, Start.AddHours(2), [],
+            new([new("Aria", 0, 9, ""), new("Borin", 0, 9, "")], []),
+            [Reset("Aria", 100), Reset("Borin", 101), Reset("Borin", 429), Reset("Aria", 430)]);
+        CollectionAssert.AreEqual(new[] { Start.AddSeconds(100), Start.AddSeconds(429) }, RaidResets.Times(raid));
+    }
+
+    [TestMethod]
     public void ARaidTaskNamesTheFightsInItButAGroupMissionNeverDoes()
     {
         Boundary Task(string who, int second, string text) => new(who, Start.AddSeconds(second), text, EventKind.Task);

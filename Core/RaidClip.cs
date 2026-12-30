@@ -42,8 +42,9 @@ public sealed class ClipPart
 // only when Forge recognizes it as combat, a cast, an observer status, a zone change, a raid notice, a pet naming
 // its owner ("Fennix says, 'My leader is Orlen.'", exactly that sentence, which EQLogParser uses to assign the pet),
 // a loot line: rolls and their results, looted items, hand-outs, /random results, master looter changes and
-// "has been defeated by a group of hardy adventurers" announcements, or your own shared task being assigned, timed,
-// ended or left (later expansions' raids are shared tasks), each matched as the game's whole sentence.
+// "has been defeated by a group of hardy adventurers" announcements, your own shared task being assigned, timed,
+// ended or left (later expansions' raids are shared tasks), or a raid event's reset message (RaidResets), each matched
+// as the game's whole sentence.
 // Tells, says, /em emotes (which the game starts with ":"), guild, group, raid and channel chat are never copied.
 // Kept lines are byte-for-byte the original text.
 public static class RaidClip
