@@ -191,4 +191,16 @@ public class EqParserTests
         Assert.IsTrue(chest.Loot!.IsObject);
         Assert.AreEqual("--Aria has looted 2 Spider Silk from Fippy`s Treasures .--", chest.Text);
     }
+
+    [TestMethod]
+    public void CastsNameTheirSpellAndRanksShareOneEntry()
+    {
+        Assert.AreEqual("Shield Topple Rk. III", EqParser.Parse(default, 1, "Aria", "Borin begins casting Shield Topple Rk. III.")?.Spell);
+        Assert.AreEqual("Light", EqParser.Parse(default, 2, "Aria", "You begin casting Light.")?.Spell);
+        Assert.AreEqual("Shield Topple", SpellBook.Family("Shield Topple Rk. III"));
+        Assert.AreEqual("Battle Leap IV", SpellBook.Family("Battle Leap IV"));
+        var book = new SpellBook([new("Stone Balm", 60, true)]);
+        Assert.AreEqual(60, book.Find("Stone Balm Rk. II")?.DurationSeconds);
+        Assert.IsNull(book.Find("Light"));
+    }
 }

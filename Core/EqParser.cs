@@ -184,6 +184,7 @@ public static class EqParser
             var signature = FormattableString.Invariant($"{kind}|{actor}|{target}|{type}|{amount}|{spell}").ToUpperInvariant();
             return new(time, line, kind, actor, target, amount, signature, tags.Length == 0 ? text : $"{text} ({tags})")
             {
+                Spell = spell.Length > 0 ? spell : null,
                 // Ticks and damage shields can keep crediting a dead player.
                 ActiveCombat = rule == Melee || rule == Direct || rule == Defense ||
                     rule == Heal && type == "heal" && match.Groups["actor"].Index == 0

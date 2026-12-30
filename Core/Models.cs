@@ -3,8 +3,9 @@ namespace Forge;
 // The kinds after Reset are what a death timeline, the Abilities tab and the Buffs & Debuffs tab read; none of them is
 // combat, so they never start, extend or split a fight:
 // - Ability: Actor activated Spell ("Deadlifts activates Shield Topple Rk. III.").
-// - Effect: Spell's message landed on Target ("Deadlifts is fortified by Brell's Stone Balm."); Actor is the caster only
-//   when the log says so. Only the game's own spell messages are read, never typed emotes.
+// - Effect: Spell's message landed on Target (Amount 1; "Deadlifts is fortified by Brell's Stone Balm.") or wore off
+//   (Amount 0). Actor is the caster only when the logs show it. Only the game's own spell messages are read, never
+//   typed emotes. SpellBook tells buffs from debuffs and how long they last.
 // - Interrupt: Actor's Spell was interrupted.
 // - Unconscious: Target was knocked unconscious (Amount 1), or came to again (Amount 0).
 // - Taunt: Actor taunted Target (Amount 1), or failed to (Amount 0).
