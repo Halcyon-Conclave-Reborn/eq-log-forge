@@ -256,10 +256,17 @@
     }
   }
 
+  // A destination with its own lock (options.destination.lock(on), raid-start.js) locks and unlocks its #send-extra
+  // settings itself; otherwise they go with the rest.
   function lock(on) {
     const view = $('send-view');
+    const own = options.destination?.lock;
+    const extra = $('send-extra');
     view.classList.toggle('busy', on);
-    view.querySelectorAll('button, input').forEach((control) => { if (control.id !== 'send-cancel') control.disabled = on; });
+    view.querySelectorAll('button, input').forEach((control) => {
+      if (control.id !== 'send-cancel' && !(own && extra?.contains(control))) control.disabled = on;
+    });
+    own?.(on);
   }
 
   function choose(list, button) {

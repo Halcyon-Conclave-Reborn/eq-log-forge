@@ -22,17 +22,21 @@
 // has no times yet; once its creator sets times the raid that lines up is picked by itself, and they're unset again)
 // and the clip sent, after which the character and raid lists fold away. The zip sent and the one stored must be
 // EQLogClipper.exe's for the same logs and raid, byte for byte, and the master log the command-line Forge's on it. Sent
-// again from a reloaded page, the raid must be picked by the page's times; sent once more from the merge page (Save
+// again from a reloaded page, the raid must be picked by the page's times (and, the page's people being the clip's, not
+// questioned); sent once more from the merge page (Save
 // zip, Send it to a raid page, the offer on the raid page), which must make no request off its own site. Neither may
 // change the master log, and the hand-over is forgotten once sent. A clip zip dropped on the raid page must go to
 // "Add a zip I already made" without loading the engine.
 // Then "Start from my log", with the same folder and raid: on raids.html, which must not load the engine before the raider
 // starts, the folder is dropped and the character and raid picked; the page's name must be CONFIG's send.raid.title and
 // its times and reference those of the raid. The raid page is started with the clip: the zip sent and the one stored
-// must be the clipper's, byte for byte, and the master log the command-line Forge's. Start over and the same raid under
-// another name must start a second raid page and leave the first as it was. Then the same from the merge page
-// (Save zip, Start a raid page with it), which must make no request off its own site, and raids.html's offer of it,
-// which must not load the engine and is forgotten once started.
+// must be the clipper's, byte for byte, and the master log the command-line Forge's. Its first upload is made to fail:
+// then only the raider's name may be editable, and the retry sends the clip to the page already made. After Start over the first page is
+// offered (raids/match: listed, the same time and people); declined, the same raid under another name must start a
+// second raid page and leave the first as it was. Start over once more and the offer taken must send the clip to the
+// offered page, leave its master log as it was and make no page. Then the same from the merge page (Save zip, Start a
+// raid page with it), which must make no request off its own site, and raids.html's offer of it, which must not load the
+// engine, is offered the raid's pages (declined) and is forgotten once started.
 // FORGE_E2E_API, FORGE_E2E_STORAGE, FORGE_E2E_CONNECTION and FORGE_E2E_SITE_PORT point it at another local backend
 // (the defaults are func's 7071, Azurite's 10000 and port 8080 for the pages).
 // Screenshots: raids.png, raid.png, encounters.png, add-my-log/*.png, start-from-log/*.png.
@@ -564,10 +568,11 @@ function native(reference, start, end, clips, folder) {
       for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
       return btoa(text);
     }).then((text) => text && Buffer.from(text, 'base64'));
+    let failing = false;  // an upload made to fail on purpose: its error isn't a problem
     const watch = (page, name) => {
       page.on('pageerror', (e) => problem(`${name}: page error ${e.message}`));
       page.on('console', (m) => {
-        if (['error', 'warning'].includes(m.type()) && !/favicon/.test(m.text())) problem(`${name}: ${m.text()}`);
+        if (['error', 'warning'].includes(m.type()) && !/favicon/.test(m.text()) && !failing) problem(`${name}: ${m.text()}`);
       });
     };
     const idle = (page) => page.waitForFunction(() => !document.getElementById('send-view').classList.contains('busy'),
@@ -704,6 +709,11 @@ function native(reference, start, end, clips, folder) {
       }
       if (!/^Picked .* lines up with this raid page's/.test(r.matched.note)) problem(`the picked raid's note: "${r.matched.note}"`);
       if (!await page.locator('#send-deliver').isVisible()) problem('the picked raid was not made ready to send');
+      // The page's people are the clip's: checked against them, and no "Is this the right raid?" warning.
+      r.roster = { checked: await page.locator('#send-roster-warning').getAttribute('data-checked'),
+        warned: await page.locator('#send-roster-warning').isVisible() };
+      if (!r.roster.checked) problem('the clip was not checked against the raid page\'s people');
+      if (r.roster.warned) problem(`the same clip was warned: "${await page.locator('#send-roster-warning').innerText()}"`);
       await page.locator('#send-raid').scrollIntoViewIfNeeded();
       await shot(page, 'r5-picked.png', '#send-raid');
       await page.click('#send-deliver');
@@ -823,6 +833,17 @@ function native(reference, start, end, clips, folder) {
         } else problem(`${name}: the clip gave no master log`);
         return got;
       };
+      // The raid picked, then the server asked for raid pages it already has (raids/match): what the page offers.
+      const matchOffer = async (page, prefix, answer) => {
+        const res = await answer;
+        await wait(300);
+        const box = page.locator(`#${prefix}-match`);
+        const offered = await box.isVisible();
+        return { asked: res?.status() ?? null, offered, text: offered ? (await box.innerText()).replace(/\s+/g, ' ').trim() : '',
+          target: offered && await page.locator(`#${prefix}-match-link`).count()
+            ? (await page.locator(`#${prefix}-match-link`).getAttribute('href')).replace(/^raid\.html#/, '') : null };
+      };
+      const asked = (page) => page.waitForResponse((res) => res.url().endsWith('/raids/match'), { timeout: 120000 }).catch(() => null);
 
       try {
         // 1. On raids.html: the folder dropped, the character and raid picked; the settings come from the clip.
@@ -836,7 +857,15 @@ function native(reference, start, end, clips, folder) {
         s.engineBeforeStart = engineLoaded(page, requests);
         if (s.engineBeforeStart) problem('raids.html loaded the engine before the raider started');
         await start(page);
+        let answer = asked(page);
         await pickRaid(page);
+        // Earlier listed pages of this raid (the Dec 17 clip's) may be offered: this is a new page, so decline.
+        s.match = await matchOffer(page, 'start', answer);
+        if (s.match.asked !== 200) problem(`asking for the raid's pages answered ${s.match.asked}`);
+        if (s.match.offered) await page.click('#start-match-new');
+        if (await page.locator('#send-deliver').innerText() !== 'Create the raid page and send my clip') {
+          problem(`declining the offer left "${await page.locator('#send-deliver').innerText()}"`);
+        }
         s.form = await page.evaluate(() => Object.fromEntries(['title', 'reference', 'start', 'end', 'name', 'code']
           .map((key) => [key, document.getElementById(`start-${key}`).value])));
         s.found = await page.locator('#start-found li').allInnerTexts();
@@ -848,6 +877,33 @@ function native(reference, start, end, clips, folder) {
         await page.fill('#start-code', CODE);
         await page.locator('#send-save').scrollIntoViewIfNeeded();
         await shot(page, 's1-ready.png', '#start');
+        // The clip doesn't get through (its upload to storage fails): the page is made, so only the raider's name may
+        // change before the retry sends the clip to it; the name and times it was made with stay locked.
+        failing = true;
+        await page.evaluate(() => {
+          const { open, send } = XMLHttpRequest.prototype;
+          window.forgeFailUploads = true;
+          XMLHttpRequest.prototype.open = function (method, ...rest) {
+            this.forgePut = method === 'PUT';
+            return open.call(this, method, ...rest);
+          };
+          XMLHttpRequest.prototype.send = function (body) {
+            if (this.forgePut && window.forgeFailUploads) {
+              setTimeout(() => this.onerror?.(new ProgressEvent('error')));
+              return undefined;
+            }
+            return send.call(this, body);
+          };
+        });
+        await page.click('#send-deliver');
+        await idle(page);
+        await page.evaluate(() => { window.forgeFailUploads = false; });
+        failing = false;
+        s.failed = { status: await status(page), editable: await page.evaluate(() =>
+          ['title', 'reference', 'start', 'end', 'unlisted', 'code', 'name'].filter((key) => !document.getElementById(`start-${key}`).disabled)) };
+        if (!/press the button again/.test(s.failed.status)) problem(`a failed upload says "${s.failed.status}"`);
+        if (s.failed.editable.join() !== 'name') problem(`after a failed upload these can be edited: ${s.failed.editable.join(', ')}`);
+        await shot(page, 's1-failed.png', '#start');
         await page.click('#send-deliver');
         await idle(page);
         s.status = await status(page);
@@ -858,11 +914,22 @@ function native(reference, start, end, clips, folder) {
         raids.push({ id: s.fromFolder.raid, title: s.form.title, unlisted: false });
         await shot(page, 's2-started.png', '#send-save');
 
-        // Start over, the same raid again under another name: a second raid page, the first one left as it was.
+        // Start over, the same raid again under another name: the first page is offered (listed, merged, the same
+        // people), but the raider says it's a different raid: a second raid page, the first one left as it was.
         await page.click('#send-start-over');
         await start(page);
+        answer = asked(page);
         await pickRaid(page);
-        s.again = { refilled: await page.inputValue('#start-title') };
+        s.again = { match: await matchOffer(page, 'start', answer) };
+        if (!s.again.match.offered || !s.again.match.text.includes(`${s.form.title}`)) {
+          problem(`after Start over the first page isn't offered: "${s.again.match.text}"`);
+        }
+        s.again.button = await page.locator('#send-deliver').innerText();
+        if (!/^Add my log to “.+” \(\d+ of your \d+ raiders are on it\)$/.test(s.again.button)) problem(`the offer's button says "${s.again.button}"`);
+        await page.locator('#start-match').scrollIntoViewIfNeeded();
+        await shot(page, 's3-offered.png', '#start');
+        if (s.again.match.offered) await page.click('#start-match-new');
+        s.again.refilled = await page.inputValue('#start-title');
         if (s.again.refilled !== want.title) problem(`after Start over the name is "${s.again.refilled}", expected "${want.title}"`);
         const title = `${want.title.slice(0, 70)} (again)`;
         await page.fill('#start-title', title);
@@ -875,12 +942,44 @@ function native(reference, start, end, clips, folder) {
         s.again.made = await check(page, '#start-edit-link', title, 'started again');
         if (s.again.made.raid === s.fromFolder.raid) problem('Start over sent the second clip to the first raid page');
         else raids.push({ id: s.again.made.raid, title, unlisted: false });
+        const openAgain = await page.locator('#start-open-raid').getAttribute('href');
         const first = await api('GET', `raids/${s.fromFolder.raid}`);
         s.again.first = { title: first.title, uploads: first.uploads.length };
         if (first.title !== s.form.title || first.uploads.length !== 1) {
           problem(`starting again changed the first raid page: "${first.title}", ${first.uploads.length} uploads`);
         }
-        await Promise.all([page.waitForURL(/raid\.html#[^/]+$/), page.click('#start-open-raid')]);
+
+        // Start over once more and take the offer: the clip goes to the page the raid already has, and no page is made.
+        await page.click('#send-start-over');
+        await start(page);
+        answer = asked(page);
+        await pickRaid(page);
+        s.join = { match: await matchOffer(page, 'start', answer) };
+        const target = s.join.match.target;
+        if (!target) problem('the third start offers no raid page');
+        else {
+          const before = (await api('GET', 'raids')).raids.length;
+          const ready = (await api('GET', `raids/${target}`)).uploads.filter((u) => u.state === 'ready').length;
+          const was = await merged(ready, target);
+          await page.click('#send-deliver');
+          await idle(page);
+          s.join.status = await status(page);
+          if (s.join.status) problem(`adding to the offered page says "${s.join.status}"`);
+          s.join.result = await page.locator('#send-result-file').innerText();
+          if (!/^Sent .* to the raid page “.+” as /.test(s.join.result)) problem(`after adding to the offered page: "${s.join.result}"`);
+          const now = await merged(ready + 1, target);
+          s.join.uploads = now.raid.uploads.length;
+          s.join.same = Boolean(was.master && now.master?.equals(was.master));
+          if (!s.join.same) problem('adding the same clip to the offered page changed its master log');
+          s.join.made = (await api('GET', 'raids')).raids.length - before;
+          if (s.join.made) problem('taking the offer made a new raid page');
+          s.join.open = await page.locator('#start-open-joined').getAttribute('href');
+          if (s.join.open !== `raid.html#${target}`) problem(`the link after adding is ${s.join.open}`);
+          await shot(page, 's4-joined.png', '#send-save');
+        }
+        // Back to the second page, opened with its edit link.
+        await page.goto(new URL(openAgain, `${base}raids.html`).href);
+        await page.waitForURL(/raid\.html#[^/]+$/);
         await page.waitForSelector('#uploads', { state: 'visible' });
         s.opened = { editor: await page.locator('#editor').isVisible(), title: await page.locator('#raid-title').innerText() };
         if (!s.opened.editor) problem('the edit link did not open the editor');
@@ -906,11 +1005,16 @@ function native(reference, start, end, clips, folder) {
         await Promise.all([index.waitForEvent('download'), index.click('#send-deliver')]);
         await idle(index);
         await shot(index, 'h1-merge-page.png', '#send-save');
+        answer = asked(index);
         await index.click('#send-start-raid');
         await index.waitForURL(/raids\.html#start$/, { timeout: 120000 });
         s.handoff = { offSite };
         if (offSite.length) problem(`the merge page made requests off its site: ${offSite.join(', ')}`);
         await index.waitForSelector('#start-handoff', { state: 'visible', timeout: 30000 });
+        // The pages started above have this raid: offered here too, and declined for an unlisted page of its own.
+        s.handoff.match = await matchOffer(index, 'start-handoff', answer);
+        if (!s.handoff.match.offered) problem('the handed-over clip was not offered the raid\'s pages');
+        else await index.click('#start-handoff-match-new');
         s.handoff.offer = (await index.locator('#start-handoff > p').first().innerText()).replace(/\s+/g, ' ').trim();
         if (!s.handoff.offer.includes(path.basename(expected.zip))) problem(`the offer names no ${path.basename(expected.zip)}: "${s.handoff.offer}"`);
         s.handoff.title = await index.inputValue('#start-handoff-title');

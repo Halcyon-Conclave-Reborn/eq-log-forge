@@ -553,6 +553,10 @@ form.handoff .hint { margin: 0; }
 .start-found li { margin: 2px 0; }
 #start-handoff-status:empty { display: none; }
 #start-handoff .actions { margin-top: 12px; }
+.notice.warn { border-color: var(--gold); color: var(--gold-2); margin: 10px 0 0; }
+.start-match { border: 1px solid var(--gold); border-radius: 10px; padding: 12px 16px; display: grid; gap: 8px; justify-items: start; }
+.start-match p { margin: 0; }
+.start-match[hidden], .start-settings > [hidden] { display: none; }
 
 /* encounters */
 .card.encounters { padding-bottom: 22px; }

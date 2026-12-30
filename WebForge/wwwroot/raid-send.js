@@ -25,11 +25,41 @@
   name.addEventListener('input', () => { typed = true; });
   let controller = null;
 
+  // A clip whose raid lines up with this page's times but has few of its people may be of another raid the same night
+  // (a split raid, or another guild's): the raider is asked, not stopped.
+  const warning = el('p', { class: 'notice warn', id: 'send-roster-warning', role: 'status', hidden: true });
+  async function check({ clip, character, start, end }, working) {
+    warning.hidden = true;
+    delete warning.dataset.checked;
+    const roster = page.roster();
+    if (!roster) return;
+    working('Checking your clip against this raid page…');
+    let found;
+    try {
+      found = await send.call('rosterCheck', { zip: clip.bytes, reference: character, start, end, pageStart: roster.start,
+        pageEnd: roster.end, pageRoster: roster.characters.join(',') });
+    } catch {
+      return;
+    }
+    warning.dataset.checked = `${found.shared} of ${found.mine}, page ${found.theirs}${found.linesUp ? '' : ', other time'}`;
+    if (!found.linesUp || found.same) return;
+    warning.textContent = `Only ${found.shared} of the people on this raid page ${found.shared === 1 ? 'is' : 'are'} in ` +
+      'your log. Is this the right raid?';
+    warning.hidden = false;
+  }
+
   const toRaid = {
     button: 'Send my clip',
     doing: 'Making the clip…',
     once: true,
-    extra: el('label', { class: 'field', id: 'send-name-field' }, 'Your name on this raid page', name),
+    extra: el('div', {}, el('label', { class: 'field', id: 'send-name-field' }, 'Your name on this raid page', name), warning),
+    // Only once the page has merged logs: then the clip is checked against who was on the raid.
+    get preview() {
+      return page.roster() ? check : undefined;
+    },
+    reset() {
+      warning.hidden = true;
+    },
     ready(characters) {
       if (!typed) name.value = nameFor(characters);
     },

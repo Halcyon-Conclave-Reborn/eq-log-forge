@@ -62,7 +62,7 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
             if (ready.Count == 0)
             {
                 await Commit(id, null, new() { ["BuiltSignature"] = null, ["BuiltFought"] = null, ["BuiltTitle"] = null,
-                    ["Uploads"] = 0, ["Server"] = null }, token);
+                    ["BuiltRoster"] = null, ["Uploads"] = 0, ["Server"] = null }, token);
                 return;
             }
             if (signature == raid.BuiltSignature || signature == raid.FailedSignature)
@@ -122,8 +122,8 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
                 {
                     ["BuiltSignature"] = signature, ["BuiltReference"] = manifest.Reference, ["BuiltStart"] = manifest.Start,
                     ["BuiltEnd"] = manifest.End, ["BuiltAt"] = DateTimeOffset.UtcNow, ["BuiltFought"] = manifest.Fought,
-                    ["BuiltTitle"] = manifest.Title, ["Building"] = null, ["FailedSignature"] = null,
-                    ["FailedMessage"] = null, ["Uploads"] = ready.Count
+                    ["BuiltTitle"] = manifest.Title, ["BuiltRoster"] = string.Join(",", manifest.Roster), ["Building"] = null,
+                    ["FailedSignature"] = null, ["FailedMessage"] = null, ["Uploads"] = ready.Count
                 }, token))
                 log.LogInformation("Raid {Raid} merged from {Count} clips ({Signature})", id, ready.Count, signature);
         }

@@ -238,6 +238,7 @@
     const base = state.raid.results?.base ?? null;
     if (base === state.shown) return;
     state.shown = base;
+    state.roster = null;
     window.ForgeViews?.timeline?.clear();
     window.ForgeViews?.fights?.clear();
     window.ForgeViews?.loot?.clear();
@@ -252,6 +253,7 @@
     const [manifest, r] = await Promise.all([read('manifest.json'), read('describe.json')]);
     state.summary = r.exportable ? await read('note.txt', false) : '';
     if (base !== state.shown) return;
+    state.roster = manifest.roster?.length ? { start: manifest.start, end: manifest.end, characters: manifest.roster } : null;
     const single = r.aligned < 2;
     $('cards').replaceChildren(...(single
       ? [metric('Observer', r.reference), metric('Combat events', count(r.combat))]
@@ -395,9 +397,10 @@
   window.addEventListener('hashchange', () => location.reload());
 
   // For raid-send.js, which makes the raider's clip on this page and sends it here. changed(fn): fn runs each time the
-  // raid is shown again (new uploads, merged results, edits).
+  // raid is shown again (new uploads, merged results, edits). roster(): who the last merge found on the raid, with its
+  // times ({ start, end, characters }), or null.
   window.ForgeRaidPage = { id, raid: () => state.raid, window: raidWindow, upload, reload: load,
-    changed: (fn) => watchers.push(fn) };
+    changed: (fn) => watchers.push(fn), roster: () => state.roster ?? null };
 
   if (!/^[A-Za-z0-9_-]{22}$/.test(id ?? '')) {
     error('This link is missing its raid. Pick one from the list of shared raids.');
