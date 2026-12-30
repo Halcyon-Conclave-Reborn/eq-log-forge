@@ -13,7 +13,7 @@ TestResults/
 node_modules/
 # The published web clipper, its own git repository
 Web/
-# Real log folders, file names and characters for Tools\web-parity and Tools\web-e2e
+# Real log folders, file names and characters for Tools\web-e2e
 Tools/local.json
 Tools/local-data/
 # The Functions host's local settings (Server\local.settings.example.json shows them)

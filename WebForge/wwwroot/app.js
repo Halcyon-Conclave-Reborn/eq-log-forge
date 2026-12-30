@@ -421,6 +421,7 @@
     $('saved').hidden = true;
     window.ForgeViews?.timeline?.clear();
     window.ForgeViews?.fights?.clear();
+    window.ForgeViews?.loot?.clear();
   }
 
   function metric(label, value) {
@@ -451,6 +452,7 @@
     $('step-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     window.ForgeViews?.timeline?.show(call);
     window.ForgeViews?.fights?.show(call, r);
+    window.ForgeViews?.loot?.show(call, busy);
   }
 
   async function download() {

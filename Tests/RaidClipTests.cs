@@ -31,6 +31,11 @@ public sealed class RaidClipTests
             Line(7, "Fennix says, 'My leader is Aria.'"),
             Line(9, "You have entered Plane of Fear."),
             Line(10, "Returning to Bind Location. Please wait..."),
+            Line(300, "Bob rolled a 812 on Ring of the Bat."),
+            Line(301, "Bob won the need roll on 1 item(s): Ring of the Bat with a roll of 812."),
+            Line(302, "--You have looted a Ring of the Bat from an ornate chest .--"),
+            Line(303, "A Brass Key was given to Bob."),
+            Line(304, "**A Magic Die is rolled by Bob. It could have been any number from 0 to 100, but this time it turned up a 7."),
             Line(600, "You were removed from the raid.")
         ];
         string[] dropped =
@@ -51,6 +56,9 @@ public sealed class RaidClipTests
             Line(1, ":Bob secret ten died."),
             Line(1, ":~ Bob invites you to join a raid. Would you like to join? secret eleven"),
             Line(1, "Your faction standing with Secret Society got better."),
+            Line(1, "Bob tells the raid, 'Al rolled a 5 on secret twelve.'"),
+            Line(1, ":~ Bob secret thirteen has been defeated by a group of hardy adventurers! Please join us in congratulating " +
+                "Bob along with everyone else who participated in this achievement!"),
             Line(2000, "You hit a giant for 999 points of damage.")
         ];
         var path = Path.Combine(folder, "eqlog_Aria_teek.txt");

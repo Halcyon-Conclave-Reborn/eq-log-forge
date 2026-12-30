@@ -79,9 +79,31 @@ public static class EqParser
     private static readonly Regex Speech = new(@"\b(?:says?|tells?|told|shouts?|auctions?|whispers?|ooc|guildsay|emotes?)\b|, *['""]",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+    // Loot, roll and hand-out lines are system text. Item and chest names may hold words such as "says", so instead of the
+    // speech filter each rule is the game's whole sentence: chat is quoted and ends with "'", so it can never match.
+    private const string Who = "(?<player>you|[a-z]{1,24})";
+    private const string Item = @"(?<item>\S(?:[^\r\n]{0,126}?\S)?)";
+    private const string Copies = "(?<copies>an?|[0-9]{1,4})";
+    private const string Place = @"(?<source>\S[^\r\n]{0,95}?)";
+    private static readonly Regex LootRoll = Rule($@"{Who} rolled a (?<roll>[0-9]{{1,5}}) on (?:{Item})?\.");
+    private static readonly Regex LootWin = Rule($@"{Who} won the (?<type>need|greed) roll on (?<count>[0-9]{{1,4}}) item\(s\): " +
+        $@"{Item} with a roll of (?<roll>[0-9]{{1,5}})\.");
+    private static readonly Regex LootNoOne = Rule($@"No one was interested in the (?<count>[0-9]{{1,4}}) item\(s\): {Item}\. " +
+        "These items can be randomed again or will be available to everyone after the corpse unlocks\\.");
+    private static readonly Regex Looted = Rule($@"--(?:(?<player>you) have|(?<player>[a-z]{{1,24}}) has) looted {Copies} {Item} from {Place}\.--");
+    private static readonly Regex Given = Rule($@"{Copies} {Item} (?:was|were) given to {Who}\.");
+    private static readonly Regex Grabbed = Rule($@"{Who} grabbed {Copies} {Item} from {Place}\.");
+    private static readonly Regex MagicDie = Rule($@"\*\*A Magic Die is rolled by {Who}\. It could have been any number from " +
+        @"(?<low>[0-9]{1,7}) to (?<high>[0-9]{1,7}), but this time it turned up a (?<roll>[0-9]{1,7})\.");
+    private static readonly Regex Defeated = Rule(@"(?<source>[^\s:][^\r\n!]{0,95}?) has been defeated by a group of hardy adventurers! " +
+        "Please join us in congratulating (?<player>[a-z]{1,24}) along with everyone else who participated in this achievement!");
+    private static readonly Regex MasterLooter = Rule($@"{Who} (?:(?<end>is|are) no longer|has been|have been) delegated Raid Master Looter\. ?");
+
     public static Observation? Parse(DateTime time, int line, string character, string action)
     {
         if (action.Length is 0 or > 512) return null;
+        if (MaybeLoot(action) && Character.IsMatch(character) && ParseLoot(time, line, character, action) is { } loot)
+            return loot;
         if (action.StartsWith("You regain ", StringComparison.OrdinalIgnoreCase) &&
             ResurrectionXp.IsMatch(action) && Character.IsMatch(character))
             return new(time, line, EventKind.Resurrection, character, "", 0, nameof(EventKind.Resurrection), action);
@@ -247,6 +269,79 @@ public static class EqParser
             target.StartsWith("an area where ", StringComparison.OrdinalIgnoreCase)) return null;
         actor = character;
         return Emit(EventKind.Zone, "zone", $"You have entered {target}.");
+    }
+
+    internal static bool MaybeLoot(ReadOnlySpan<char> action) =>
+        action.StartsWith("--", StringComparison.Ordinal) && action.EndsWith(".--", StringComparison.Ordinal) ||
+        action.Contains(" rolled a ", StringComparison.Ordinal) || action.Contains(" roll on ", StringComparison.Ordinal) ||
+        action.StartsWith("No one was interested in the ", StringComparison.Ordinal) ||
+        action.StartsWith("**A Magic Die is rolled by ", StringComparison.Ordinal) ||
+        action.Contains(" given to ", StringComparison.Ordinal) || action.Contains(" grabbed ", StringComparison.Ordinal) ||
+        action.Contains(" hardy adventurers! ", StringComparison.Ordinal) ||
+        action.Contains(" delegated Raid Master Looter.", StringComparison.Ordinal);
+
+    // The text is rewritten the same way in every log, with "you" replaced by the owner, so one line seen by several
+    // raiders counts once when the logs are merged.
+    private static Observation? ParseLoot(DateTime time, int line, string character, string action)
+    {
+        if (action.Contains(", '", StringComparison.Ordinal)) return null;
+        var rule = action.StartsWith("--", StringComparison.Ordinal) ? Looted :
+            action.StartsWith("**", StringComparison.Ordinal) ? MagicDie :
+            action.StartsWith("No one ", StringComparison.Ordinal) ? LootNoOne :
+            action.Contains(" won the ", StringComparison.Ordinal) ? LootWin :
+            action.Contains(" rolled a ", StringComparison.Ordinal) ? LootRoll :
+            action.Contains(" given to ", StringComparison.Ordinal) ? Given :
+            action.Contains(" grabbed ", StringComparison.Ordinal) ? Grabbed :
+            action.Contains(" hardy adventurers! ", StringComparison.Ordinal) ? Defeated :
+            action.Contains(" delegated Raid Master Looter.", StringComparison.Ordinal) ? MasterLooter : null;
+        var match = rule?.Match(action);
+        if (match is not { Success: true }) return null;
+        string Field(string key) => match.Groups[key].Value;
+        int Number(string key) => int.Parse(Field(key), CultureInfo.InvariantCulture);
+        var player = Field("player") is var who && who.Equals("you", StringComparison.OrdinalIgnoreCase) ? character : who;
+        var item = Field("item");
+        var source = Field("source");
+        var copies = Field("copies");
+        var count = copies.Length == 0 ? 1 : char.IsAsciiDigit(copies[0]) ? Number("copies") : 1;
+        if (count == 0) return null;
+
+        Observation Emit(LootLine loot, string text) =>
+            new(time, line, EventKind.Loot, player, "", 0, $"LOOT|{loot.Action}|{text}".ToUpperInvariant(), text) { Loot = loot };
+
+        if (rule == LootRoll)
+            return Emit(new(LootAction.Roll, player, item, 1, Number("roll"), false, ""), $"{player} rolled a {Number("roll")} on {item}.");
+        if (rule == LootWin)
+        {
+            var need = Field("type").Equals("need", StringComparison.OrdinalIgnoreCase);
+            count = Number("count");
+            return count == 0 ? null : Emit(new(LootAction.Win, player, item, count, Number("roll"), need, ""),
+                $"{player} won the {(need ? "need" : "greed")} roll on {count} item(s): {item} with a roll of {Number("roll")}.");
+        }
+        if (rule == LootNoOne)
+        {
+            count = Number("count");
+            return count == 0 ? null : Emit(new(LootAction.NoOne, "", item, count, 0, false, ""),
+                $"No one was interested in the {count} item(s): {item}. These items can be randomed again or will be " +
+                "available to everyone after the corpse unlocks.");
+        }
+        if (rule == Looted)
+            return Emit(new(LootAction.Looted, player, item, count, 0, false, source), $"--{player} has looted {copies} {item} from {source}.--");
+        if (rule == Given)
+            return Emit(new(LootAction.Given, player, item, count, 0, false, ""),
+                $"{copies} {item} {(count == 1 ? "was" : "were")} given to {player}.");
+        if (rule == Grabbed)
+            return Emit(new(LootAction.Grabbed, player, item, count, 0, false, source), $"{player} grabbed {copies} {item} from {source}.");
+        if (rule == MagicDie)
+        {
+            int low = Number("low"), high = Number("high"), roll = Number("roll");
+            return Emit(new(LootAction.Random, player, "", 1, roll, false, "") { Low = low, High = high },
+                $"**A Magic Die is rolled by {player}. It could have been any number from {low} to {high}, but this time it turned up a {roll}.");
+        }
+        if (rule == Defeated)
+            return Emit(new(LootAction.Defeated, player, "", 0, 0, false, source), action);
+        var end = Field("end").Length > 0;
+        return Emit(new(end ? LootAction.MasterLooterEnd : LootAction.MasterLooter, player, "", 0, 0, false, ""),
+            $"{player} {(end ? "is no longer" : "has been")} delegated Raid Master Looter.");
     }
 
     private static Regex Rule(string pattern) => new(@"\A(?:" + pattern + @")\z",
