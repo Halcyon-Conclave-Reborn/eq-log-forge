@@ -1,9 +1,19 @@
 namespace Forge;
 
+// The kinds after Reset are what a death timeline, the Abilities tab and the Buffs & Debuffs tab read; none of them is
+// combat, so they never start, extend or split a fight:
+// - Ability: Actor activated Spell ("Deadlifts activates Shield Topple Rk. III.").
+// - Effect: Spell's message landed on Target ("Deadlifts is fortified by Brell's Stone Balm."); Actor is the caster only
+//   when the log says so. Only the game's own spell messages are read, never typed emotes.
+// - Interrupt: Actor's Spell was interrupted.
+// - Unconscious: Target was knocked unconscious (Amount 1), or came to again (Amount 0).
+// - Taunt: Actor taunted Target (Amount 1), or failed to (Amount 0).
+// - Speech: a mob, Actor, said, shouted or emoted Text; Target is the raider it named, if any. Never a player's chat.
 public enum EventKind
 {
     Damage, Heal, Defense, Death, Cast, Identity, Zone, Loading, Fear, ControlLost, FearEnd, ControlEnd,
-    Release, Resurrection, Charm, CharmEnd, Loot, Task, Reset
+    Release, Resurrection, Charm, CharmEnd, Loot, Task, Reset,
+    Ability, Effect, Interrupt, Unconscious, Taunt, Speech
 }
 
 // Time is the observer's local wall clock, never converted to the machine's timezone.
@@ -11,8 +21,11 @@ public sealed record Observation(DateTime Time, int Line, EventKind Kind, string
     long Amount, string Signature, string Text)
 {
     public bool IsCombat => Kind is EventKind.Damage or EventKind.Heal or EventKind.Defense or EventKind.Death;
-    public bool Exportable => IsCombat || Kind is EventKind.Cast or EventKind.Loot ||
+    public bool Exportable => IsCombat || Kind is EventKind.Cast or EventKind.Loot or EventKind.Ability or
+        EventKind.Effect or EventKind.Interrupt or EventKind.Unconscious or EventKind.Taunt or EventKind.Speech ||
         (Kind == EventKind.Identity && Actor.Length > 0);
+    // The spell, ability or effect a Cast, Ability, Effect or Interrupt names, as the game spells it.
+    public string? Spell { get; init; }
     internal bool ActiveCombat { get; init; }
     // Set only when one character's observations were combined from several files.
     public string? Origin { get; init; }
