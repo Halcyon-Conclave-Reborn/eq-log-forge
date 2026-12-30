@@ -107,7 +107,7 @@ public static partial class Bridge
     // The log's raids and combat sessions, newest first. The page offers the likely raids, or all of them when none is.
     [JSExport]
     public static string SendRaids(string id) => Send(SessionFinder.Find(SendIdentified(id).Source)
-        .Select(s => new Session(Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence)).ToArray());
+        .Select(s => new RaidSession(Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence)).ToArray());
 
     // The chosen character's lines for the raid, kept until the zip is saved.
     [JSExport]
@@ -284,7 +284,7 @@ public sealed record SendSaved(string Name, int Size, SendPart[] Parts);
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(SendEntry[]))]
 [JsonSerializable(typeof(Hint[]))]
-[JsonSerializable(typeof(Session[]))]
+[JsonSerializable(typeof(RaidSession[]))]
 [JsonSerializable(typeof(SendAdded))]
 [JsonSerializable(typeof(SendPart))]
 [JsonSerializable(typeof(SendScreened))]

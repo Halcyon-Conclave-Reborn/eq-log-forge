@@ -59,6 +59,11 @@ button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: linear-gradient(180deg, var(--gold-2), var(--gold)); color: #1b1408; border-color: transparent; font-weight: 600; }
 button.primary:hover:not(:disabled) { filter: brightness(1.07); }
 button.link { background: none; border: none; color: var(--teal); padding: 6px 0; }
+button.danger { border-color: var(--red); color: #ffd6d6; }
+button.danger:hover:not(:disabled) { border-color: var(--red); background: rgba(240, 128, 128, 0.12); }
+#delete-raid { margin-top: 14px; }
+#delete-confirm { margin-top: 12px; }
+#delete-confirm p { margin: 0 0 8px; }
 
 .drop {
   margin-top: 14px; padding: 18px; border: 2px dashed var(--line); border-radius: 12px; text-align: center;
@@ -138,7 +143,7 @@ body.busy .choices button, body.busy .actions button, body.busy .checks input { 
 
 .field { display: grid; gap: 4px; color: var(--muted); font-size: 0.9rem; }
 .field.inline { display: flex; align-items: center; gap: 10px; }
-select, input[type="text"], textarea {
+select, input[type="text"], input[type="password"], textarea {
   font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
   padding: 8px 10px;
 }
@@ -474,3 +479,28 @@ body.busy .loot-settings input, body.busy .loot button, body.busy .loot input { 
 @media (max-width: 600px) {
   .paths { grid-template-columns: 1fr; }
 }
+
+/* raid pages (raids.html, raid.html) */
+a.button {
+  display: inline-block; font: inherit; text-decoration: none; color: var(--text); background: var(--card-2);
+  border: 1px solid var(--line); border-radius: 10px; padding: 9px 16px;
+}
+a.button.primary { background: linear-gradient(180deg, var(--gold-2), var(--gold)); color: #1b1408; border-color: transparent; font-weight: 600; }
+a.button:hover { filter: brightness(1.07); }
+a.button[hidden] { display: none; }
+.hero > a { flex: none; line-height: 0; }
+.raid-form { display: grid; gap: 12px; }
+.raid-form .field input[type="text"], .raid-form .field input[type="password"] { width: 100%; max-width: 32rem; }
+.raid-form .window { margin: 0; }
+.raid-form .window input[type="text"] { width: 14rem; }
+label.check { display: flex; gap: 8px; align-items: center; cursor: pointer; color: var(--text); }
+label.check input { width: 18px; height: 18px; accent-color: var(--gold); }
+input[type="file"] { font: inherit; color: var(--muted); }
+.link-row { display: flex; gap: 10px; align-items: center; margin: 6px 0 14px; }
+.link-row code { flex: 1; padding: 8px 10px; }
+.link-row button { padding: 6px 14px; }
+.raid-list .tag, .upload-list .muted { color: var(--muted); font-size: 0.85rem; }
+.upload-list .bad { color: var(--red); }
+.upload-list .remove { padding: 2px 10px; font-size: 1.1rem; line-height: 1.4; }
+.upload-list tr.rejected td:first-child { opacity: 0.7; }
+#add-status { color: var(--muted); }

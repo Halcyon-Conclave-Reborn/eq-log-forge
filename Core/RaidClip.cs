@@ -60,8 +60,22 @@ public static class RaidClip
     {
         if (source.NeedsIdentity) throw new ArgumentException("Choose the character who recorded this log first.");
         if (end < start) throw new ArgumentException("The raid ends before it starts.");
-        var from = start - Lead;
-        var to = end + Tail;
+        return Copy(source, start, end, start - Lead, end + Tail, Name(source, start) + ".txt", token);
+    }
+
+    // The whole log through the same allowlist, for the shared-raid server: whatever someone uploads, only these lines
+    // are kept. A clip made by Collect passes through unchanged. entry is the file name to give it in an archive.
+    // budget, shared by every log of one upload, stops a small zip that expands to gigabytes.
+    public static ClipPart Filter(LogSource source, string entry, CancellationToken token = default, ClipBudget? budget = null)
+    {
+        if (source.NeedsIdentity) throw new ArgumentException("Choose the character who recorded this log first.");
+        return Copy(source, DateTime.MinValue, DateTime.MaxValue, DateTime.MinValue, DateTime.MaxValue, entry, token, budget);
+    }
+
+    // Lines from `from` through `to`, after the last zone entered before them. Combat counts between start and end.
+    private static ClipPart Copy(LogSource source, DateTime start, DateTime end, DateTime from, DateTime to, string entry,
+        CancellationToken token, ClipBudget? budget = null)
+    {
         int kept = 0, scanned = 0, combat = 0;
         DateTime first = default, last = default;
         using var buffer = new MemoryStream();
@@ -87,16 +101,19 @@ public static class RaidClip
                 if (parsed is { IsCombat: true } && time >= start && time <= end) combat++;
                 if (kept == 0)
                 {
+                    if (zone != null) budget?.Keep(zone.Length + 2);
+                    if (loading != null) budget?.Keep(loading.Length + 2);
                     if (zone != null) writer.WriteLine(zone);
                     if (loading != null) writer.WriteLine(loading);
                     first = time;
                 }
+                budget?.Keep(line.Length + 2);
                 writer.WriteLine(line);
                 kept++;
                 last = time;
-            });
+            }, read: budget == null ? null : budget.Read);
         }
-        return new(source, start, Name(source, start) + ".txt", buffer.ToArray(), kept, scanned, combat, first, last);
+        return new(source, start == DateTime.MinValue ? first : start, entry, buffer.ToArray(), kept, scanned, combat, first, last);
     }
 
     // One archive with a file per character. Several characters share it when one person boxes them in the same raid.
@@ -166,3 +183,24 @@ public static class RaidClip
         file.Write(directory);
     }
 }
+
+// Limits on what one upload may cost to filter: characters read after decompression (zip and gzip sizes are only what
+// the file claims) and characters kept in memory until the clip is saved.
+public sealed class ClipBudget(long maxRead, long maxKept)
+{
+    private long read, kept;
+
+    internal void Read(int count)
+    {
+        read += count;
+        if (read > maxRead) throw new ClipTooLargeException($"The logs expand to more than {maxRead >> 20} MB.");
+    }
+
+    internal void Keep(int count)
+    {
+        kept += count;
+        if (kept > maxKept) throw new ClipTooLargeException($"The logs hold more than {maxKept >> 20} MB of combat and raid lines.");
+    }
+}
+
+public sealed class ClipTooLargeException(string message) : Exception(message);

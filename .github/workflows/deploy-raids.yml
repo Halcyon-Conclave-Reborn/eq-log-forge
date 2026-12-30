@@ -1,0 +1,66 @@
+name: Deploy the shared raid server
+
+# Deploys Server/ (the raid pages' API and merge job) to its existing Flex Consumption function app whenever main changes
+# the server, Core or this file, or when run by hand. The Azure resources themselves (infra/main.bicep) are deployed by
+# hand with the az CLI; see README.md, "Shared raid pages".
+#
+# Signs in with OpenID Connect, so no passwords are stored. Set the repository variables AZURE_CLIENT_ID,
+# AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID (a user-assigned managed identity or app registration with a federated
+# credential for this repository's "azure" environment) and AZURE_FUNCTIONAPP_NAME. The identity needs only the
+# Website Contributor role on the function app. Until all four are set, the tests still run and the deploy is skipped.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Server/**'
+      - 'Core/**'
+      - '.github/workflows/deploy-raids.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-raids
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: azure
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test Tests -c Release
+      - run: dotnet publish Server -c Release -o server-publish
+
+      - name: Check the Azure settings
+        id: azure
+        env:
+          CLIENT: ${{ vars.AZURE_CLIENT_ID }}
+          TENANT: ${{ vars.AZURE_TENANT_ID }}
+          SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          APP: ${{ vars.AZURE_FUNCTIONAPP_NAME }}
+        run: |
+          if [ -n "$CLIENT" ] && [ -n "$TENANT" ] && [ -n "$SUBSCRIPTION" ] && [ -n "$APP" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Not deployed::Set AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID and AZURE_FUNCTIONAPP_NAME to deploy the raid server."
+          fi
+
+      - uses: azure/login@v3
+        if: steps.azure.outputs.ready == 'true'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # On Flex Consumption the action finds the plan itself and uses One Deploy.
+      - uses: Azure/functions-action@v1
+        if: steps.azure.outputs.ready == 'true'
+        with:
+          app-name: ${{ vars.AZURE_FUNCTIONAPP_NAME }}
+          package: server-publish

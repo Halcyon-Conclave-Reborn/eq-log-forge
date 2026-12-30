@@ -11,6 +11,9 @@
   <Folder Name="/Desktop/">
     <Project Path="Desktop/EQLogForge.csproj" />
   </Folder>
+  <Folder Name="/Server/">
+    <Project Path="Server/Forge.Server.csproj" />
+  </Folder>
   <Folder Name="/Tests/">
     <Project Path="Tests/Forge.Tests.csproj" />
   </Folder>

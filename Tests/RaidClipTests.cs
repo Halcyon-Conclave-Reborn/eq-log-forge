@@ -140,4 +140,30 @@ public sealed class RaidClipTests
         Assert.ThrowsExactly<InvalidDataException>(() => RaidClip.Write(source, Start, Start.AddMinutes(1), folder));
         Assert.AreEqual(1, Directory.EnumerateFiles(folder).Count());
     }
+
+    [TestMethod]
+    public void ABudgetLimitsWhatFilteringReadsAndKeepsAndChangesNothingElse()
+    {
+        var path = Path.Combine(folder, "eqlog_Aria_teek.txt");
+        var chat = Enumerable.Range(0, 2000).Select(i => Line(i, "Bob tells you, 'a long and boring story'")).ToList();
+        var combat = Enumerable.Range(0, 2000).Select(i => Line(i, $"You hit a giant for {i} points of damage.")).ToList();
+        File.WriteAllLines(path, [.. chat, .. combat]);
+        var source = LogReader.Discover([path]).Single();
+        var size = new FileInfo(path).Length;
+
+        var plain = RaidClip.Filter(source, "a.txt");
+        var kept = combat.Sum(l => l.Length + 2);
+        var exact = RaidClip.Filter(source, "a.txt", default, new ClipBudget(size, kept));
+        CollectionAssert.AreEqual(File.ReadAllBytes(RaidClip.Save([plain], Path.Combine(folder, "plain")).Path),
+            File.ReadAllBytes(RaidClip.Save([exact], Path.Combine(folder, "exact")).Path));
+
+        // Reading counts even when nothing is kept, and kept lines count against their own limit.
+        Assert.ThrowsExactly<ClipTooLargeException>(() => RaidClip.Filter(source, "a.txt", default, new ClipBudget(size / 3, size)));
+        Assert.ThrowsExactly<ClipTooLargeException>(() =>
+            RaidClip.Filter(source, "a.txt", default, new ClipBudget(size, kept - 1)));
+        // One budget covers every log of an upload.
+        var shared = new ClipBudget(size * 3 / 2, size);
+        RaidClip.Filter(source, "a.txt", default, shared);
+        Assert.ThrowsExactly<ClipTooLargeException>(() => RaidClip.Filter(source, "b.txt", default, shared));
+    }
 }

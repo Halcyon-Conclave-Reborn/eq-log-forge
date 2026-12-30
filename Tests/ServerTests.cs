@@ -1,0 +1,524 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Text.Json;
+using Azure.Storage.Blobs.Models;
+using ForgeServer;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Forge.Tests;
+
+[TestClass]
+public sealed class ServerTests
+{
+    private readonly string folder = Directory.CreateTempSubdirectory("forge-server-").FullName;
+    private static readonly DateTime Start = new(2026, 12, 27, 19, 0, 0);
+
+    [TestCleanup]
+    public void Clean() => Directory.Delete(folder, true);
+
+    private static string Line(int seconds, string action) =>
+        Start.AddSeconds(seconds).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + action;
+
+    private string Log(string name, params string[] lines)
+    {
+        var path = Path.Combine(folder, $"eqlog_{name}_teek.txt");
+        File.WriteAllLines(path, lines);
+        return path;
+    }
+
+    private string Zip(string name, params (string Entry, string Text)[] entries)
+    {
+        var path = Path.Combine(folder, name);
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        foreach (var (entry, text) in entries)
+        {
+            using var writer = new StreamWriter(zip.CreateEntry(entry).Open());
+            writer.Write(text);
+        }
+        return path;
+    }
+
+    private static string[] Entries(string zip)
+    {
+        using var archive = ZipFile.OpenRead(zip);
+        return archive.Entries.Select(e => new StreamReader(e.Open()).ReadToEnd()).ToArray();
+    }
+
+    // A raid two characters saw, with a fight in it that both logs recorded, a second apart.
+    private (string Aria, string Borin) Raid()
+    {
+        string[] Saw(string me, string other, int shift)
+        {
+            List<string> lines = [Line(-10 + shift, "You have entered Plane of Hate."), Line(shift, "You have joined the raid.")];
+            for (var i = 0; i < 60; i++)
+            {
+                lines.Add(Line(10 + i * 3 + shift, $"You hit a giant for {500 + i} points of damage."));
+                lines.Add(Line(11 + i * 3 + shift, $"{other} slashes a giant for {30 + i} points of damage."));
+            }
+            for (var i = 0; i < 60; i++)
+            {
+                lines.Add(Line(10 + i * 3 + shift, $"{other} hits a giant for {500 + i} points of damage."));
+                lines.Add(Line(11 + i * 3 + shift, $"You slash a giant for {30 + i} points of damage."));
+            }
+            lines.Add(Line(200 + shift, $"{other} tells you, 'secret'"));
+            lines.Add(Line(600 + shift, "You were removed from the raid."));
+            return [.. lines.OrderBy(l => l[..26], StringComparer.Ordinal)];
+        }
+        // Each log sees both characters' hits: Aria's as "You hit" in hers and "Aria hits" in Borin's.
+        var aria = Log("Aria", Saw("Aria", "Borin", 0).Where(l => !l.Contains("You slash") && !l.Contains("Borin hits")).ToArray());
+        var borin = Log("Borin", Saw("Borin", "Aria", 1).Where(l => !l.Contains("You hit") && !l.Contains("Aria slashes")).ToArray());
+        return (aria, borin);
+    }
+
+    [TestMethod]
+    public void IdsAndEditTokensAreRandomAndOnlyTheirHashIsCompared()
+    {
+        var ids = Enumerable.Range(0, 50).Select(_ => Tokens.NewId()).ToHashSet();
+        Assert.AreEqual(50, ids.Count);
+        Assert.IsTrue(ids.All(Tokens.IsId));
+        Assert.IsFalse(Tokens.IsId("../raids"));
+        Assert.IsFalse(Tokens.IsId(null));
+
+        var token = Tokens.NewEditToken();
+        Assert.AreEqual(43, token.Length);
+        var hash = Tokens.Hash(token);
+        Assert.AreNotEqual(token, hash);
+        Assert.IsTrue(Tokens.Matches(token, hash));
+        Assert.IsFalse(Tokens.Matches(Tokens.NewEditToken(), hash));
+        Assert.IsFalse(Tokens.Matches(null, hash));
+        Assert.IsFalse(Tokens.Matches("", hash));
+    }
+
+    [TestMethod]
+    public void OnlyTheGuildCodeWhoseHashIsSetStartsARaid()
+    {
+        var hash = Tokens.Hash("Hate on Thursdays");
+        Assert.IsTrue(Tokens.CodeMatches("Hate on Thursdays", hash));
+        Assert.IsTrue(Tokens.CodeMatches(" Hate on Thursdays ", " " + hash.ToUpperInvariant()));
+        Assert.IsFalse(Tokens.CodeMatches("hate on thursdays", hash));
+        Assert.IsFalse(Tokens.CodeMatches("", Tokens.Hash("")));
+        Assert.IsFalse(Tokens.CodeMatches(null, hash));
+        Assert.IsFalse(Tokens.CodeMatches("Hate on Thursdays", ""));
+        Assert.IsFalse(Tokens.CodeMatches("Hate on Thursdays", null));
+    }
+
+    [TestMethod]
+    public void RulesTidyWhatPeopleTypeAndRefuseTheRest()
+    {
+        Assert.AreEqual("Plane of Hate night", Rules.Title("  Plane of\t Hate\nnight "));
+        Assert.ThrowsExactly<RuleException>(() => Rules.Title("   "));
+        Assert.ThrowsExactly<RuleException>(() => Rules.Title(new string('a', 81)));
+        Assert.ThrowsExactly<RuleException>(() => Rules.Uploader(null));
+        Assert.AreEqual("clip.zip", Rules.FileName(@"C:\Users\someone\clip.zip"));
+        Assert.ThrowsExactly<RuleException>(() => Rules.FileName("eqlog_Aria_teek.txt"));
+        Assert.ThrowsExactly<RuleException>(() => Rules.Size(0));
+        Assert.ThrowsExactly<RuleException>(() => Rules.Size(Rules.MaxUploadBytes + 1));
+        Assert.AreEqual(Rules.MaxUploadBytes, Rules.Size(Rules.MaxUploadBytes));
+        Assert.AreEqual("Aria", Rules.Character(" aRIA "));
+        Assert.IsNull(Rules.Character(""));
+        Assert.ThrowsExactly<RuleException>(() => Rules.Character("Aria'); drop"));
+        Assert.IsNull(Rules.Window(null, " "));
+        Assert.AreEqual((Start, Start.AddHours(3)), Rules.Window("2026-12-27 19:00", "2026-12-27T22:00:00"));
+        Assert.ThrowsExactly<RuleException>(() => Rules.Window("2026-12-27 19:00", null));
+        Assert.ThrowsExactly<RuleException>(() => Rules.Window("2026-12-27 19:00", "2026-12-27 18:00"));
+        Assert.ThrowsExactly<RuleException>(() => Rules.Window("2026-12-27 19:00", "2026-12-28 19:01"));
+    }
+
+    [TestMethod]
+    public void UploadsThatAreNotClipsAreRefused()
+    {
+        var text = Path.Combine(folder, "notes.zip");
+        File.WriteAllText(text, "not a zip");
+        Assert.ThrowsExactly<RuleException>(() => Clips.Inspect(text));
+        Assert.ThrowsExactly<RuleException>(() => Clips.Inspect(Zip("readme.zip", ("readme.txt", "hello"))));
+        var mixed = Zip("mixed.zip", ("eqlog_Aria_teek.txt", Line(0, "You hit a giant for 5 points of damage.") + "\n"),
+            ("eqlog_Borin_vaniki.txt", Line(0, "You hit a giant for 5 points of damage.") + "\n"));
+        Assert.ThrowsExactly<RuleException>(() => Clips.Inspect(mixed));
+        var chat = Zip("chat.zip", ("eqlog_Aria_teek.txt", Line(0, "Borin tells you, 'hi'") + "\n"));
+        Assert.ThrowsExactly<RuleException>(() => Clips.Clean(chat, Path.Combine(folder, "clean")));
+    }
+
+    [TestMethod]
+    public void CleaningARawLogKeepsOnlyTheAllowlistAndAClipPassesUnchanged()
+    {
+        var (aria, _) = Raid();
+        var raw = Zip("raw.zip", ("eqlog_Aria_teek.txt", File.ReadAllText(aria)));
+        var cleaned = Clips.Clean(raw, Path.Combine(folder, "raw-clean"));
+        Assert.AreEqual(("teek", 123), (cleaned.Server, cleaned.Lines));
+        CollectionAssert.AreEqual(new[] { "Aria" }, cleaned.Characters);
+        var text = Entries(cleaned.Path).Single();
+        Assert.IsFalse(text.Contains("secret"));
+        StringAssert.Contains(text, "You hit a giant for 505 points of damage.");
+
+        var clip = RaidClip.Write(LogReader.Discover([aria]).Single(), Start, Start.AddMinutes(10), Path.Combine(folder, "clips"));
+        var again = Clips.Clean(clip.Path, Path.Combine(folder, "clip-clean"));
+        CollectionAssert.AreEqual(Entries(clip.Path), Entries(again.Path));
+    }
+
+    [TestMethod]
+    public void RebuildWritesTheCommandLineMasterLogAndTheBridgeViews()
+    {
+        var (aria, borin) = Raid();
+        var clips = new[] { aria, borin }.Select((log, i) => Clips.Clean(
+            Zip($"up{i}.zip", ($"eqlog_{(i == 0 ? "Aria" : "Borin")}_teek.txt", File.ReadAllText(log))),
+            Path.Combine(folder, $"clean{i}")).Path).ToArray();
+        var output = Path.Combine(folder, "out");
+
+        var manifest = Builder.Run(clips, new BuildSettings("Borin", null, null), output);
+
+        // Borin's clock runs a second ahead, and his raid begins when he joined.
+        Assert.AreEqual(("Borin", "2026-12-27 19:00:01", false, true), (manifest.Reference, manifest.Start, manifest.ChosenWindow,
+            manifest.Exportable));
+        // What `Forge.Cli Borin <start> <end> <out> <clips...>` writes for the same window.
+        var cli = Forge.Raid.Build(LogReader.Discover(clips), "Borin", Rules.Time(manifest.Start), Rules.Time(manifest.End));
+        var expected = Path.Combine(folder, cli.FileName);
+        cli.Export(expected, true);
+        CollectionAssert.AreEqual(File.ReadAllBytes(expected), File.ReadAllBytes(Path.Combine(output, manifest.FileName!)));
+
+        var files = Directory.EnumerateFiles(output).Select(Path.GetFileName).ToHashSet();
+        foreach (var name in new[] { Builder.Describe, Builder.Note, Builder.Fights, Builder.Loot, Builder.ManifestFile, Builder.Fight(0) }
+                     .Concat(Builder.TimelineBins.Select(Builder.Timeline)).Concat(Enumerable.Range(1, manifest.Fights).Select(Builder.Fight)))
+            Assert.IsTrue(files.Remove(name), name);
+        CollectionAssert.AreEqual(new[] { manifest.FileName }, files.ToArray());
+        Assert.IsTrue(manifest.Fights >= 1);
+        Assert.IsFalse(File.ReadAllText(Path.Combine(output, Builder.Note)).Contains('\r'));
+        using var loot = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, Builder.Loot)));
+        Assert.IsTrue(loot.RootElement.GetProperty("settings").GetProperty("everything").GetBoolean());
+    }
+
+    [TestMethod]
+    public void SignatureFollowsTheClipsTheirOrderAndTheCreatorsChoices()
+    {
+        var none = new BuildSettings(null, null, null);
+        var first = Builder.Signature(["a", "b"], none);
+        Assert.AreEqual(first, Builder.Signature(["a", "b"], none));
+        Assert.AreNotEqual(first, Builder.Signature(["b", "a"], none));
+        Assert.AreNotEqual(first, Builder.Signature(["a"], none));
+        Assert.AreNotEqual(first, Builder.Signature(["a", "b"], none with { Reference = "Aria" }));
+        Assert.AreNotEqual(first, Builder.Signature(["a", "b"], new BuildSettings(null, Start, Start.AddHours(1))));
+    }
+
+    [TestMethod]
+    public void StatusComesFromTheRowsAndAStuckMergeEndsUpFailed()
+    {
+        var raid = new RaidEntity { RowKey = Tokens.NewId(), Title = "Hate" };
+        UploadEntity Upload(string id, string state) => new() { PartitionKey = raid.RowKey, RowKey = id, State = state };
+        Assert.AreEqual("empty", RaidState.Status(raid, [Upload("a", UploadState.Rejected)]).Status);
+        Assert.AreEqual("checking", RaidState.Status(raid, [Upload("a", UploadState.Ready), Upload("b", UploadState.Checking)]).Status);
+        List<UploadEntity> ready = [Upload("a", UploadState.Ready), Upload("b", UploadState.Ready), Upload("c", UploadState.Rejected)];
+        Assert.AreEqual("queued", RaidState.Status(raid, ready).Status);
+        var signature = RaidState.Signature(raid, ready);
+        Assert.AreEqual(Builder.Signature(["a", "b"], new BuildSettings(null, null, null)), signature);
+        raid.Building = signature;
+        raid.BuildingSince = DateTimeOffset.UtcNow;
+        Assert.AreEqual("building", RaidState.Status(raid, ready).Status);
+        raid.BuildingSince = DateTimeOffset.UtcNow.AddHours(-1);
+        Assert.AreEqual("failed", RaidState.Status(raid, ready).Status);
+        raid.BuiltSignature = signature;
+        Assert.AreEqual("ready", RaidState.Status(raid, ready).Status);
+    }
+
+    [TestMethod]
+    public void AZipThatExpandsFarBeyondWhatItClaimsIsRefusedWhileReading()
+    {
+        // A .gz inside the zip: the zip only knows the compressed size, so the quick check passes.
+        var line = System.Text.Encoding.ASCII.GetBytes(Line(0, "You hit a giant for 505 points of damage.") + "\r\n");
+        var path = Path.Combine(folder, "bomb.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        using (var gzip = new GZipStream(zip.CreateEntry("eqlog_Aria_teek.txt.gz").Open(), CompressionLevel.SmallestSize))
+            for (var kept = 0L; kept <= Clips.MaxKept; kept += line.Length) gzip.Write(line);
+        Assert.IsTrue(new FileInfo(path).Length < 1 << 20);
+        Assert.AreEqual(1, Clips.Inspect(path).Count);
+
+        var refused = Assert.ThrowsExactly<RuleException>(() => Clips.Clean(path, Path.Combine(folder, "clean")));
+        StringAssert.Contains(refused.Message, "too big");
+        Assert.ThrowsExactly<RuleException>(() => Clips.Clean(path, Path.Combine(folder, "clean"), default, new ClipBudget(1 << 20, long.MaxValue)));
+    }
+
+    [TestMethod]
+    public void UnconfirmedUploadLinksExpireAndCantFillARaid()
+    {
+        var now = DateTimeOffset.UtcNow;
+        UploadEntity Upload(string state, double minutesAgo) => new() { State = state, Created = now.AddMinutes(-minutesAgo) };
+        var abandoned = Enumerable.Range(0, 100).Select(_ => Upload(UploadState.Waiting, 60)).ToList();
+        Assert.IsTrue(abandoned.All(u => RaidState.Abandoned(u, now)));
+        Assert.IsFalse(RaidState.Abandoned(Upload(UploadState.Waiting, 5), now));
+        Assert.IsFalse(RaidState.Abandoned(Upload(UploadState.Ready, 600), now));
+        Assert.IsNull(RaidState.Full(abandoned, now));
+
+        var sending = Enumerable.Range(0, Rules.MaxWaitingPerRaid).Select(_ => Upload(UploadState.Waiting, 1)).ToList();
+        Assert.IsNotNull(RaidState.Full(sending, now));
+        Assert.IsNull(RaidState.Full(sending.Skip(1), now));
+        var full = Enumerable.Range(0, Rules.MaxUploadsPerRaid).Select(_ => Upload(UploadState.Ready, 60)).ToList();
+        Assert.IsNotNull(RaidState.Full(full, now));
+        Assert.IsNull(RaidState.Full(full.Skip(1).Append(Upload(UploadState.Rejected, 1)), now));
+
+        // One address asking for links it never uses holds only a few, and everyone else can still send.
+        var hoarded = Enumerable.Range(0, Rules.MaxWaitingPerSender)
+            .Select(_ => new UploadEntity { State = UploadState.Waiting, Created = now.AddMinutes(-1), Sender = "a" }).ToList();
+        Assert.IsNotNull(RaidState.Full(hoarded, now, "a"));
+        Assert.IsNull(RaidState.Full(hoarded, now, "b"));
+    }
+
+    [TestMethod]
+    public async Task ARaidLockThatCantBeRenewedForAnyReasonStopsTheJob()
+    {
+        // Azure.Core gives up on a network failure with an AggregateException, not a RequestFailedException.
+        await using var held = new RaidLock(new FailingLease(), CancellationToken.None, TimeSpan.FromMilliseconds(10));
+        await Task.Delay(TimeSpan.FromSeconds(5), held.Token).ContinueWith(_ => { });
+        Assert.IsTrue(held.Token.IsCancellationRequested);
+    }
+
+    private sealed class FailingLease : Azure.Storage.Blobs.Specialized.BlobLeaseClient
+    {
+        public override Task<Azure.Response<BlobLease>> RenewAsync(Azure.RequestConditions? conditions = null,
+            CancellationToken cancellationToken = default) =>
+            throw new AggregateException("Retry failed after 4 tries.", new IOException("The connection was reset."));
+
+        public override Task<Azure.Response<ReleasedObjectInfo>> ReleaseAsync(Azure.RequestConditions? conditions = null,
+            CancellationToken cancellationToken = default) =>
+            throw new AggregateException("Retry failed after 4 tries.", new IOException("The connection was reset."));
+    }
+
+    // The job against storage. These run when FORGE_AZURITE holds a connection string (UseDevelopmentStorage=true with
+    // Azurite running and no Functions host using it); otherwise they're skipped.
+    private static async Task<Storage> Azurite()
+    {
+        var connection = Environment.GetEnvironmentVariable("FORGE_AZURITE");
+        if (string.IsNullOrEmpty(connection)) Assert.Inconclusive("Set FORGE_AZURITE to run the job against Azurite.");
+        var storage = new Storage(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["AzureWebJobsStorage"] = connection }).Build());
+        await storage.Ready();
+        await storage.Queue.ClearMessagesAsync();
+        return storage;
+    }
+
+    private static async Task<RaidEntity> NewRaid(Storage storage)
+    {
+        var raid = new RaidEntity { RowKey = Tokens.NewId(), Title = "Hate", EditHash = "-", Created = DateTimeOffset.UtcNow };
+        await storage.Raids.AddEntityAsync(raid);
+        return raid;
+    }
+
+    private int sent;
+
+    private async Task<UploadEntity> Send(Storage storage, RaidEntity raid, string zip, int attempts = 0)
+    {
+        var upload = new UploadEntity
+        {
+            PartitionKey = raid.RowKey, RowKey = Tokens.NewId(), Name = "Someone", FileName = "clip.zip", Size = new FileInfo(zip).Length,
+            State = UploadState.Checking, Created = DateTimeOffset.UtcNow.AddSeconds(sent++), Attempts = attempts
+        };
+        var blob = storage.Clips.GetBlobClient(Storage.Incoming(raid.RowKey, upload.RowKey));
+        upload.BlobETag = (await blob.UploadAsync(zip, overwrite: true)).Value.ETag.ToString();
+        await storage.Uploads.AddEntityAsync(upload);
+        return upload;
+    }
+
+    private static async Task<bool> Queued(Storage storage, string raid) =>
+        (await storage.Queue.PeekMessagesAsync(32)).Value.Any(m => m.MessageText == raid);
+
+    private static async Task<List<string>> Results(Storage storage, string raid)
+    {
+        var names = new List<string>();
+        await foreach (var blob in storage.Results.GetBlobsAsync(new GetBlobsOptions { Prefix = raid + "/" })) names.Add(blob.Name);
+        return names;
+    }
+
+    private (string Aria, string Borin) RaidZips()
+    {
+        var (aria, borin) = Raid();
+        return (Zip("aria.zip", ("eqlog_Aria_teek.txt", File.ReadAllText(aria))), Zip("borin.zip", ("eqlog_Borin_teek.txt", File.ReadAllText(borin))));
+    }
+
+    [TestMethod]
+    public async Task AMergeOvertakenByARemovalIsDroppedAndTheRaidMergedAgain()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var (aria, borin) = RaidZips();
+        var first = await Send(storage, raid, aria);
+        var second = await Send(storage, raid, borin);
+        var job = new Rebuild(storage, NullLogger<Rebuild>.Instance);
+        // What RemoveUpload does, while the job is merging both clips.
+        job.BeforeCommit = async () =>
+        {
+            await storage.Clips.DeleteBlobIfExistsAsync(Storage.Clean(raid.RowKey, second.RowKey));
+            await storage.Uploads.DeleteEntityAsync(raid.RowKey, second.RowKey);
+        };
+
+        await job.Process(raid.RowKey, 1, default);
+
+        var after = (await storage.Raid(raid.RowKey, default))!;
+        Assert.IsTrue(string.IsNullOrEmpty(after.BuiltSignature));
+        Assert.AreEqual(0, (await Results(storage, raid.RowKey)).Count);
+        Assert.IsTrue(await Queued(storage, raid.RowKey));
+
+        job.BeforeCommit = null;
+        await job.Process(raid.RowKey, 1, default);
+        after = (await storage.Raid(raid.RowKey, default))!;
+        var uploads = await storage.UploadsOf(raid.RowKey, default);
+        Assert.AreEqual(Builder.Signature([first.RowKey], new BuildSettings(null, null, null)), after.BuiltSignature);
+        var results = await Results(storage, raid.RowKey);
+        Assert.IsTrue(results.Count > 0);
+        Assert.IsTrue(results.All(n => n.StartsWith($"{raid.RowKey}/{after.BuiltSignature}/", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task ARaidAnotherJobHoldsIsLeftAloneAndQueuedAgain()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var upload = await Send(storage, raid, RaidZips().Aria);
+        await using (var held = await RaidLock.Take(storage.Clips, raid.RowKey, default))
+        {
+            Assert.IsNotNull(held);
+            Assert.IsNull(await RaidLock.Take(storage.Clips, raid.RowKey, default));
+            await new Rebuild(storage, NullLogger<Rebuild>.Instance).Process(raid.RowKey, 1, default);
+        }
+        Assert.AreEqual(UploadState.Checking, (await storage.Uploads.GetEntityAsync<UploadEntity>(raid.RowKey, upload.RowKey)).Value.State);
+        // Queued again, out of sight for a while.
+        Assert.IsFalse(await Queued(storage, raid.RowKey));
+        Assert.AreEqual(1, (await storage.Queue.GetPropertiesAsync()).Value.ApproximateMessagesCount);
+        await using var again = await RaidLock.Take(storage.Clips, raid.RowKey, default);
+        Assert.IsNotNull(again);
+    }
+
+    [TestMethod]
+    public async Task AReplacedOrRepeatedlyFailingUploadIsRejectedAndTheRestStillMerge()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var (aria, borin) = RaidZips();
+        var replaced = await Send(storage, raid, aria);
+        // The upload link is still valid after confirming; whatever is put there later is refused unread.
+        await storage.Clips.GetBlobClient(Storage.Incoming(raid.RowKey, replaced.RowKey)).UploadAsync(borin, overwrite: true);
+        var crashing = await Send(storage, raid, aria, attempts: Rebuild.MaxAttempts);
+        var good = await Send(storage, raid, borin);
+
+        await new Rebuild(storage, NullLogger<Rebuild>.Instance).Process(raid.RowKey, 1, default);
+
+        var uploads = (await storage.UploadsOf(raid.RowKey, default)).ToDictionary(u => u.RowKey);
+        Assert.AreEqual((UploadState.Rejected, "The upload changed after it was sent. Send it again."),
+            (uploads[replaced.RowKey].State, uploads[replaced.RowKey].Message));
+        Assert.AreEqual(UploadState.Rejected, uploads[crashing.RowKey].State);
+        Assert.AreEqual((UploadState.Ready, 1), (uploads[good.RowKey].State, uploads[good.RowKey].Attempts));
+        Assert.AreEqual(Builder.Signature([good.RowKey], new BuildSettings(null, null, null)),
+            (await storage.Raid(raid.RowKey, default))!.BuiltSignature);
+    }
+
+    [TestMethod]
+    public async Task AMergeThatKeepsStoppingEndsUpFailedInsteadOfRetryingForever()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var upload = await Send(storage, raid, RaidZips().Aria);
+
+        await new Rebuild(storage, NullLogger<Rebuild>.Instance).Process(raid.RowKey, Rebuild.MaxAttempts + 1, default);
+
+        var after = (await storage.Raid(raid.RowKey, default))!;
+        var uploads = await storage.UploadsOf(raid.RowKey, default);
+        Assert.AreEqual(UploadState.Ready, uploads.Single().State);
+        Assert.AreEqual(("failed", RaidState.Signature(after, uploads)), (RaidState.Status(after, uploads).Status, after.FailedSignature));
+        Assert.AreEqual(0, (await Results(storage, raid.RowKey)).Count);
+    }
+
+    private static HttpRequest Request(string? editToken = null, string? code = null, string body = "")
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Headers["X-Forwarded-For"] = $"10.{Random.Shared.Next(256)}.{Random.Shared.Next(256)}.{Random.Shared.Next(1, 255)}";
+        if (editToken != null) context.Request.Headers["X-Edit-Token"] = editToken;
+        if (code != null) context.Request.Headers["X-Create-Code"] = code;
+        context.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
+        context.Request.ContentLength = context.Request.Body.Length;
+        return context.Request;
+    }
+
+    private static RaidApi Api(Storage storage, string? codeHash) => new(storage, new Limiter(storage),
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["RaidCreateCodeHash"] = codeHash }).Build(),
+        NullLogger<RaidApi>.Instance);
+
+    private static int Status(IActionResult result) => result switch
+    {
+        ContentResult content => content.StatusCode ?? 200,
+        IStatusCodeActionResult coded => coded.StatusCode ?? 200,
+        _ => 0
+    };
+
+    [TestMethod]
+    public async Task StartingARaidTakesTheGuildCode()
+    {
+        var storage = await Azurite();
+        const string body = """{"title":"Hate","listed":false}""";
+        Assert.AreEqual(503, Status(await Api(storage, null).Create(Request(code: "anything", body: body), default)));
+        var api = Api(storage, Tokens.Hash("Hate on Thursdays"));
+        Assert.AreEqual(403, Status(await api.Create(Request(body: body), default)));
+        Assert.AreEqual(403, Status(await api.Create(Request(code: "Hate on Fridays", body: body), default)));
+        var made = await api.Create(Request(code: "Hate on Thursdays", body: body), default);
+        Assert.AreEqual(201, Status(made));
+        var id = JsonDocument.Parse(((ContentResult)made).Content!).RootElement.GetProperty("id").GetString()!;
+        Assert.IsNotNull(await storage.Raid(id, default));
+    }
+
+    [TestMethod]
+    public async Task DeletingARaidTakesItsEditLinkAndRemovesEverything()
+    {
+        var storage = await Azurite();
+        var editToken = Tokens.NewEditToken();
+        var raid = new RaidEntity { RowKey = Tokens.NewId(), Title = "Hate", EditHash = Tokens.Hash(editToken), Created = DateTimeOffset.UtcNow };
+        await storage.Raids.AddEntityAsync(raid);
+        var (aria, borin) = RaidZips();
+        await Send(storage, raid, aria);
+        await new Rebuild(storage, NullLogger<Rebuild>.Instance).Process(raid.RowKey, 1, default);
+        var waiting = await Send(storage, raid, borin);
+        Assert.IsTrue((await Results(storage, raid.RowKey)).Count > 0);
+
+        var api = Api(storage, null);
+        Assert.AreEqual(403, Status(await api.Delete(Request(Tokens.NewEditToken()), raid.RowKey, default)));
+        Assert.IsNotNull(await storage.Raid(raid.RowKey, default));
+        Assert.AreEqual(204, Status(await api.Delete(Request(editToken), raid.RowKey, default)));
+
+        Assert.IsNull(await storage.Raid(raid.RowKey, default));
+        Assert.AreEqual(0, (await storage.UploadsOf(raid.RowKey, default)).Count);
+        Assert.AreEqual(0, (await Results(storage, raid.RowKey)).Count);
+        Assert.AreEqual(0, (await Blobs(storage, raid.RowKey)).Count);
+        Assert.AreEqual(404, Status(await api.Get(Request(), raid.RowKey, default)));
+        Assert.AreEqual(404, Status(await api.Delete(Request(editToken), raid.RowKey, default)));
+    }
+
+    private static async Task<List<string>> Blobs(Storage storage, string raid)
+    {
+        var names = new List<string>();
+        foreach (var prefix in new[] { $"incoming/{raid}/", $"clean/{raid}/" })
+            await foreach (var blob in storage.Clips.GetBlobsAsync(new GetBlobsOptions { Prefix = prefix })) names.Add(blob.Name);
+        return names;
+    }
+
+    [TestMethod]
+    public async Task AMergeFinishingAfterItsRaidWasDeletedLeavesNothingBehind()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var (aria, borin) = RaidZips();
+        await Send(storage, raid, aria);
+        await Send(storage, raid, borin);
+        var job = new Rebuild(storage, NullLogger<Rebuild>.Instance);
+        // The raid's rows go while the job is merging (its blobs were deleted earlier, before the job wrote its own).
+        job.BeforeCommit = async () =>
+        {
+            await storage.Raids.DeleteEntityAsync(RaidEntity.Partition, raid.RowKey);
+            foreach (var upload in await storage.UploadsOf(raid.RowKey, default))
+                await storage.Uploads.DeleteEntityAsync(raid.RowKey, upload.RowKey);
+        };
+
+        await job.Process(raid.RowKey, 1, default);
+
+        Assert.AreEqual(0, (await Results(storage, raid.RowKey)).Count);
+        Assert.AreEqual(0, (await Blobs(storage, raid.RowKey)).Count);
+        Assert.IsFalse(await Queued(storage, raid.RowKey));
+    }
+}

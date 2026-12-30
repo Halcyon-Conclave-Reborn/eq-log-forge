@@ -126,6 +126,7 @@
     pending: null        // a range another view chose before the fights arrived
   };
   const parts = {};      // the card's long-lived elements
+  let differs = true;    // whether What differed? is offered
 
   // Calls the engine for the current raid. Resolves to null if the raid changed or the engine was restarted meanwhile.
   async function request(command, args, errorBox) {
@@ -146,8 +147,10 @@
 
   // ---------- Showing and clearing (called by app.js) ----------
 
-  async function show(engineCall, result) {
+  // options.differ false leaves out What differed?, for pages whose engine can't answer it (raid.html).
+  async function show(engineCall, result, options = {}) {
     call = engineCall;
+    differs = options.differ !== false;
     root = document.getElementById('fights');
     const mine = ++generation;
     reset();
@@ -455,7 +458,8 @@
     const find = state.find.trim().toLowerCase();
     const rows = find ? metric.rows.filter((r) => r.actor.toLowerCase().includes(find)) : metric.rows;
     const limit = state.all ? Infinity : AMOUNT_ROWS;
-    const inspect = el('button', { type: 'button', class: 'inspect', hidden: single,
+    const plain = single || !differs;
+    const inspect = el('button', { type: 'button', class: 'inspect', hidden: plain,
       title: 'Compare the selected row\'s exact events in every log', onclick: () => state.actor && openDiffered(state.actor) },
     'What differed?');
     const sync = () => {
@@ -480,7 +484,7 @@
           sync();
         };
         tr.addEventListener('click', choose);
-        if (single) return;
+        if (plain) return;
         tr.addEventListener('dblclick', () => openDiffered(row.actor));
         tr.addEventListener('keydown', (event) => {
           if (event.key === 'Enter') openDiffered(row.actor);
@@ -510,6 +514,7 @@
         el('div', { class: 'tools' }, search, inspect)),
       el('p', { class: 'hint' }, single
         ? 'Raw amounts, including NPCs. With one log these are only what it recorded.'
+        : !differs ? 'Raw amounts, including NPCs.'
         : 'Raw amounts, including NPCs. Double-click a row, or select it and click What differed?, to compare its ' +
           'exact events.'),
       rows.length === 0

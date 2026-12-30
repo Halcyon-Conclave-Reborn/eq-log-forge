@@ -99,7 +99,8 @@ public static partial class LogReader
         ScanLines(source, token, (time, number, _, action) => visit(time, number, action), remaining);
 
     // Same records as Scan, plus the verbatim timestamped line for callers that copy it unchanged.
-    internal static void ScanLines(LogSource source, CancellationToken token, VisitLine visit, long remaining = long.MaxValue)
+    internal static void ScanLines(LogSource source, CancellationToken token, VisitLine visit, long remaining = long.MaxValue,
+        Action<int>? read = null)
     {
         token.ThrowIfCancellationRequested();
         using var file = new FileStream(source.Path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read,
@@ -128,6 +129,7 @@ public static partial class LogReader
             int count = reader.Read(buffer, 0, (int)Math.Min(remaining, buffer.Length));
             if (count == 0) break;
             remaining -= count;
+            read?.Invoke(count);
             foreach (char c in buffer.AsSpan(0, count))
             {
                 if (c is '\r' or '\n')
