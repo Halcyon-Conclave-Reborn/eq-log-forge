@@ -12,13 +12,15 @@
 // ({ "Items": "51" }); clicking its first chest must pick that chest's stretch on the timeline and in Fights (loot.png).
 // Encounters must list exactly the case's optional "encounters" bosses ({ name, zone, raid, attempts, killed }, same rows
 // in the same order, killed: null for "Not killed"); clicking the first must pick its fight on the timeline and in Fights
-// (encounters.png), and the copied summary note must name each expected kill.
+// (encounters.png), and the copied summary note must name each expected kill. The segment picker's sums must add up
+// (segments.cjs; segments.png, segments-kills.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { checkSegments } = require('./segments.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -319,6 +321,10 @@ function native(c, start, end, folder) {
       if (!await boss.evaluate((b) => b.classList.contains('picked'))) problems.push(`${c.name}: the clicked boss isn't marked`);
       await page.locator('#encounters').screenshot({ path: path.join(folder, 'encounters.png') });
     }
+
+    const segments = await checkSegments(page, folder);
+    r.segments = segments.r;
+    problems.push(...segments.problems.map((p) => `${c.name}: segments: ${p}`));
 
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
     const saved = path.join(folder, download.suggestedFilename());

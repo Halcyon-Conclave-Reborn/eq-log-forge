@@ -69,6 +69,9 @@
           return lootView(await get('loot.json'), JSON.parse(args.settings));
         case 'lootHolders':
           return lootHolders(await get('loot.json'), args.query);
+        case 'segments':
+          // Raids built before the segment picker have no segments.json; the picker then stays hidden.
+          return manifest.segments ? get('segments.json') : null;
         default:
           // timelineDetail and whatDiffered need the engine; the views manage without them.
           throw new Error('Not available on a shared raid page.');

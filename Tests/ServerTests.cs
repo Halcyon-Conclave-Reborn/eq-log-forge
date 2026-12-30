@@ -183,6 +183,7 @@ public sealed class ServerTests
         foreach (var name in new[] { Builder.Describe, Builder.Note, Builder.Fights, Builder.Loot, Builder.Encounters, Builder.ManifestFile, Builder.Fight(0) }
                      .Concat(Builder.TimelineBins.Select(Builder.Timeline)).Concat(Enumerable.Range(1, manifest.Fights).Select(Builder.Fight)))
             Assert.IsTrue(files.Remove(name), name);
+        Assert.IsTrue(files.Remove(Builder.Segments) && manifest.Segments, Builder.Segments);
         CollectionAssert.AreEqual(new[] { manifest.FileName }, files.ToArray());
         Assert.IsTrue(manifest.Fights >= 1);
         Assert.IsFalse(File.ReadAllText(Path.Combine(output, Builder.Note)).Contains('\r'));

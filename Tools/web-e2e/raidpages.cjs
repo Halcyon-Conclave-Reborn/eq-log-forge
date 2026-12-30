@@ -2,17 +2,22 @@
 // Azurite, the pages served from the published wwwroot, headless Edge.
 // node Tools/web-e2e/raidpages.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]
 //   SITE_FOLDER: the published wwwroot. CONFIG: defaults to Tools/local.json; uses its "webForge" cases.
+//   To run beside another backend, set FORGE_E2E_API (default http://localhost:7071/api), FORGE_E2E_STORAGE
+//   (http://127.0.0.1:10000/devstoreaccount1), FORGE_E2E_CONNECTION (UseDevelopmentStorage=true; Azurite's connection
+//   string when it runs on other ports) and FORGE_E2E_SITE_PORT (8080; Server/local.settings.json must allow the origin).
 // For each case it makes clips the way raiders would send them (a clip zip as-is; raw logs clipped by raidclips.cs, plus
 // one raw log zipped unclipped, which the server must re-filter), creates a raid on raids.html, adds the clips on
 // raid.html under typed names and waits for the merge. Then:
 // - the stored master log must be byte for byte the command-line Forge's on the server's re-filtered clips, over the
 //   stored window;
 // - every stored view file must equal what the merge page's engine (worker.js and the Bridge, in Edge) returns for the
-//   same clips and window (encounters.json too), and raid.js's Loot answers for other settings must equal the engine's;
+//   same clips and window (encounters.json and segments.json too), and raid.js's Loot answers for other settings must
+//   equal the engine's;
 // - the bosses fought must be exactly the case's "encounters"; the manifest, the raid's results and (for listed raids) the
 //   raid list carry the name they suggest and what was fought, the creator's title stays, and raid.html's Encounters
 //   card lists the same bosses with no suggested name; clicking a boss whose span covers several stored fights picks
-//   one (its kill, else its last pull) and Fights shows it without an error;
+//   one (its kill, else its last pull) and Fights shows it without an error; the segment picker's sums must add up from
+//   the stored segments.json, everything picked to the whole raid's (segments.cjs);
 // - re-filtered clips must hold no chat; a broken upload must be turned away and can be removed with the edit link;
 //   unlisted raids stay off the list;
 // - starting a raid takes the guild code (Server/local.settings.json's hash is of CODE); a wrong one is refused;
@@ -31,15 +36,13 @@
 // starts, the folder is dropped and the character and raid picked; the page's name must be CONFIG's send.raid.title and
 // its times and reference those of the raid. The raid page is started with the clip: the zip sent and the one stored
 // must be the clipper's, byte for byte, and the master log the command-line Forge's. Its first upload is made to fail:
-// then only the raider's name may be editable, and the retry sends the clip to the page already made. After Start over the first page is
-// offered (raids/match: listed, the same time and people); declined, the same raid under another name must start a
-// second raid page and leave the first as it was. Start over once more and the offer taken must send the clip to the
-// offered page, leave its master log as it was and make no page. Then the same from the merge page (Save zip, Start a
-// raid page with it), which must make no request off its own site, and raids.html's offer of it, which must not load the
-// engine, is offered the raid's pages (declined) and is forgotten once started.
-// FORGE_E2E_API, FORGE_E2E_STORAGE, FORGE_E2E_CONNECTION and FORGE_E2E_SITE_PORT point it at another local backend
-// (the defaults are func's 7071, Azurite's 10000 and port 8080 for the pages).
-// Screenshots: raids.png, raid.png, encounters.png, add-my-log/*.png, start-from-log/*.png.
+// then only the raider's name may be editable, and the retry sends the clip to the page already made. After Start over
+// the first page is offered (raids/match: listed, the same time and people); declined, the same raid under another
+// name must start a second raid page and leave the first as it was. Start over once more and the offer taken must
+// send the clip to the offered page, leave its master log as it was and make no page. Then the same from the merge
+// page (Save zip, Start a raid page with it), which must make no request off its own site, and raids.html's offer of
+// it, which must not load the engine, is offered the raid's pages (declined) and is forgotten once started.
+// Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, add-my-log/*.png, start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -53,17 +56,15 @@ const config = JSON.parse(fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/,
 const { cases } = config.webForge;
 const sendConfig = config.send;
 const { clipper, unzip, raidLine } = require('./clipper.cjs');
+const { checkSegments } = require('./segments.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
-// Another backend (say a second worktree's) can run beside the default one: FORGE_E2E_API, FORGE_E2E_STORAGE,
-// FORGE_E2E_CONNECTION and FORGE_E2E_SITE_PORT override the API, blob storage, storage connection string and the
-// pages' port.
-const API = process.env.FORGE_E2E_API || 'http://localhost:7071/api';
-const STORAGE = process.env.FORGE_E2E_STORAGE || 'http://127.0.0.1:10000/devstoreaccount1';
-const CONNECTION = process.env.FORGE_E2E_CONNECTION || 'UseDevelopmentStorage=true';
+const API = process.env.FORGE_E2E_API ?? 'http://localhost:7071/api';
+const STORAGE = process.env.FORGE_E2E_STORAGE ?? 'http://127.0.0.1:10000/devstoreaccount1';
+const CONNECTION = process.env.FORGE_E2E_CONNECTION ?? 'UseDevelopmentStorage=true';
 const CODE = 'local-guild-code';
-const PORT = Number(process.env.FORGE_E2E_SITE_PORT || 8080); // Server/local.settings.json allows this origin
+const PORT = Number(process.env.FORGE_E2E_SITE_PORT ?? 8080); // Server/local.settings.json allows this origin
 const LOOT_SETTINGS = [
   { needLimit: 0, ignore: [], everything: false },
   { needLimit: 1, ignore: ['*Rune*', 'Cloth Cap'], everything: false },
@@ -344,6 +345,7 @@ function native(reference, start, end, clips, folder) {
       got.holders = [];
       for (const q of holderQueries) got.holders.push(await call('lootHolders', { query: q }));
       got.encounters = await call('encounters');
+      got.segments = await call('segments');
       worker.terminate();
       return got;
     }, { files: clean.map((zip) => ({ url: `/__clips/${index}/${path.basename(zip)}`, name: path.basename(zip) })),
@@ -353,7 +355,7 @@ function native(reference, start, end, clips, folder) {
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     r.compared = [];
     const files = ['describe', ...manifest.timelines.map((b) => `timeline-${b}`), 'fights', 'fight-0',
-      ...engine.fights.fights.map((f) => `fight-${f.number}`), 'loot', 'encounters'];
+      ...engine.fights.fights.map((f) => `fight-${f.number}`), 'loot', 'encounters', 'segments'];
     for (const name of files) {
       const mine = await read(`${name}.json`);
       if (!same(mine, engine[name])) problem(`${name}.json differs from the engine's answer`);
@@ -470,6 +472,10 @@ function native(reference, start, end, clips, folder) {
     if ([c.encounters ?? []].flat().some((e) => e.attempts > 1) && !r.page.encounterPicks.length) {
       problem('no encounter on raid.html spans several stored fights to click');
     }
+    // The segment picker, from the stored segments.json.
+    const segments = await checkSegments(page, folder);
+    r.page.segments = segments.r;
+    for (const p of segments.problems) problem(`raid.html's segments: ${p}`);
     if (r.page.download !== stored + manifest.fileName) problem(`the download link is ${r.page.download}`);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(folder, 'raid.png'), fullPage: true });

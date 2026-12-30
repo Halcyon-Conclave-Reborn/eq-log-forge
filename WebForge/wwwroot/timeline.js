@@ -30,6 +30,7 @@
   let parts = null;
   let token = 0;
   let selection = null; // [start, end] seconds
+  let picks = null;     // the stretches the segment picker chose ({ start, end } stamps), or null
   let hover = null;
   let drag = null;
   let timer = 0;
@@ -148,7 +149,7 @@
     clearTimeout(timer);
     resize?.disconnect();
     resize = null;
-    data = view = parts = hover = drag = selection = null;
+    data = view = parts = hover = drag = selection = picks = null;
     details.clear();
     if (root) {
       root.hidden = true;
@@ -163,6 +164,7 @@
       head: svg('svg', { class: 'tl-head', role: 'img', 'aria-label': 'Raid zones and combat over time' }),
       body: svg('svg', { class: 'tl-body', role: 'img', 'aria-label': `When each of the ${data.rows.length} logs recorded combat` }),
       selected: el('span', { class: 'tl-selected' }),
+      segments: el('span', { class: 'tl-segments' }),
       whole: el('button', { type: 'button', class: 'link', hidden: '' }, 'Whole raid'),
       tip: el('div', { class: 'tl-tip', role: 'tooltip', hidden: '' })
     };
@@ -176,7 +178,7 @@
       area.addEventListener('pointerleave', () => { if (!drag) leave(); });
     }
     root.replaceChildren(...[
-      el('div', { class: 'tl-top' }, el('h3', {}, 'Coverage timeline'), parts.selected, parts.whole),
+      el('div', { class: 'tl-top' }, el('h3', {}, 'Coverage timeline'), parts.selected, parts.segments, parts.whole),
       el('p', { class: 'hint tl-hint' }, single
         ? 'With one log the bars show recorded activity relative to the busiest moment, not a claim of complete ' +
           'coverage. Hover for details; click or drag to pick a time range.'
@@ -262,15 +264,19 @@
     hover = null;
     hideTip();
     paintSelection();
+    paintSegments();
   }
 
   function overlays(area, top, height) {
     const layer = svg('g', { 'pointer-events': 'none' }, area);
     return {
+      segments: svg('g', { class: 'tl-segs' }, layer),
       selection: rect(layer, 0, top, 0, height, 'rgba(91,242,196,0.08)', { stroke: INK.mint, 'stroke-width': 1, visibility: 'hidden' }),
       drag: rect(layer, 0, top, 0, height, 'rgba(232,184,90,0.12)', { stroke: INK.gold, 'stroke-dasharray': '4 3', visibility: 'hidden' }),
       hair: rect(layer, 0, top, 1, height, INK.text, { opacity: 0.55, visibility: 'hidden' }),
-      layer
+      layer,
+      top,
+      height
     };
   }
 
@@ -623,6 +629,30 @@
     const offset = (ms) => clamp(Math.round((ms - data.base) / 1000), 0, data.length - 1);
     selection = [offset(start), offset(end)];
     paintSelection();
+  });
+
+  // The segment picker (segments.js) chose some stretches of the raid: they are shaded, under the picked range.
+  function paintSegments() {
+    if (!parts?.headLayer) return;
+    const offset = (stamp) => clamp(Math.round((parse(stamp) - data.base) / 1000), 0, data.length - 1);
+    const ranges = (picks ?? []).map((r) => [offset(r.start), offset(r.end)]).filter(([s, e]) => s <= e);
+    for (const layer of [parts.headLayer, parts.bodyLayer]) {
+      layer.segments.replaceChildren();
+      for (const [s, e] of ranges) {
+        const x = X(s);
+        rect(layer.segments, x, layer.top, Math.max(1, X(e + 1) - x), layer.height, 'rgba(91,242,196,0.13)', { class: 'tl-seg' });
+      }
+    }
+    const seconds = ranges.reduce((sum, [s, e]) => sum + e - s + 1, 0);
+    parts.segments.textContent = picks
+      ? `Shaded: ${count(ranges.length)} ${ranges.length === 1 ? 'stretch' : 'stretches'} picked in Fights (${length(seconds)})` : '';
+  }
+
+  document.addEventListener('forge:select-segments', (event) => {
+    const { ranges, all } = event.detail ?? {};
+    if (!Array.isArray(ranges)) return;
+    picks = all ? null : ranges.filter((r) => parse(r?.start) <= parse(r?.end));
+    paintSegments();
   });
 
   window.ForgeViews = window.ForgeViews || {};

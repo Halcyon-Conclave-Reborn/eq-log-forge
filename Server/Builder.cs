@@ -12,7 +12,12 @@ public sealed record BuildSettings(string? Reference, DateTime? Start, DateTime?
 // Title is the raid page name the bosses fought suggest and Fought what it lists (RaidEncounterView); the creator's own
 // title is never changed. Roster is who was on the raid (RaidRoster), so a raider starting a page for it is pointed here.
 public sealed record Manifest(string Reference, string Start, string End, bool ChosenWindow, int Aligned, bool Exportable,
-    string? FileName, int[] Timelines, int Fights, string Title, string Fought, string[] Roster);
+    string? FileName, int[] Timelines, int Fights, string Title, string Fought, string[] Roster)
+{
+    // segments.json is stored too: not for raids built before the segment picker, nor when the picker's data failed (the
+    // rest of the raid is still published; raid.js then leaves the picker hidden).
+    public bool Segments { get; init; }
+}
 
 public static class Builder
 {
@@ -26,12 +31,15 @@ public static class Builder
     public static string Timeline(int bins) => $"timeline-{bins}.json";
     // Fight 0 is the whole raid.
     public static string Fight(int number) => $"fight-{number}.json";
+    // The segment picker's bosses, pulls, trash and mobs (RaidSegments).
+    public const string Segments = "segments.json";
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
     // Merges the clips, in this order, exactly as the command-line Forge would (Raid.Build, then Raid.Export for the
-    // master log), and writes the view files into output.
-    public static Manifest Run(IReadOnlyList<string> clips, BuildSettings settings, string output, CancellationToken token = default)
+    // master log), and writes the view files into output. Skipped hears of an optional view that failed and was left out.
+    public static Manifest Run(IReadOnlyList<string> clips, BuildSettings settings, string output, CancellationToken token = default,
+        Action<string, Exception>? skipped = null)
     {
         var sources = LogReader.Discover(clips);
         if (sources.Count == 0) throw new RuleException("No logs to merge yet.");
@@ -76,9 +84,19 @@ public static class Builder
                 ViewJson.Default.FightDetail));
         }
         Write(Loot, JsonSerializer.Serialize(LootLedger.Build(raid).View(LootStored), LootViewJson.Default.LootView));
+        var segments = false;
+        try
+        {
+            Write(Segments, JsonSerializer.Serialize(RaidSegments.Build(view), SegmentJson.Default.SegmentView));
+            segments = true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            skipped?.Invoke(Segments, e);
+        }
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
-            encounters.Fought, RaidRoster.Of(raid));
+            encounters.Fought, RaidRoster.Of(raid)) { Segments = segments };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
     }

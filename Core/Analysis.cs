@@ -46,6 +46,9 @@ public sealed class Analysis
         var targets = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         DateTime begin = default, previous = default;
         int count = 0;
+        // A raid event that resets sends the raid away, so a period ends there however soon the raid fights again.
+        var resets = RaidResets.Times(raid);
+        var reset = 0;
         void ClosePeriod()
         {
             if (count != 0)
@@ -61,7 +64,9 @@ public sealed class Analysis
             if (item.PossibleLag) PossibleLag++;
             var e = item.Representative;
             if (!e.IsCombat) continue;
-            if ((item.Time - previous).TotalSeconds > 45) ClosePeriod();
+            var crossed = false;
+            for (; reset < resets.Length && resets[reset] < item.Time; reset++) crossed = true;
+            if ((item.Time - previous).TotalSeconds > 45 || crossed) ClosePeriod();
             if (count++ == 0) begin = item.Time;
             previous = item.Time;
             if (e.Kind == EventKind.Damage) targets[e.Target] = targets.GetValueOrDefault(e.Target) + e.Amount;
