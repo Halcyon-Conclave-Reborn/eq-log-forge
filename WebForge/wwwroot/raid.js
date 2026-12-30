@@ -72,6 +72,9 @@
         case 'segments':
           // Raids built before the segment picker have no segments.json; the picker then stays hidden.
           return manifest.segments ? get('segments.json') : null;
+        case 'breakdown':
+          // Raids built before the breakdowns have no breakdown-N.json; breakdown.js says so.
+          return manifest.breakdown ? get(`breakdown-${args.number}.json`) : null;
         default:
           // timelineDetail and whatDiffered need the engine; the views manage without them.
           throw new Error('Not available on a shared raid page.');

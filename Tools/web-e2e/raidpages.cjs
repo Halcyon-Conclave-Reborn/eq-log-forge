@@ -17,7 +17,8 @@
 //   raid list carry the name they suggest and what was fought, the creator's title stays, and raid.html's Encounters
 //   card lists the same bosses with no suggested name; clicking a boss whose span covers several stored fights picks
 //   one (its kill, else its last pull) and Fights shows it without an error; the segment picker's sums must add up from
-//   the stored segments.json, everything picked to the whole raid's (segments.cjs);
+//   the stored segments.json, everything picked to the whole raid's (segments.cjs), and every pick's player breakdowns,
+//   from the stored breakdown-N.json (which must equal the engine's), to the picker's rows (breakdown.cjs);
 // - re-filtered clips must hold no chat; a broken upload must be turned away and can be removed with the edit link;
 //   unlisted raids stay off the list;
 // - starting a raid takes the guild code (Server/local.settings.json's hash is of CODE); a wrong one is refused;
@@ -31,7 +32,7 @@
 // zip, Send it to a raid page, the offer on the raid page), which must make no request off its own site. Neither may
 // change the master log, and the hand-over is forgotten once sent. A clip zip dropped on the raid page must go to
 // "Add a zip I already made" without loading the engine.
-// Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, add-my-log/*.png.
+// Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, add-my-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -328,6 +329,7 @@ function native(reference, start, end, clips, folder) {
       got.fights = await call('fights');
       got['fight-0'] = await call('fight', { start: got.fights.start, end: got.fights.end });
       for (const f of got.fights.fights) got[`fight-${f.number}`] = await call('fight', { start: f.start, end: f.end });
+      for (const f of got.fights.fights) got[`breakdown-${f.number}`] = await call('breakdown', { number: f.number });
       got.loot = await call('loot', { settings: JSON.stringify({ everything: true }) });
       got.lootSettings = [];
       for (const s of lootSettings) got.lootSettings.push(await call('loot', { settings: JSON.stringify(s) }));
@@ -349,6 +351,14 @@ function native(reference, start, end, clips, folder) {
       const mine = await read(`${name}.json`);
       if (!same(mine, engine[name])) problem(`${name}.json differs from the engine's answer`);
       else r.compared.push(name);
+    }
+    // Each fight's player breakdown, and how big they are.
+    if (!manifest.breakdown) problem('the manifest doesn\'t say the breakdowns are stored');
+    r.breakdowns = { files: 0, bytes: 0, largest: 0 };
+    for (const f of engine.fights.fights) {
+      const raw = await read(`breakdown-${f.number}.json`, false);
+      if (!same(JSON.parse(raw.toString('utf8')), engine[`breakdown-${f.number}`])) problem(`breakdown-${f.number}.json differs from the engine's answer`);
+      Object.assign(r.breakdowns, { files: r.breakdowns.files + 1, bytes: r.breakdowns.bytes + raw.length, largest: Math.max(r.breakdowns.largest, raw.length) });
     }
     if (manifest.fights !== engine.fights.fights.length) problem(`the manifest lists ${manifest.fights} fights, the engine ${engine.fights.fights.length}`);
     // What the raid fought: the case's bosses, and the name they suggest kept beside the creator's title, never over it.

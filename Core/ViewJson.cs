@@ -16,6 +16,7 @@ namespace Forge;
 [JsonSerializable(typeof(FightDifferences))]
 [JsonSerializable(typeof(FightEvidence))]
 [JsonSerializable(typeof(RaidEncounterView))]
+[JsonSerializable(typeof(BreakdownFight))]
 public sealed partial class ViewJson : JsonSerializerContext;
 
 // The Loot view's JSON: times as 'yyyy-MM-dd HH:mm:ss' on the reference clock, like the rest of the page.
