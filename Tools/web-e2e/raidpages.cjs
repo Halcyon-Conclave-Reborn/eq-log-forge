@@ -158,15 +158,40 @@ function uploads(c, folder) {
   return sent;
 }
 
-// Lines a clip must never hold: tells, says, group/guild/raid/channel chat, auctions, out-of-character.
+// Lines a clip must never hold: tells, says, group/guild/raid/channel chat, auctions, out-of-character. A mob's say or
+// shout may stay: one whose speaker no player can be named (more than one word of letters), or a one-word speaker the
+// clip shows fighting a raider and never as a raider.
 const CHAT = / (tells you|tell you|says?|shouts?|auctions?|tells (the )?(group|guild|raid)|tells \w+:\d+|says out of character)[,:]? '/;
+const SAID = /^\[[^\]]+\] ([A-Za-z][A-Za-z0-9 '`-]*?) (says|shouts), ['"]/;
+const HIT = /^\[[^\]]+\] (.+?) (?:hits?|slash(?:es)?|bash(?:es)?|crush(?:es)?|punch(?:es)?|smash(?:es)?|backstabs?|bites?|claws?|cleaves?|gores?|kicks?|mauls?|pierces?|reaves?|rends?|shoots?|slams?|slices?|smites?|stabs?|stings?|strikes?|sweeps?|frenz(?:y|ies) on) (.+?) for \d+ points? of damage\./;
+const RAIDER = /^\[[^\]]+\] (?:--)?([A-Za-z]+) (?:has joined|joined|has left|is now the leader of your raid|rolled a|has looted|won the)|^\[[^\]]+\] Targeted \(Player\): ([A-Za-z]+)/;
 
 function chatIn(zip, folder) {
   fs.rmSync(folder, { recursive: true, force: true });
   execFileSync('pwsh', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${folder}'`]);
   const found = [];
   for (const name of fs.readdirSync(folder)) {
-    for (const line of fs.readFileSync(path.join(folder, name), 'utf8').split('\n')) if (CHAT.test(line)) found.push(line.slice(0, 27));
+    const lines = fs.readFileSync(path.join(folder, name), 'utf8').split('\n');
+    const raiders = new Set([name.split('_')[1].toLowerCase()]);
+    for (const line of lines) {
+      const m = RAIDER.exec(line);
+      if (m) raiders.add((m[1] ?? m[2]).toLowerCase());
+    }
+    const raider = (who) => raiders.has(who.toLowerCase()) || who.toLowerCase() === 'you';
+    const fought = new Set();
+    for (const line of lines) {
+      const m = HIT.exec(line);
+      if (m && raider(m[2])) fought.add(m[1].toLowerCase());
+      if (m && raider(m[1])) fought.add(m[2].toLowerCase());
+    }
+    const mob = (who) => /^[A-Za-z]+$/.test(who)
+      ? fought.has(who.toLowerCase()) && !raider(who)
+      : !who.split(/[^A-Za-z]+/).some((word) => raiders.has(word.toLowerCase()));
+    for (const line of lines) {
+      if (!CHAT.test(line)) continue;
+      const said = SAID.exec(line);
+      if (!said || !mob(said[1])) found.push(line.slice(0, 27));
+    }
   }
   return found;
 }

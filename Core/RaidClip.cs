@@ -44,9 +44,10 @@ public sealed class ClipPart
 // a loot line: rolls and their results, looted items, hand-outs, /random results, master looter changes and
 // "has been defeated by a group of hardy adventurers" announcements, your own shared task being assigned, timed,
 // ended or left (later expansions' raids are shared tasks), or a raid event's reset message (RaidResets), each matched
-// as the game's whole sentence.
-// Tells, says, /em emotes (which the game starts with ":"), guild, group, raid and channel chat are never copied.
-// Kept lines are byte-for-byte the original text.
+// as the game's whole sentence. It also keeps the game's own ability, interrupt, unconscious and taunt messages, and
+// what a mob says, shouts or emotes when MobSpeech is sure the speaker is a mob in this span of the log.
+// Tells, players' says and shouts, /em emotes (which the game starts with ":"), guild, group, raid and channel chat are
+// never copied. Kept lines are byte-for-byte the original text.
 public static class RaidClip
 {
     public static readonly TimeSpan Lead = TimeSpan.FromMinutes(10);
@@ -75,47 +76,65 @@ public static class RaidClip
     }
 
     // Lines from `from` through `to`, after the last zone entered before them. Combat counts between start and end.
+    // Mob speech (MobSpeech) is decided once every line in that span has been seen, so kept lines wait until then.
     private static ClipPart Copy(LogSource source, DateTime start, DateTime end, DateTime from, DateTime to, string entry,
         CancellationToken token, ClipBudget? budget = null)
     {
-        int kept = 0, scanned = 0, combat = 0;
-        DateTime first = default, last = default;
+        int scanned = 0, combat = 0;
+        var lines = new List<(int Number, DateTime Time, string Line)>();
+        var said = new List<(int Number, DateTime Time, string Line, string Action)>();
+        var speakers = new MobSpeech(source.Character);
+        // The last zone entered before the raid tells the parser where the raid began.
+        string? zone = null, loading = null;
+        LogReader.ScanLines(source, token, (time, number, line, action) =>
+        {
+            if (time < from)
+            {
+                if (action.StartsWith("You have entered ", StringComparison.Ordinal) &&
+                    EqParser.Parse(time, number, source.Character, action.ToString()) is { Kind: EventKind.Zone })
+                    (zone, loading) = (line.ToString(), null);
+                else if (action.Equals("LOADING, PLEASE WAIT...", StringComparison.OrdinalIgnoreCase))
+                    loading = line.ToString();
+                return;
+            }
+            if (time > to) return;
+            scanned++;
+            var text = action.ToString();
+            var parsed = EqParser.Parse(time, number, source.Character, text);
+            speakers.See(text, parsed);
+            if (parsed == null && !SessionFinder.IsRaidNotice(action, source.Character))
+            {
+                if (MobSpeech.MaybeSpeech(text)) said.Add((number, time, line.ToString(), text));
+                return;
+            }
+            if (parsed is { IsCombat: true } && time >= start && time <= end) combat++;
+            budget?.Keep(line.Length + 2);
+            lines.Add((number, time, line.ToString()));
+        }, read: budget == null ? null : budget.Read);
+
+        speakers.Finish();
+        foreach (var (number, time, line, action) in said)
+            if (EqParser.Parse(time, number, source.Character, action, speakers) is { Kind: EventKind.Speech })
+            {
+                budget?.Keep(line.Length + 2);
+                lines.Add((number, time, line));
+            }
+        if (said.Count > 0) lines.Sort((a, b) => a.Number.CompareTo(b.Number));
+
         using var buffer = new MemoryStream();
         using (var writer = new StreamWriter(buffer, LogReader.LegacyEncoding, leaveOpen: true) { NewLine = "\r\n" })
         {
-            // The last zone entered before the raid tells the parser where the raid began.
-            string? zone = null, loading = null;
-            LogReader.ScanLines(source, token, (time, number, line, action) =>
+            if (lines.Count > 0)
             {
-                if (time < from)
-                {
-                    if (action.StartsWith("You have entered ", StringComparison.Ordinal) &&
-                        EqParser.Parse(time, number, source.Character, action.ToString()) is { Kind: EventKind.Zone })
-                        (zone, loading) = (line.ToString(), null);
-                    else if (action.Equals("LOADING, PLEASE WAIT...", StringComparison.OrdinalIgnoreCase))
-                        loading = line.ToString();
-                    return;
-                }
-                if (time > to) return;
-                scanned++;
-                var parsed = EqParser.Parse(time, number, source.Character, action.ToString());
-                if (parsed == null && !SessionFinder.IsRaidNotice(action, source.Character)) return;
-                if (parsed is { IsCombat: true } && time >= start && time <= end) combat++;
-                if (kept == 0)
-                {
-                    if (zone != null) budget?.Keep(zone.Length + 2);
-                    if (loading != null) budget?.Keep(loading.Length + 2);
-                    if (zone != null) writer.WriteLine(zone);
-                    if (loading != null) writer.WriteLine(loading);
-                    first = time;
-                }
-                budget?.Keep(line.Length + 2);
-                writer.WriteLine(line);
-                kept++;
-                last = time;
-            }, read: budget == null ? null : budget.Read);
+                if (zone != null) budget?.Keep(zone.Length + 2);
+                if (loading != null) budget?.Keep(loading.Length + 2);
+                if (zone != null) writer.WriteLine(zone);
+                if (loading != null) writer.WriteLine(loading);
+            }
+            foreach (var kept in lines) writer.WriteLine(kept.Line);
         }
-        return new(source, start == DateTime.MinValue ? first : start, entry, buffer.ToArray(), kept, scanned, combat, first, last);
+        DateTime first = lines.Count > 0 ? lines[0].Time : default, last = lines.Count > 0 ? lines[^1].Time : default;
+        return new(source, start == DateTime.MinValue ? first : start, entry, buffer.ToArray(), lines.Count, scanned, combat, first, last);
     }
 
     // One archive with a file per character. Several characters share it when one person boxes them in the same raid.

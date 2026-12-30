@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Forge;
 
-public static class EqParser
+public static partial class EqParser
 {
     private static readonly Dictionary<string, EventKind> ObserverMessages = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -115,6 +115,10 @@ public static class EqParser
         (Rule($@"You have received a replay timer for {TaskName}: [0-9dhms:]{{1,40}} remaining\."), "timer")
     ];
 
+    // With the speakers of the log's window, also a mob's say, shout or emote (MobSpeech).
+    public static Observation? Parse(DateTime time, int line, string character, string action, MobSpeech? speakers) =>
+        Parse(time, line, character, action) ?? speakers?.Read(time, line, character, action);
+
     public static Observation? Parse(DateTime time, int line, string character, string action)
     {
         if (action.Length is 0 or > 512) return null;
@@ -132,6 +136,7 @@ public static class EqParser
             action.StartsWith("Returning to Bind", StringComparison.OrdinalIgnoreCase)) &&
             ObserverMessages.TryGetValue(action.TrimEnd('.', '!'), out var signal) && Character.IsMatch(character))
             return new(time, line, signal, character, "", 0, signal.ToString(), action);
+        if (Message(time, line, character, action) is { } message) return message;
 
         bool Has(string fragment) => action.Contains(fragment, StringComparison.OrdinalIgnoreCase);
         var rule = Has("'My leader is ") ? PetLeader :
