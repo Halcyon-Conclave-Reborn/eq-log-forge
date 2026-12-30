@@ -95,7 +95,9 @@ public static class EqParser
     private static readonly Regex Grabbed = Rule($@"{Who} grabbed {Copies} {Item} from {Place}\.");
     private static readonly Regex MagicDie = Rule($@"\*\*A Magic Die is rolled by {Who}\. It could have been any number from " +
         @"(?<low>[0-9]{1,7}) to (?<high>[0-9]{1,7}), but this time it turned up a (?<roll>[0-9]{1,7})\.");
-    private static readonly Regex Defeated = Rule(@"(?<source>[^\s:][^\r\n!]{0,95}?) has been defeated by a group of hardy adventurers! " +
+    // The announced name can't hold ":", so a guild MOTD ("GUILD MOTD: Bob - ...", typed text with no quotes) that ends with
+    // this sentence never passes.
+    private static readonly Regex Defeated = Rule(@"(?<source>[^\s:][^\r\n!:]{0,95}?) has been defeated by a group of hardy adventurers! " +
         "Please join us in congratulating (?<player>[a-z]{1,24}) along with everyone else who participated in this achievement!");
     private static readonly Regex MasterLooter = Rule($@"{Who} (?:(?<end>is|are) no longer|has been|have been) delegated Raid Master Looter\. ?");
 

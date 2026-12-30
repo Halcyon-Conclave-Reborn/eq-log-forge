@@ -130,4 +130,16 @@ public class LogReaderTests
         Assert.ThrowsExactly<OperationCanceledException>(() =>
             LogReader.Read(source, Start, Start, new CancellationToken(canceled: true)));
     }
+
+    [TestMethod]
+    public void SpanIsTheEarliestAndLatestStampEvenOutOfOrder()
+    {
+        var path = Path.Combine(folder, "excerpt.txt");
+        File.WriteAllLines(path,
+            ["[Mon Jan 05 12:00:05 2026] " + Hit, Stamp + Hit, "not a log line", "[Mon Jan 05 12:00:03 2026] " + Hit]);
+        var source = new LogSource(path, null, "", "");
+        Assert.AreEqual(new FileSpan(Start, Start.AddSeconds(5)), LogReader.Span(source));
+        File.WriteAllText(path, "no stamps");
+        Assert.IsNull(LogReader.Span(source));
+    }
 }

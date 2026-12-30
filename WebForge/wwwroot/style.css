@@ -449,6 +449,32 @@ button.item:hover:not(:disabled) { color: var(--teal); text-decoration: underlin
 
 body.busy .loot-settings input, body.busy .loot button, body.busy .loot input { pointer-events: none; opacity: 0.6; }
 
+/* send */
+.paths { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 18px 0; }
+.path-choice {
+  display: grid; gap: 4px; align-content: start; padding: 16px 20px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: linear-gradient(180deg, var(--card) 0%, var(--bg-2) 100%);
+  color: var(--text); text-decoration: none; transition: border-color 0.15s, box-shadow 0.15s;
+}
+.path-choice:hover { border-color: var(--teal); }
+.path-choice .title { font-weight: 600; font-size: 1.1rem; color: var(--gold-2); }
+.path-choice .detail { color: var(--muted); font-size: 0.92rem; }
+.path-choice.chosen { border-color: var(--gold); box-shadow: inset 0 3px 0 var(--gold); }
+
+#send-view .reuse { border-style: dashed; }
+#send-view .identity input { width: 12rem; }
+#send-view.busy button:not(#send-cancel), #send-view.busy input { pointer-events: none; opacity: 0.6; }
+
+.left-out { list-style: none; margin: 10px 0 4px; padding: 0; display: grid; gap: 6px; }
+.left-out li { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card-2); }
+.left-out li.unticked, .left-out li.changed, .left-out li.unreadable { border-color: var(--gold); }
+.left-out .detail { color: var(--muted); font-size: 0.88rem; overflow-wrap: anywhere; }
+.left-out p { margin: 2px 0 0; font-size: 0.92rem; }
+
+@media (max-width: 600px) {
+  .paths { grid-template-columns: 1fr; }
+}
+
 /* raid pages (raids.html, raid.html) */
 a.button {
   display: inline-block; font: inherit; text-decoration: none; color: var(--text); background: var(--card-2);
@@ -457,7 +483,7 @@ a.button {
 a.button.primary { background: linear-gradient(180deg, var(--gold-2), var(--gold)); color: #1b1408; border-color: transparent; font-weight: 600; }
 a.button:hover { filter: brightness(1.07); }
 a.button[hidden] { display: none; }
-.hero a { flex: none; line-height: 0; }
+.hero > a { flex: none; line-height: 0; }
 .raid-form { display: grid; gap: 12px; }
 .raid-form .field input[type="text"] { width: 100%; max-width: 32rem; }
 .raid-form .window { margin: 0; }

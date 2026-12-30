@@ -31,6 +31,8 @@ public sealed class RaidClipTests
             Line(7, "Fennix says, 'My leader is Aria.'"),
             Line(9, "You have entered Plane of Fear."),
             Line(10, "Returning to Bind Location. Please wait..."),
+            Line(299, "A fiery chest has been defeated by a group of hardy adventurers! Please join us in congratulating Bob " +
+                "along with everyone else who participated in this achievement!"),
             Line(300, "Bob rolled a 812 on Ring of the Bat."),
             Line(301, "Bob won the need roll on 1 item(s): Ring of the Bat with a roll of 812."),
             Line(302, "--You have looted a Ring of the Bat from an ornate chest .--"),
@@ -59,6 +61,8 @@ public sealed class RaidClipTests
             Line(1, "Bob tells the raid, 'Al rolled a 5 on secret twelve.'"),
             Line(1, ":~ Bob secret thirteen has been defeated by a group of hardy adventurers! Please join us in congratulating " +
                 "Bob along with everyone else who participated in this achievement!"),
+            Line(1, "GUILD MOTD: Bob - secret fourteen has been defeated by a group of hardy adventurers! Please join us in " +
+                "congratulating Bob along with everyone else who participated in this achievement!"),
             Line(2000, "You hit a giant for 999 points of damage.")
         ];
         var path = Path.Combine(folder, "eqlog_Aria_teek.txt");
@@ -109,6 +113,22 @@ public sealed class RaidClipTests
         var shared = LogReader.Discover([clip.Path]);
         CollectionAssert.AreEqual(new[] { ("Aria", "teek"), ("Borin", "teek") }, shared.Select(s => (s.Character, s.Server)).ToArray());
         Assert.AreEqual(2, Raid.Build(shared, "Aria", Start, Start.AddMinutes(1)).Observers);
+    }
+
+    [TestMethod]
+    public void TheSamePartsAlwaysGiveTheSameArchive()
+    {
+        var path = Path.Combine(folder, "eqlog_Aria_teek.txt");
+        File.WriteAllLines(path, [Line(0, "You have joined the raid."), Line(38, "You hit a giant for 505 points of damage.")]);
+        var part = RaidClip.Collect(LogReader.Discover([path]).Single(), Start, Start.AddMinutes(1));
+
+        var first = RaidClip.Save([part], folder);
+        var second = RaidClip.Save([part], folder);
+
+        CollectionAssert.AreEqual(File.ReadAllBytes(first.Path), File.ReadAllBytes(second.Path));
+        using var zip = ZipFile.OpenRead(first.Path);
+        var entry = zip.Entries.Single();
+        Assert.AreEqual((Start.AddSeconds(38), 0), (entry.LastWriteTime.DateTime, entry.ExternalAttributes));
     }
 
     [TestMethod]

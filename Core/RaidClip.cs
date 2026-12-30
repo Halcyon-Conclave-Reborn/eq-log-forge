@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 
 namespace Forge;
@@ -112,6 +113,8 @@ public static class RaidClip
     }
 
     // One archive with a file per character. Several characters share it when one person boxes them in the same raid.
+    // The same parts give the same bytes wherever it runs, in the Windows clipper or in a browser: each file is dated
+    // by its last line, has no attributes and is marked as made on Windows.
     public static ClipResult Save(IReadOnlyList<ClipPart> parts, string folder)
     {
         if (parts.Count == 0) throw new ArgumentException("Nothing to save.");
@@ -133,9 +136,13 @@ public static class RaidClip
             using (var zip = new ZipArchive(File.Open(temp, FileMode.CreateNew, FileAccess.Write), ZipArchiveMode.Create))
                 foreach (var part in parts)
                 {
-                    using var entry = zip.CreateEntry(part.Entry, CompressionLevel.SmallestSize).Open();
-                    entry.Write(part.Text);
+                    var entry = zip.CreateEntry(part.Entry, CompressionLevel.SmallestSize);
+                    entry.LastWriteTime = new(DateTime.SpecifyKind(part.Last, DateTimeKind.Unspecified), TimeSpan.Zero);
+                    entry.ExternalAttributes = 0;
+                    using var stream = entry.Open();
+                    stream.Write(part.Text);
                 }
+            MadeOnWindows(temp);
             File.Move(temp, path);
         }
         finally
@@ -143,5 +150,32 @@ public static class RaidClip
             File.Delete(temp);
         }
         return new(path, parts);
+    }
+
+    // .NET marks each file in an archive with the system it ran on: 0 (Windows) in the clipper, 3 (Unix) in a browser.
+    // Windows' mark goes everywhere, so files with no attributes read as ordinary files on any system.
+    private static void MadeOnWindows(string path)
+    {
+        using var file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
+        Span<byte> end = stackalloc byte[22];
+        file.Seek(-end.Length, SeekOrigin.End);
+        file.ReadExactly(end);
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(end[10..]);
+        var size = BinaryPrimitives.ReadUInt32LittleEndian(end[12..]);
+        var offset = BinaryPrimitives.ReadUInt32LittleEndian(end[16..]);
+        if (BinaryPrimitives.ReadUInt32LittleEndian(end) != 0x06054b50 || offset == uint.MaxValue)
+            throw new InvalidDataException("The archive just written has no end record.");
+        var directory = new byte[size];
+        file.Position = offset;
+        file.ReadExactly(directory);
+        for (int at = 0, i = 0; i < count; i++)
+        {
+            directory[at + 5] = 0;
+            at += 46 + BinaryPrimitives.ReadUInt16LittleEndian(directory.AsSpan(at + 28)) +
+                BinaryPrimitives.ReadUInt16LittleEndian(directory.AsSpan(at + 30)) +
+                BinaryPrimitives.ReadUInt16LittleEndian(directory.AsSpan(at + 32));
+        }
+        file.Position = offset;
+        file.Write(directory);
     }
 }

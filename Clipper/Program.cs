@@ -180,10 +180,8 @@ int Pick(string prompt, int count)
 // Other characters on this computer, same server, with combat during the chosen raid: usually boxed characters.
 List<ClipPart> Boxed(List<LogSource> logs, LogSource main, LogSession session)
 {
-    var candidates = logs.Where(other => !other.NeedsIdentity &&
-        !other.Character.Equals(main.Character, StringComparison.OrdinalIgnoreCase) &&
-        other.Server.Equals(main.Server, StringComparison.OrdinalIgnoreCase) &&
-        File.GetLastWriteTime(other.Path) >= session.Start - RaidClip.Lead).ToList();
+    var candidates = logs.Where(other =>
+        BoxedLogs.Screen(other, main, session.Start, File.GetLastWriteTime(other.Path)) is null).ToList();
     if (candidates.Count == 0) return [];
     Console.Write($"Checking {candidates.Count} other character {(candidates.Count == 1 ? "log" : "logs")} for the same raid...");
     List<ClipPart> found = [];
@@ -191,10 +189,10 @@ List<ClipPart> Boxed(List<LogSource> logs, LogSource main, LogSession session)
         foreach (var other in candidates)
         {
             var part = RaidClip.Collect(other, session.Start, session.End, stop.Token);
-            if (part.Combat >= 10) found.Add(part);
+            if (BoxedLogs.Judge(part) == BoxedVerdict.Boxed) found.Add(part);
         }
     Console.WriteLine(" done");
-    return found.GroupBy(p => p.Source.Character, StringComparer.OrdinalIgnoreCase).Select(g => g.MaxBy(p => p.Kept)!).ToList();
+    return BoxedLogs.Best(found);
 }
 
 List<ClipPart> Choose(List<ClipPart> boxed)

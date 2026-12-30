@@ -1,6 +1,7 @@
 // Runs the Forge engine (.NET, ForgeWeb.Bridge) off the page's thread so the page stays responsive while it works.
 // Chosen files are mounted read-only with WORKERFS: .NET reads them in place, so big logs aren't copied into memory.
 import { dotnet } from './_framework/dotnet.js';
+import sendCommands from './send-worker.js';
 
 let bridge = null;
 let FS = null;
@@ -77,12 +78,14 @@ const commands = {
   lootHolders: ({ query }) => JSON.parse(bridge.LootHolders(query)),
   lootScan: ({ reference }) => JSON.parse(bridge.LootScan(reference))
 };
+Object.assign(commands, sendCommands(() => ({ bridge, FS }), { mount, unmount, folders }));
 
 self.onmessage = ({ data: { id, command, ...args } }) => {
   try {
     if (!bridge) throw new Error('The merge engine did not start.');
     const result = commands[command](args);
-    self.postMessage({ id, result }, result instanceof Uint8Array ? [result.buffer] : []);
+    const bytes = result instanceof Uint8Array ? result : result?.bytes instanceof Uint8Array ? result.bytes : null;
+    self.postMessage({ id, result }, bytes ? [bytes.buffer] : []);
   } catch (error) {
     self.postMessage({ id, error: String(error?.message ?? error) });
   }

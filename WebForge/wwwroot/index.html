@@ -7,7 +7,7 @@
        The merge engine runs in worker.js, which only loads the engine's own files from this site. -->
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
-  <meta name="description" content="Merge several raiders' EverQuest logs into one master log for EQLogParser, in your browser.">
+  <meta name="description" content="Send your EverQuest raid log, or merge several raiders' logs into one master log for EQLogParser, in your browser.">
   <title>EQ Log Forge</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
@@ -15,19 +15,37 @@
   <script src="fights.js" defer></script>
   <script src="app.js" defer></script>
   <script src="loot.js" defer></script>
+  <script src="send.js" defer></script>
 </head>
 <body>
   <header class="hero">
     <img src="favicon.svg" alt="" class="logo" width="56" height="56">
     <div>
       <h1>EQ Log Forge</h1>
-      <p>Merge several raiders' logs into one master log for EQLogParser, so hits your log missed still count.
-        It all runs in your browser: logs are read on your computer and never uploaded.</p>
-      <p>Or <a href="raids.html">share a raid page</a>: each raider sends a clip there and everyone gets the merged log.</p>
+      <p>Raiders send a small zip of their raid log, and whoever runs the parse merges them into one master log for
+        EQLogParser, so hits one log missed still count. It all runs in your browser: logs are read on your computer
+        and never uploaded.</p>
+      <p>Or <a href="raids.html">share a raid page</a>: each raider uploads a clip there, and everyone gets the merged log.</p>
     </div>
   </header>
 
   <main>
+    <nav class="paths" aria-label="What do you want to do?">
+      <a href="#send" id="path-send" class="path-choice">
+        <span class="title">Send my raid log</span>
+        <span class="detail">For raiders: save one raid from your log as a small zip for whoever runs the parse.
+          Chat stays on your computer.</span>
+      </a>
+      <a href="#merge" id="path-merge" class="path-choice chosen" aria-current="page">
+        <span class="title">Merge logs</span>
+        <span class="detail">For whoever runs the parse: merge the raiders' zips and logs into one master log for
+          EQLogParser.</span>
+      </a>
+    </nav>
+
+    <div id="send-view" hidden></div>
+
+    <div id="merge-view">
     <p id="engine" class="notice">Starting the merge engine…</p>
 
     <section class="card" id="step-logs">
@@ -40,8 +58,8 @@
         <input type="file" id="pick-folder" webkitdirectory hidden>
       </div>
       <div id="drop" class="drop" tabindex="-1">…or drop logs, zips or a folder here</div>
-      <p class="hint">Add the zips raiders made with <a href="https://halcyon-conclave-reborn.github.io/eq-log-clipper/">EQ Log
-        Clipper</a>, your own log, or whole logs. A folder adds the logs directly inside it. Renamed files are fine:
+      <p class="hint">Add the zips raiders made with <a href="#send">Send my raid log</a> (or the older EQ Log
+        Clipper), your own log, or whole logs. A folder adds the logs directly inside it. Renamed files are fine:
         you'll be asked whose log each one is. Logs can come from different time zones.</p>
       <ul id="sources" class="sources"></ul>
     </section>
@@ -130,6 +148,7 @@
           more need rolls than your limit. Trash corpses stay hidden unless you ask for everything.</li>
       </ul>
     </section>
+    </div>
   </main>
 
   <footer>

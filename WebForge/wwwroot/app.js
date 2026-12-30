@@ -512,6 +512,10 @@
 
   // ---------- Start ----------
 
+  // send.js hands a zip it saved to the merge.
+  window.ForgeViews = window.ForgeViews || {};
+  window.ForgeViews.merge = { add: (files) => busy(() => addFiles(files)) };
+
   function init() {
     if (!window.Worker || !window.WebAssembly) {
       $('engine').textContent = "This browser can't run the merge engine. Use a current Edge, Chrome or Firefox.";
@@ -570,7 +574,7 @@
     document.addEventListener('drop', (event) => {
       event.preventDefault();
       drop.classList.remove('over');
-      if (depth > 0) return;
+      if (depth > 0 || document.body.dataset.path === 'send') return;
       // The dropped items are only readable during this event, so take their entries now.
       const entries = [...event.dataTransfer.items].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
       const loose = entries.length ? [] : [...event.dataTransfer.files];
