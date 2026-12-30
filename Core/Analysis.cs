@@ -13,6 +13,9 @@ public sealed record Period(DateTime Start, DateTime End, string Target, int Eve
 
 public sealed class Analysis
 {
+    // A period's Target when nothing in it took damage.
+    public const string NoTarget = "Activity";
+
     public Raid Raid { get; }
     public string[] Names { get; }
     public TimelineIndex Timeline { get; }
@@ -46,7 +49,7 @@ public sealed class Analysis
         void ClosePeriod()
         {
             if (count != 0)
-                periods.Add(new(begin, previous, targets.Count > 0 ? targets.MaxBy(t => t.Value).Key : "Activity", count));
+                periods.Add(new(begin, previous, targets.Count > 0 ? targets.MaxBy(t => t.Value).Key : NoTarget, count));
             count = 0;
             targets.Clear();
         }

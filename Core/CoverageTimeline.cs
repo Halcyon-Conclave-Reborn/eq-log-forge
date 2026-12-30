@@ -122,7 +122,7 @@ public sealed record CoverageTimeline(string Reference, string Start, string End
             status.Recovery is { } recovery ? offset(recovery) : null, status.Evidence, status.Seen, status.Missed, zone);
     }
 
-    private static string? ZoneName(string text) =>
+    internal static string? ZoneName(string text) =>
         text.StartsWith(Entered, StringComparison.OrdinalIgnoreCase) ? text[Entered.Length..].TrimEnd('.') : null;
 
     private static string Stamp(DateTime time) => time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);

@@ -386,7 +386,7 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
     private static List<LootRoll> Ranked(IEnumerable<LootRoll> rolls) => rolls.OrderByDescending(r => r.Value).ToList();
 
     // A named NPC, not "a dragon", "an ogre" or someone's pet.
-    private static bool Named(string name) =>
+    internal static bool Named(string name) =>
         name.Length > 0 && char.IsUpper(name[0]) && !name.Contains('`') && !name.Contains("'s ", StringComparison.Ordinal) &&
         !name.StartsWith("a ", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("an ", StringComparison.OrdinalIgnoreCase);
 
