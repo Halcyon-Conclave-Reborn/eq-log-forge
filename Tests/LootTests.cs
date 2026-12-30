@@ -1,0 +1,172 @@
+using Forge;
+
+namespace Forge.Tests;
+
+[TestClass]
+public sealed class LootTests
+{
+    private static readonly DateTime Zero = new(2026, 1, 1);
+    private const string NoOne = "No one was interested in the 1 item(s): {0}. These items can be randomed again or will be " +
+        "available to everyone after the corpse unlocks.";
+
+    private static string Die(string who, int roll) =>
+        $"**A Magic Die is rolled by {who}. It could have been any number from 0 to 100, but this time it turned up a {roll}.";
+
+    private static string Defeated(string name, string who) =>
+        $"{name} has been defeated by a group of hardy adventurers! Please join us in congratulating {who} along with " +
+        "everyone else who participated in this achievement!";
+
+    private static LootLedger Build(DateTime start, params (int Second, string Action)[] rows) =>
+        LootLedger.Build("Aria", start, start.AddHours(1), rows.OrderBy(r => r.Second).Select(r =>
+        {
+            var e = EqParser.Parse(start.AddSeconds(r.Second), 0, "Aria", r.Action)!;
+            return new UnionEvent(e.Time, [new("Aria", e)], false);
+        }));
+
+    [TestMethod]
+    public void ChestLootShowsRollsHandOutsAndWhoWonTooMuch()
+    {
+        var ledger = Build(Zero,
+            (0, "Bob rolled a 500 on Ring."), (0, "Cal rolled a 900 on Ring."), (1, "Dee rolled a 3 on ."),
+            (1, "Cal won the need roll on 1 item(s): Ring with a roll of 900."),
+            (2, "--Cal has looted a Ring from an ornate chest .--"),
+            (10, "Dee won the greed roll on 2 item(s): Silk with a roll of 40."),
+            (11, "--Dee has looted a Silk from an ornate chest .--"), (12, "--Dee has looted a Silk from an ornate chest .--"),
+            // Another log's looted line can land before the hand-out it completes.
+            (20, "--Eve has looted a Brass Key from an ornate chest .--"), (22, "A Brass Key was given to Eve."),
+            (30, string.Format(NoOne, "Spider Silk")), (40, "--Bob has looted a Spider Silk from an ornate chest .--"),
+            (50, Die("Bob", 40)), (51, Die("Cal", 90)), (60, "A Gem was given to Cal."),
+            (65, "--Cal has looted a Gem from an ornate chest .--"),
+            (70, "Cal won the need roll on 1 item(s): Cloak with a roll of 50."),
+            (71, "--Cal has looted a Cloak from an ornate chest .--"),
+            (100, "--Bob has looted a Rat Tail from a rat's corpse.--"));
+
+        Assert.AreEqual(2, ledger.Groups.Count);
+        var chest = ledger.Groups[0];
+        Assert.AreEqual(("An ornate chest", LootPlace.Chest, true), (chest.Title, chest.Place, chest.Wanted));
+        Assert.AreEqual((LootPlace.Corpse, false), (ledger.Groups[1].Place, ledger.Groups[1].Wanted));
+        var items = chest.Items.ToDictionary(i => i.Item);
+        Assert.AreEqual(6, items.Count);
+        var ring = items["Ring"];
+        Assert.AreEqual(("Cal", LootMethod.Need, 900, 1), (ring.Player, ring.Method, ring.Roll, ring.LootedCount));
+        CollectionAssert.AreEqual(new LootRoll[] { new("Cal", 900), new("Bob", 500), new("Dee", 3) }, ring.Rolls.ToArray());
+        Assert.AreEqual(("Dee", LootMethod.Greed, 2, 2), (items["Silk"].Player, items["Silk"].Method, items["Silk"].Count,
+            items["Silk"].LootedCount));
+        Assert.AreEqual(("Eve", LootMethod.Given, 1), (items["Brass Key"].Player, items["Brass Key"].Method, items["Brass Key"].LootedCount));
+        // No one rolled, then Bob took it: one item, not an unclaimed one and a looted one.
+        Assert.AreEqual(("Bob", LootMethod.Looted), (items["Spider Silk"].Player, items["Spider Silk"].Method));
+        var gem = items["Gem"];
+        Assert.AreEqual(("Cal", LootMethod.Random, 90, "0-100"), (gem.Player, gem.Method, gem.Roll, gem.Range));
+        CollectionAssert.AreEqual(new LootRoll[] { new("Cal", 90), new("Bob", 40) }, gem.Rolls.ToArray());
+
+        var view = ledger.View(new(1, ["spider*"]));
+        Assert.AreEqual((1, 1, 1, 1), (view.Groups.Count, view.HiddenGroups, view.HiddenItems, view.IgnoredItems));
+        Assert.IsFalse(view.Groups[0].Items.Any(i => i.Item == "Spider Silk"));
+        CollectionAssert.AreEqual(new LootPlayer[]
+        {
+            new("Cal", 2, 0, 1, 0, 0, 3, true),
+            new("Dee", 0, 1, 0, 0, 0, 2, false),
+            new("Eve", 0, 0, 0, 1, 0, 1, false)
+        }, view.Players.ToArray());
+
+        // Everything shows trash and ignored items, marks the ignored ones and still leaves them out of the counts.
+        var all = ledger.View(new(1, ["spider*"], true));
+        Assert.AreEqual((2, 0, 1), (all.Groups.Count, all.HiddenGroups, all.IgnoredItems));
+        CollectionAssert.AreEqual(new[] { items["Spider Silk"].Id }, all.Ignored.ToArray());
+        Assert.AreEqual(new LootPlayer("Bob", 0, 0, 0, 0, 1, 1, false), all.Players.Single(p => p.Player == "Bob"));
+    }
+
+    [TestMethod]
+    public void AnnouncementsNameTheBossOnlyForThisRaid()
+    {
+        var ledger = Build(Zero,
+            (0, Defeated("Lord Bat", "Bob")), (0, Defeated("Queen Moth", "Zed")),
+            (5, "--Bob has looted a Fang from Lord Bat's corpse.--"), (10, "--Cal has looted a Wing from Queen Moth's corpse.--"),
+            (100, Defeated("Lord Wolf", "Cal")), (200, "--Bob has looted a Pelt from an ornate chest .--"));
+        CollectionAssert.AreEqual(new[]
+        {
+            ("Lord Bat", LootPlace.Boss, true),
+            ("Queen Moth's corpse", LootPlace.Corpse, false),
+            ("Lord Wolf · An ornate chest", LootPlace.Chest, true)
+        }, ledger.Groups.Select(g => (g.Title, g.Place, g.Wanted)).ToArray());
+    }
+
+    [TestMethod]
+    public void AChestTakesTheNameOfTheBossKilledBeforeIt()
+    {
+        var ledger = Build(Zero,
+            (0, "Aria slashes Lady Moth for 2000 points of damage."), (1, "Lady Moth was slain by Aria!"),
+            (10, "Aria slashes a spider for 5000000 points of damage."), (11, "A spider was slain by Aria!"),
+            (20, "Lord Spider bites Bob for 90000 points of damage."), (21, "Bob has been slain by Lord Spider!"),
+            (30, "Aria slashes Lord Spider for 900000 points of damage."), (40, "Lord Spider was slain by Aria!"),
+            (100, Defeated("An ornate chest", "Bob")),
+            (120, "--Bob has looted a Fang from an ornate chest .--"),
+            // Offered again after no one wanted it, then handed out: one item.
+            (125, string.Format(NoOne, "Silk")), (140, string.Format(NoOne, "Silk")), (150, "A Silk was given to Cal."),
+            // Nothing was killed between the first chest and this one.
+            (2500, "--Bob has looted a Pelt from an ornate chest .--"));
+        CollectionAssert.AreEqual(new[] { ("Lord Spider · An ornate chest", "Lord Spider"), ("An ornate chest", null) },
+            ledger.Groups.Select(g => (g.Title, g.Boss)).ToArray());
+        CollectionAssert.AreEqual(new[] { ("Fang", "Bob", LootMethod.Looted), ("Silk", "Cal", LootMethod.Given) },
+            ledger.Groups[0].Items.Select(i => (i.Item, i.Player, i.Method)).ToArray());
+    }
+
+    [TestMethod]
+    public void WhoHasAnItemFollowsHandOutsAcrossRaidsAndTransfers()
+    {
+        (int, string)[] first =
+        [
+            (20, "--Eve has looted a Brass Key from an ornate chest .--"), (22, "A Brass Key was given to Eve."),
+            (30, "Bob grabbed a Silver Key from an ornate chest ."), (31, "--Bob has looted a Silver Key from an ornate chest .--"),
+            (40, "Cal won the need roll on 1 item(s): Keystone Ring with a roll of 50.")
+        ];
+        var early = Build(Zero, first);
+        var late = Build(Zero.AddDays(7), (0, "A Brass Key was given to Dee."), (2, "--Dee has looted a Brass Key from an ornate chest .--"));
+        // Rebuilding a raid keeps its ids, so stored corrections still point at the right item.
+        CollectionAssert.AreEqual(early.Awards.Select(a => a.Id).ToArray(), Build(Zero, first).Awards.Select(a => a.Id).ToArray());
+
+        CollectionAssert.AreEqual(new[] { ("Brass Key", "Eve"), ("Brass Key", "Dee"), ("Keystone Ring", "Cal"), ("Silver Key", "Bob") },
+            LootLedger.Holders([early, late, early], "key").Select(h => (h.Item, h.Player)).ToArray());
+        Assert.AreEqual(3, LootLedger.Holders([early, late], "* key").Count);
+
+        var key = early.Awards.Single(a => a.Player == "Eve");
+        var move = new LootAward("move-1", Zero.AddDays(1), key.Item, 1, "Fay", LootMethod.Transfer)
+        {
+            TransferOf = key.Id, From = "Eve", Note = "Eve left the guild"
+        };
+        var holder = LootLedger.Holders([early], "brass key", [move]).Single();
+        Assert.AreEqual(("Fay", LootMethod.Transfer, "Eve", "Eve left the guild"), (holder.Player, holder.Method, holder.Via, holder.Note));
+    }
+
+    [TestMethod]
+    public void ScanFindsLootInEveryRaidOfALog()
+    {
+        var folder = Directory.CreateTempSubdirectory("forge-loot-").FullName;
+        try
+        {
+            var path = Path.Combine(folder, "eqlog_Aria_teek.txt");
+            string Line(DateTime time, string action) =>
+                time.ToString("[ddd MMM dd HH:mm:ss yyyy] ", System.Globalization.CultureInfo.InvariantCulture) + action;
+            var later = Zero.AddDays(3);
+            File.WriteAllLines(path,
+            [
+                Line(Zero, "You have joined the raid."), Line(Zero.AddSeconds(5), "You slash a bat for 15 points of damage."),
+                Line(Zero.AddSeconds(60), "A Brass Key was given to Bob."),
+                Line(Zero.AddSeconds(62), "--Bob has looted a Brass Key from an ornate chest .--"),
+                Line(Zero.AddSeconds(90), "You have left the raid."),
+                Line(later, "You have joined the raid."), Line(later.AddSeconds(5), "You slash a bat for 15 points of damage."),
+                Line(later.AddSeconds(30), "--You have looted a Brass Key from an ornate chest .--"),
+                Line(later.AddSeconds(90), "You have left the raid.")
+            ]);
+            var log = LogReader.Discover([path]).Single();
+            var ledgers = LootLedger.Scan([log], SessionFinder.Find(log));
+            Assert.AreEqual(2, ledgers.Count);
+            CollectionAssert.AreEqual(new[] { ("Bob", LootMethod.Given), ("Aria", LootMethod.Looted) },
+                LootLedger.Holders(ledgers, "brass key").Select(h => (h.Player, h.Method)).ToArray());
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+}

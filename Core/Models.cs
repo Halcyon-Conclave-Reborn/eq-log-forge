@@ -3,7 +3,7 @@ namespace Forge;
 public enum EventKind
 {
     Damage, Heal, Defense, Death, Cast, Identity, Zone, Loading, Fear, ControlLost, FearEnd, ControlEnd,
-    Release, Resurrection, Charm, CharmEnd
+    Release, Resurrection, Charm, CharmEnd, Loot
 }
 
 // Time is the observer's local wall clock, never converted to the machine's timezone.
@@ -11,10 +11,25 @@ public sealed record Observation(DateTime Time, int Line, EventKind Kind, string
     long Amount, string Signature, string Text)
 {
     public bool IsCombat => Kind is EventKind.Damage or EventKind.Heal or EventKind.Defense or EventKind.Death;
-    public bool Exportable => IsCombat || Kind == EventKind.Cast || (Kind == EventKind.Identity && Actor.Length > 0);
+    public bool Exportable => IsCombat || Kind is EventKind.Cast or EventKind.Loot ||
+        (Kind == EventKind.Identity && Actor.Length > 0);
     internal bool ActiveCombat { get; init; }
     // Set only when one character's observations were combined from several files.
     public string? Origin { get; init; }
+    // The fields of a loot, roll or hand-out line; set only when Kind is Loot.
+    public LootLine? Loot { get; init; }
+}
+
+public enum LootAction { Roll, Win, NoOne, Looted, Given, Grabbed, Random, Defeated, MasterLooter, MasterLooterEnd }
+
+// Player is the character named in the line, with "you" replaced by the log's owner. Source is the corpse or chest
+// exactly as the game wrote it: chests and other objects end with a space ("an ornate chest "). For Defeated, Source is
+// the announced name and Player the person congratulated. Low and High are a /random's range.
+public sealed record LootLine(LootAction Action, string Player, string Item, int Count, int Roll, bool Need, string Source)
+{
+    public int Low { get; init; }
+    public int High { get; init; }
+    public bool IsObject => Source.EndsWith(' ');
 }
 
 public sealed record LogSource(string Path, string? Entry, string Character, string Server)

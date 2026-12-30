@@ -213,4 +213,21 @@ public class MergerTests
         var burst = new[] { Hit(2, "x"), Hit(2, "y"), Hit(2, "z") };
         Assert.IsNull(Merge(Log("A", burst), Log("B", burst)).Alignments[1].Offset);
     }
+
+    [TestMethod]
+    public void LootSeenByEveryLogCountsOnceAfterClockAlignment()
+    {
+        const string gem = "--Bob has looted a Gem from an ornate chest .--";
+        Observation Loot(string owner, int second, string action) => EqParser.Parse(Zero.AddSeconds(second), 0, owner, action)!;
+        // B's clock runs 30 seconds ahead. Bob loots two gems; B stamps the second one two seconds late.
+        var a = Log("A", [.. Sync(0), Loot("A", 20, gem), Loot("A", 21, gem)]);
+        var b = Log("B", [.. Sync(30), Loot("B", 50, gem), Loot("B", 53, gem), Loot("B", 70, "You rolled a 5 on Ring.")]);
+        var result = Merge(a, b);
+        Assert.AreEqual(-30, result.Alignments[1].Offset);
+        var loot = result.Events.Where(e => e.Representative.Kind == EventKind.Loot).ToArray();
+        Assert.AreEqual(3, loot.Length);
+        Assert.IsTrue(loot.Take(2).All(e => e.Representative.Text == gem && e.Witnesses.Count == 2));
+        Assert.AreEqual(("B rolled a 5 on Ring.", Zero.AddSeconds(40)), (loot[2].Representative.Text, loot[2].Time));
+        Assert.AreEqual(3, result.Events.Count(e => e.Representative.IsCombat));
+    }
 }
