@@ -42,31 +42,47 @@ public static class RaidWindowMatch
         return Best(sessions.Where(s => s.LikelyRaid), start, end) ?? Best(sessions.Where(s => !s.LikelyRaid), start, end);
     }
 
+    // How one stretch of time (from, to on one clock) lines up with a window (start, end on another), by the rule above:
+    // the closest whole-hour shift, or null when none overlaps enough. The raid server matches raid pages with it too.
+    public static WindowShift? Line(DateTime from, DateTime to, DateTime start, DateTime end)
+    {
+        WindowShift? best = null;
+        for (var hours = -MaxHours; hours <= MaxHours; hours++)
+        {
+            var (a, b) = (from.AddHours(hours), to.AddHours(hours));
+            var overlap = (b < end ? b : end) - (a > start ? a : start);
+            var shorter = TimeSpan.FromTicks(Math.Min((b - a).Ticks, (end - start).Ticks));
+            if (overlap < TimeSpan.Zero || overlap * 2 < shorter) continue;
+            var startGap = (a - start).Duration();
+            var endGap = (b - end).Duration();
+            var cost = startGap + endGap + ShiftCost(hours);
+            if (best != null && (cost, Math.Abs(hours)).CompareTo((best.Cost, Math.Abs(best.Hours))) >= 0) continue;
+            var fit = (startGap <= Edge, endGap <= Edge) switch
+            {
+                (true, true) => WindowFit.Whole,
+                (true, false) => WindowFit.Start,
+                (false, true) => WindowFit.End,
+                _ => WindowFit.Part
+            };
+            best = new(hours, fit, overlap, cost);
+        }
+        return best;
+    }
+
     private static WindowMatch? Best(IEnumerable<LogSession> sessions, DateTime start, DateTime end)
     {
         WindowMatch? best = null;
         var bestRank = (Cost: TimeSpan.MaxValue, Hours: int.MaxValue);
         foreach (var session in sessions)
-            for (var hours = -MaxHours; hours <= MaxHours; hours++)
-            {
-                var from = session.Start.AddHours(hours);
-                var to = session.End.AddHours(hours);
-                var overlap = (to < end ? to : end) - (from > start ? from : start);
-                var shorter = TimeSpan.FromTicks(Math.Min((to - from).Ticks, (end - start).Ticks));
-                if (overlap < TimeSpan.Zero || overlap * 2 < shorter) continue;
-                var startGap = (from - start).Duration();
-                var endGap = (to - end).Duration();
-                var rank = (Cost: startGap + endGap + ShiftCost(hours), Hours: Math.Abs(hours));
-                if (rank.CompareTo(bestRank) >= 0) continue;
-                var fit = (startGap <= Edge, endGap <= Edge) switch
-                {
-                    (true, true) => WindowFit.Whole,
-                    (true, false) => WindowFit.Start,
-                    (false, true) => WindowFit.End,
-                    _ => WindowFit.Part
-                };
-                (best, bestRank) = (new(session, hours, fit, overlap), rank);
-            }
+        {
+            if (Line(session.Start, session.End, start, end) is not { } line) continue;
+            var rank = (line.Cost, Hours: Math.Abs(line.Hours));
+            if (rank.CompareTo(bestRank) >= 0) continue;
+            (best, bestRank) = (new(session, line.Hours, line.Fit, line.Overlap), rank);
+        }
         return best;
     }
 }
+
+// Hours: what to add to the first clock to read the second's. Cost: how far apart they still are, plus the shift's cost.
+public sealed record WindowShift(int Hours, WindowFit Fit, TimeSpan Overlap, TimeSpan Cost);

@@ -10,9 +10,9 @@ public sealed record BuildSettings(string? Reference, DateTime? Start, DateTime?
 // The results of one rebuild, as files for the page. The view files hold exactly the JSON WebForge's Bridge returns for
 // the same merge, so raid.html draws them with the merge page's own timeline.js, fights.js, loot.js and encounters.js.
 // Title is the raid page name the bosses fought suggest and Fought what it lists (RaidEncounterView); the creator's own
-// title is never changed.
+// title is never changed. Roster is who was on the raid (RaidRoster), so a raider starting a page for it is pointed here.
 public sealed record Manifest(string Reference, string Start, string End, bool ChosenWindow, int Aligned, bool Exportable,
-    string? FileName, int[] Timelines, int Fights, string Title, string Fought)
+    string? FileName, int[] Timelines, int Fights, string Title, string Fought, string[] Roster)
 {
     // segments.json is stored too: not for raids built before the segment picker, nor when the picker's data failed (the
     // rest of the raid is still published; raid.js then leaves the picker hidden).
@@ -120,7 +120,7 @@ public static class Builder
         }
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
-            encounters.Fought) { Segments = segments is not null, Breakdown = breakdowns };
+            encounters.Fought, RaidRoster.Of(raid)) { Segments = segments is not null, Breakdown = breakdowns };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
     }

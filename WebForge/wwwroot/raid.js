@@ -244,6 +244,7 @@
     const base = state.raid.results?.base ?? null;
     if (base === state.shown) return;
     state.shown = base;
+    state.roster = null;
     window.ForgeViews?.timeline?.clear();
     window.ForgeViews?.fights?.clear();
     window.ForgeViews?.loot?.clear();
@@ -258,6 +259,7 @@
     const [manifest, r] = await Promise.all([read('manifest.json'), read('describe.json')]);
     state.summary = r.exportable ? await read('note.txt', false) : '';
     if (base !== state.shown) return;
+    state.roster = manifest.roster?.length ? { start: manifest.start, end: manifest.end, characters: manifest.roster } : null;
     const single = r.aligned < 2;
     $('cards').replaceChildren(...(single
       ? [metric('Observer', r.reference), metric('Combat events', count(r.combat))]
@@ -292,37 +294,8 @@
 
   // ---------- Sending a clip ----------
 
-  const aborted = () => Object.assign(new Error('Cancelled. Nothing was added to this raid.'), { aborted: true });
-
-  function put(url, file, progress, signal) {
-    return new Promise((resolve, reject) => {
-      const request = new XMLHttpRequest();
-      request.open('PUT', url);
-      request.setRequestHeader('x-ms-blob-type', 'BlockBlob');
-      request.setRequestHeader('Content-Type', 'application/zip');
-      request.upload.onprogress = (e) => e.lengthComputable && progress(e.loaded / e.total);
-      request.onload = () => request.status >= 200 && request.status < 300 ? resolve()
-        : reject(new Error(`The upload failed (${request.status}). Try again.`));
-      request.onerror = () => reject(new Error("The upload didn't get through. Check your connection and try again."));
-      request.onabort = () => reject(aborted());
-      signal?.addEventListener('abort', () => request.abort(), { once: true });
-      request.send(file);
-    });
-  }
-
-  // Sends a clip to this raid: a ticket from the server, the zip straight to storage, then the server checks it.
-  // progress(part) gets 0..1 while the zip goes up, checking() once it's there. Aborting the signal stops it before the
-  // server is told it's there.
-  async function upload(file, { name, fileName, progress = () => {}, checking = () => {}, signal = null }) {
-    if (file.size > MAX_BYTES) throw new Error('That clip is over 25 MB, more than a raid page takes.');
-    const uploads = `raids/${encodeURIComponent(id)}/uploads`;
-    const ticket = await api('POST', uploads, { name, fileName, size: file.size });
-    if (signal?.aborted) throw aborted();
-    await put(ticket.url, file, progress, signal);
-    if (signal?.aborted) throw aborted();
-    checking();
-    await api('POST', `${uploads}/${encodeURIComponent(ticket.id)}/confirm`, {});
-  }
+  // Sends a clip to this raid (raid-common.js).
+  const upload = (file, options) => window.ForgeRaidsUi.upload(id, file, options);
 
   // The raid's times on its reference character's clock: the ones its creator set, or those of the merged raid.
   function raidWindow() {
@@ -430,9 +403,10 @@
   window.addEventListener('hashchange', () => location.reload());
 
   // For raid-send.js, which makes the raider's clip on this page and sends it here. changed(fn): fn runs each time the
-  // raid is shown again (new uploads, merged results, edits).
+  // raid is shown again (new uploads, merged results, edits). roster(): who the last merge found on the raid, with its
+  // times ({ start, end, characters }), or null.
   window.ForgeRaidPage = { id, raid: () => state.raid, window: raidWindow, upload, reload: load,
-    changed: (fn) => watchers.push(fn) };
+    changed: (fn) => watchers.push(fn), roster: () => state.roster ?? null };
 
   if (!/^[A-Za-z0-9_-]{22}$/.test(id ?? '')) {
     error('This link is missing its raid. Pick one from the list of shared raids.');

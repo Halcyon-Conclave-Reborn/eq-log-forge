@@ -32,6 +32,8 @@ public sealed class RaidEntity : ITableEntity
     // Never copied into Title: that stays the creator's.
     public string? BuiltFought { get; set; }
     public string? BuiltTitle { get; set; }
+    // Who was on the raid (Manifest.Roster), comma-separated: what POST raids/match compares with, for listed raids only.
+    public string? BuiltRoster { get; set; }
     public string? FailedSignature { get; set; }
     public string? FailedMessage { get; set; }
     public string? Building { get; set; }

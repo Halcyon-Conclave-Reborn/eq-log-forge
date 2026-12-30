@@ -6,14 +6,16 @@
   <!-- Unlike the merge page, a shared raid page talks to the raid server and its storage, and nowhere else.
        These origins match raid-config.js. -->
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://eqlogforge-raids.azurewebsites.net https://eqlogforgeraids.blob.core.windows.net; form-action 'none'; base-uri 'none'">
+    content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src https://eqlogforge-raids.azurewebsites.net https://eqlogforgeraids.blob.core.windows.net; form-action 'none'; base-uri 'none'">
   <meta name="description" content="Raids whose logs EQ Log Forge merged together, shared by the raiders.">
   <title>Shared raids · EQ Log Forge</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="raid-config.js" defer></script>
   <script src="raid-common.js" defer></script>
+  <script src="send.js" defer></script>
   <script src="raids.js" defer></script>
+  <script src="raid-start.js" defer></script>
 </head>
 <body>
   <header class="hero">
@@ -52,7 +54,31 @@
       <p id="create-error" class="notice error" role="alert" hidden></p>
       <p class="hint">No account needed: starting a page takes your guild's code, and adding a clip only the page's link. Raiders make their clip with <a
         href="index.html#send">Send my raid log</a> (or EQLogClipper.exe); the
-        server keeps only combat, casts, zoning, raid, shared task, raid reset and loot lines from it, never chat.</p>
+        server keeps only combat, casts, zoning, raid, shared task, raid reset and loot lines from it, never chat. Raided tonight?
+        <a href="#start">Start from my log</a> names the page and sets its times for you.</p>
+    </section>
+
+    <section class="card" id="start">
+      <h2>Start from my log</h2>
+      <p class="hint" id="start-intro">Choose your EverQuest folder and this page finds your raid, names the
+        raid page after the raids and bosses in your log and fills in its times. Check them, type your guild's code,
+        and it starts the page with your clip already on it. If a listed raid page already has your raid (the same
+        time and enough of the same people), it offers to add your log to that page instead. Your logs stay on your
+        computer: only the clip is sent, plus, to look for that page, your raid's times and the names of the characters
+        in it (never kept).</p>
+      <div id="start-handoff" class="handoff" hidden>
+        <p>Start a raid page with the clip you just made on the merge page? <strong id="start-handoff-file"></strong>
+          <span id="start-handoff-detail" class="muted"></span></p>
+        <div id="start-handoff-settings"></div>
+        <div class="actions" id="start-handoff-actions">
+          <button type="button" class="primary" id="start-handoff-create">Create the raid page and send this clip</button>
+          <button type="button" id="start-handoff-dismiss" class="link">Not this one</button>
+        </div>
+        <p id="start-handoff-status" class="muted" role="status"></p>
+        <div id="start-handoff-made"></div>
+      </div>
+      <div class="actions" id="start-begin"><button type="button" class="primary" id="start-open">Start from my log</button></div>
+      <div id="send-view" hidden></div>
     </section>
 
     <section class="card" id="list">

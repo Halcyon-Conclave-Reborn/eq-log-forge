@@ -671,6 +671,23 @@ form.handoff .hint { margin: 0; }
 #add-zip .raid-form { margin-top: 12px; }
 #add-zip .raid-form .window { margin: 0; }
 
+/* start (raids.html's Start from my log) */
+#start-intro { margin-top: 0; }
+#start #send-view .card { background: none; border: 0; border-top: 1px dashed var(--line); border-radius: 0; box-shadow: none; padding: 16px 0 0; margin: 16px 0 0; }
+#start #send-logs { border-top: 0; padding-top: 4px; }
+#start #send-view .card h2 { font-size: 1.05rem; margin-bottom: 12px; }
+.start-settings .window { display: flex; flex-wrap: wrap; gap: 12px; }
+.start-settings .window .field input[type="text"] { width: 12rem; }
+.start-found .hint { margin: 0 0 4px; }
+.start-found ul { margin: 0; }
+.start-found li { margin: 2px 0; }
+#start-handoff-status:empty { display: none; }
+#start-handoff .actions { margin-top: 12px; }
+.notice.warn { border-color: var(--gold); color: var(--gold-2); margin: 10px 0 0; }
+.start-match { border: 1px solid var(--gold); border-radius: 10px; padding: 12px 16px; display: grid; gap: 8px; justify-items: start; }
+.start-match p { margin: 0; }
+.start-match[hidden], .start-settings > [hidden] { display: none; }
+
 /* encounters */
 .card.encounters { padding-bottom: 22px; }
 .enc-head h2 { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }

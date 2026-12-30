@@ -195,6 +195,46 @@ public sealed class ServerTests
         Assert.AreEqual(manifest.Title, encounters.RootElement.GetProperty("title").GetString());
         Assert.AreEqual(manifest.Fought, encounters.RootElement.GetProperty("fought").GetString());
         StringAssert.Contains(manifest.Title, "Sun Dec 27");
+        // Who was on the raid, for matching a new raid page to this one: the two raiders, never the giant they fought.
+        CollectionAssert.AreEqual(new[] { "Aria", "Borin" }, manifest.Roster);
+        using var stored = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, Builder.ManifestFile)));
+        Assert.AreEqual(2, stored.RootElement.GetProperty("roster").GetArrayLength());
+    }
+
+    // A raid page found for a raid someone is about to start one for (POST raids/match): the same time, allowing for
+    // their clock being whole hours off, and enough of the same people. Never an unlisted page.
+    [TestMethod]
+    public void ARaidPageIsMatchedByItsTimeAndPeopleAndNeverWhenUnlisted()
+    {
+        string[] Names(string prefix, int count) =>
+            [.. Enumerable.Range(0, count).Select(i => prefix + (char)('a' + i / 26) + (char)('a' + i % 26))];
+        var east = Names("East", 30);
+        RaidEntity Page(string id, string[] roster, int hours = 0, bool listed = true) => new()
+        {
+            RowKey = id, Title = id, Listed = listed, BuiltStart = Rules.Stamp(Start.AddHours(hours)),
+            BuiltEnd = Rules.Stamp(Start.AddHours(hours + 3)), BuiltRoster = string.Join(",", roster)
+        };
+        // The raider's log: most of the east-coast guild's raid, on their own clock.
+        var mine = east[..20];
+
+        // Started on a west-coast raider's clock, three hours behind: still the same raid.
+        var found = RaidMatcher.Find([Page("west", east, hours: -3)], Start, Start.AddHours(3), mine);
+        Assert.AreEqual(1, found.Length);
+        Assert.AreEqual(("west", 20, 20, 30), (found[0].Id, found[0].Shared, found[0].Mine, found[0].Raiders));
+        // The same people unlisted: link-only, never offered. Another guild (or the other half of a split raid) at the
+        // same time: not the same people. The same people the next night: not the same time.
+        Assert.AreEqual(0, RaidMatcher.Find([
+            Page("unlisted", east, listed: false),
+            Page("split", [.. east[..3], .. Names("Split", 25)]),
+            Page("tomorrow", east, hours: 24)], Start, Start.AddHours(3), mine).Length);
+        // The best few, most shared first.
+        found = RaidMatcher.Find([Page("a", east[..10]), Page("b", east), Page("c", east[..15]), Page("d", east[..12])],
+            Start, Start.AddHours(3), mine);
+        CollectionAssert.AreEqual(new[] { "b", "c", "d" }, found.Select(m => m.Id).ToArray());
+
+        Assert.AreEqual(3, RaidMatcher.Characters(new(null, null, "Aria", ["Borin", "a rotdog", "BORIN", "Cyke`s pet", "Dorn"])).Length);
+        Assert.AreEqual(1, RaidMatcher.Characters(new(null, null, null, [null!, "Borin"])).Length);
+        Assert.ThrowsExactly<RuleException>(() => RaidMatcher.Characters(new(null, null, null, Names("Raider", 251))));
     }
 
     [TestMethod]

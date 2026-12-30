@@ -14,7 +14,7 @@ public sealed class Limiter(Storage storage)
 
     public static readonly Dictionary<string, int> PerHour = new()
     {
-        ["create"] = 10, ["upload"] = 40, ["confirm"] = 40, ["edit"] = 120, ["rebuild"] = 20, ["read"] = 1500
+        ["create"] = 10, ["upload"] = 40, ["confirm"] = 40, ["edit"] = 120, ["rebuild"] = 20, ["match"] = 120, ["read"] = 1500
     };
 
     // False when this address has used up the action's allowance for the hour.

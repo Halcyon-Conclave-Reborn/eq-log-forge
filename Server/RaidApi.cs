@@ -54,6 +54,24 @@ public sealed class RaidApi(Storage storage, Limiter limiter, IConfiguration con
         return Json(new CreatedRaid(raid.RowKey, editToken, RaidState.View(raid, [], true, storage)), ApiJson.Default.CreatedRaid, 201);
     });
 
+    // Listed raid pages for the same raid as the asker's (RaidMatcher): raids.html offers to add their log to one instead of
+    // starting another page.
+    [Function("MatchRaids")]
+    public Task<IActionResult> Match([HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "raids/match")] HttpRequest request,
+        CancellationToken token) => Handle(request, "match", async () =>
+    {
+        var body = await Read(request, ApiJson.Default.MatchRequest, token);
+        var (start, end) = Rules.Window(body.Start, body.End) ?? throw new RuleException("Send the raid's start and end.");
+        var characters = RaidMatcher.Characters(body);
+        // The page's times are on its own clock, up to RaidWindowMatch.MaxHours away, and a raid lasts up to a day.
+        var (low, high) = (Rules.Stamp(start.AddDays(-2)), Rules.Stamp(end.AddDays(2)));
+        var filter = TableClient.CreateQueryFilter(
+            $"PartitionKey eq {RaidEntity.Partition} and Listed eq true and BuiltStart ge {low} and BuiltStart le {high}");
+        var near = new List<RaidEntity>();
+        await foreach (var raid in storage.Raids.QueryAsync<RaidEntity>(filter, cancellationToken: token)) near.Add(raid);
+        return Json(new RaidMatches(RaidMatcher.Find(near, start, end, characters)), ApiJson.Default.RaidMatches);
+    });
+
     [Function("GetRaid")]
     public Task<IActionResult> Get([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "raids/{id}")] HttpRequest request,
         string id, CancellationToken token) => Handle(request, "read", async () =>
