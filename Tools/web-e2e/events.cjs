@@ -8,7 +8,9 @@
 // - clicking a time must pick the 10 seconds either side ('forge:select-range'), and a name must open its breakdown;
 // - hovering a spell must show what it does (from spells.js, or a stand-in when the page has none);
 // - screenshots events-1280.png and events-1920.png.
-//   const { r, problems } = await checkEvents(page, folder, masterLogBuffer)
+// With { race: url } (a shared raid's page, which fetches events-N.json), that page is first opened afresh with every
+// fight's file but one held back, and that fight opened ('forge:open') while the rest still load: the list must stay on it.
+//   const { r, problems } = await checkEvents(page, folder, masterLogBuffer, { race })
 const path = require('path');
 const { showView } = require('./views.cjs');
 
@@ -27,7 +29,49 @@ function masterLines(buffer) {
 const within = (lines, start, end) => lines.filter((l) => { const t = l.slice(0, 19); return t >= start && t <= end; });
 const plus = (stamp, seconds) => new Date(Date.parse(`${stamp.replace(' ', 'T')}Z`) + seconds * 1000).toISOString().slice(0, 19).replace('T', ' ');
 
-async function checkEvents(page, folder, master) {
+// Every fight's events-N.json held back but one fight's, which is opened while the rest load: the slower first load
+// mustn't replace it when it finishes.
+async function checkRace(context, url, fights, problems) {
+  if (fights.length < 2) return { skipped: 'one fight' };
+  const target = fights[fights.length - 1];
+  const page = await context.newPage();
+  let held = 0, released = 0;
+  const pattern = /\/events-(\d+)\.json(\?|$)/;
+  const handler = async (route) => {
+    if (Number(pattern.exec(route.request().url())[1]) !== target.number) {
+      held++;
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      released++;
+    }
+    await route.continue();
+  };
+  await page.route(pattern, handler);
+  try {
+    await page.goto(url);
+    await page.locator('#events-view').waitFor({ state: 'visible', timeout: 120000 });
+    await page.locator('#events-view').scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => window.ForgeViews.events.fights(), null, { timeout: 60000 });
+    await page.waitForFunction(() => /Reading the lines/.test(document.querySelector('#events-view .ev-status')?.textContent ?? ''), null, { timeout: 30000 });
+    const at = target.start;
+    await page.evaluate(({ fight, at }) => document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: 'events', fight, at } })),
+      { fight: target.number, at });
+    const deadline = Date.now() + 120000;
+    while ((held === 0 || released < held) && Date.now() < deadline) await page.waitForTimeout(250);
+    await page.waitForTimeout(1500);
+    const c = await page.evaluate(() => window.ForgeViews.events.current());
+    const race = { held, released, fights: c.fights, range: c.range, focus: c.focus?.fight ?? null };
+    if (!held) problems.push('race: no events-N.json was held back (were the fights loaded already?)');
+    if (JSON.stringify(c.fights) !== JSON.stringify([target.number]) || c.range?.start !== target.start || c.range?.end !== target.end
+      || race.focus !== target.number) {
+      problems.push(`race: opening fight ${target.number} while every fight loaded ended on ${JSON.stringify(race)}`);
+    }
+    return race;
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkEvents(page, folder, master, { race = false } = {}) {
   const problems = [];
   const r = {};
   const current = () => page.evaluate(() => window.ForgeViews.events.current());
@@ -52,6 +96,7 @@ async function checkEvents(page, folder, master) {
     problems.push('the Events tab has no fights');
     return { r, problems };
   }
+  if (race) r.race = await checkRace(page.context(), race, fights, problems);
 
   // Every fight's rows against the master log's lines over its time.
   const lines = masterLines(master);

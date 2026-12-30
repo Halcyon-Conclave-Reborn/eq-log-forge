@@ -500,7 +500,7 @@ function native(reference, start, end, clips, folder) {
     for (const p of segments.problems) problem(`raid.html's segments: ${p}`);
     // The Events tab, from the stored events-N.json.
     if (master) {
-      const events = await checkEvents(page, folder, master);
+      const events = await checkEvents(page, folder, master, { race: `${base}raid.html#${id}` });
       r.page.events = events.r;
       for (const p of events.problems) problem(`raid.html's events: ${p}`);
     }

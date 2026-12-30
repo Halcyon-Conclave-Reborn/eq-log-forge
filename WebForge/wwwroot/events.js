@@ -80,6 +80,7 @@
   let starts = [];      // where each fight's rows begin in the list
   let total = 0;
   let focus = null;     // { fight, row, at } the row to mark (row -1: the first shown at or after at)
+  let refreshes = 0;   // bumps with every refresh, so only the latest one draws
   let drawn = 0;        // how many times the list was filtered, so the checks can wait for it
   const filters = { kinds: null, actor: '', target: '', pets: true, search: '' };
   const parts = {};
@@ -200,23 +201,26 @@
       apply(pending);
       pending = null;
     }
+    const token = ++refreshes;
+    const latest = () => token === refreshes && mine === generation;
     const want = wanted();
     parts.error.hidden = true;
     let done = 0;
+    if (want.numbers.some((n) => !cache.has(n))) parts.status.textContent = 'Reading the lines…';
     const loading = want.numbers.map((n) => fight(n).then((f) => {
       done++;
-      if (want.numbers.length > 1 && mine === generation) parts.status.textContent = `Reading the lines… ${done} of ${want.numbers.length} fights`;
+      if (want.numbers.length > 1 && latest()) parts.status.textContent = `Reading the lines… ${done} of ${want.numbers.length} fights`;
       return f;
     }));
-    if (want.numbers.some((n) => !cache.has(n))) parts.status.textContent = 'Reading the lines…';
     let fights;
     try {
       fights = await Promise.all(loading);
     } catch (error) {
-      if (mine === generation) fail(error);
+      if (latest()) fail(error);
       return;
     }
-    if (mine !== generation) return;
+    // A later refresh (another range, pick or 'forge:open') has taken over.
+    if (!latest()) return;
     if (fights.some((f) => !f)) {
       missing = true;
       parts.status.textContent = '';
