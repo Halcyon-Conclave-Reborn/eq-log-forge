@@ -3,12 +3,14 @@
 //                                      widened by HOURS each way (the other logs' clocks may be off by hours);
 //                                      prints {"start","end","clips":[...]}
 //   fetch CONNECTION RAID OUTPUT ID... downloads the raid's re-filtered clips in this order, named as the rebuild names them
+//   blobs CONNECTION RAID              prints the names of every blob stored for the raid (clips and results)
 #:project ../../Core/Forge.Core.csproj
 #:package Azure.Storage.Blobs@12.30.2
 #:property PublishAot=false
 using System.Globalization;
 using System.Text.Json;
 using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
 using Forge;
 
 switch (args[0])
@@ -39,6 +41,19 @@ switch (args[0])
         Console.WriteLine(JsonSerializer.Serialize(paths));
         break;
     }
+    case "blobs":
+    {
+        var service = new BlobServiceClient(args[1]);
+        var names = new List<string>();
+        foreach (var (container, prefix) in new[] { ("clips", $"incoming/{args[2]}/"), ("clips", $"clean/{args[2]}/"), ("results", $"{args[2]}/") })
+        {
+            var client = service.GetBlobContainerClient(container);
+            if (!client.Exists()) continue;
+            names.AddRange(client.GetBlobs(new GetBlobsOptions { Prefix = prefix }).Select(b => $"{container}/{b.Name}"));
+        }
+        Console.WriteLine(JsonSerializer.Serialize(names));
+        break;
+    }
     default:
-        throw new ArgumentException("clip or fetch");
+        throw new ArgumentException("clip, fetch or blobs");
 }

@@ -10,7 +10,9 @@
 // - every stored view file must equal what the merge page's engine (worker.js and the Bridge, in Edge) returns for the
 //   same clips and window, and raid.js's Loot answers for other settings must equal the engine's;
 // - re-filtered clips must hold no chat; a broken upload must be turned away and can be removed with the edit link;
-//   unlisted raids stay off the list.
+//   unlisted raids stay off the list;
+// - starting a raid takes the guild code (Server/local.settings.json's hash is of CODE); a wrong one is refused;
+// - the last raid is deleted with its edit link: the page goes back to the list, and the raid's rows and blobs are gone.
 // Screenshots: raids.png, raid.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
@@ -28,6 +30,7 @@ const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ?
 const API = 'http://localhost:7071/api';
 const STORAGE = 'http://127.0.0.1:10000/devstoreaccount1';
 const CONNECTION = 'UseDevelopmentStorage=true';
+const CODE = 'local-guild-code';
 const PORT = 8080; // Server/local.settings.json allows this origin
 const LOOT_SETTINGS = [
   { needLimit: 0, ignore: [], everything: false },
@@ -148,8 +151,8 @@ function native(reference, start, end, clips, folder) {
     page.on('dialog', (d) => d.accept());
     page.on('pageerror', (e) => problem(`page error ${e.message}`));
     page.on('console', (m) => {
-      // A rejected upload's confirm answers 400, which the browser also logs.
-      if (m.type() === 'error' && !/favicon|status of 400/.test(m.text())) problem(m.text());
+      // A rejected upload's confirm answers 400 and a wrong guild code 403, which the browser also logs.
+      if (m.type() === 'error' && !/favicon|status of 40[03]/.test(m.text())) problem(m.text());
     });
 
     // raids.html: create the raid (the second one unlisted).
@@ -158,8 +161,21 @@ function native(reference, start, end, clips, folder) {
     await page.waitForFunction(() => !document.getElementById('list-status').textContent.startsWith('Loading'));
     await page.fill('#title', `${c.name} (test)`);
     if (unlisted) await page.check('#unlisted');
+    if (index === 0) {
+      await page.fill('#create-code', 'not-the-code');
+      await page.click('#create-button');
+      await page.waitForSelector('#create-error', { state: 'visible', timeout: 30000 });
+      r.wrongCode = await page.locator('#create-error').innerText();
+      if (!/guild code isn't right/.test(r.wrongCode)) problem(`a wrong guild code says: ${r.wrongCode}`);
+      if (await page.locator('#created').isVisible()) problem('a wrong guild code started a raid');
+    }
+    await page.fill('#create-code', CODE);
     await page.click('#create-button');
     await page.waitForSelector('#created', { state: 'visible' });
+    const again = await context.newPage();
+    await again.goto(base + 'raids.html');
+    if (await again.inputValue('#create-code') !== CODE) problem('raids.html did not remember the guild code');
+    await again.close();
     const editLink = await page.locator('#edit-link').innerText();
     const shareLink = await page.locator('#share-link').innerText();
     const [, id, token] = editLink.match(/#([^/]+)\/(.+)$/);
@@ -359,6 +375,26 @@ function native(reference, start, end, clips, folder) {
     await page.waitForFunction((t) => document.getElementById('raid-title').textContent === t, `${c.name} (renamed)`, { timeout: 30000 })
       .catch(() => problem('renaming did not take'));
     raids.at(-1).title = `${c.name} (renamed)`;
+
+    // The last raid: delete it with the edit link (asked first; "Keep it" keeps it).
+    if (index === cases.length - 1) {
+      await page.click('#delete-raid');
+      await page.waitForSelector('#delete-confirm', { state: 'visible' });
+      r.deleteQuestion = await page.locator('#delete-question').innerText();
+      await page.click('#delete-no');
+      if (await page.locator('#delete-confirm').isVisible() || !(await fetch(`${API}/raids/${id}`)).ok) problem('"Keep it" did not keep the raid');
+      await page.click('#delete-raid');
+      await Promise.all([page.waitForURL(/raids\.html$/, { timeout: 30000 }), page.click('#delete-yes')])
+        .catch(() => problem('deleting did not go back to raids.html'));
+      const gone = await fetch(`${API}/raids/${id}`);
+      const left = helper('blobs', CONNECTION, id);
+      r.deleted = { status: gone.status, blobs: left.length };
+      if (gone.status !== 404) problem(`the deleted raid still answers ${gone.status}`);
+      if (left.length) problem(`the deleted raid left ${left.join(', ')}`);
+      raids.pop();
+      r.deletedFromList = !(await api('GET', 'raids')).raids.some((x) => x.id === id);
+      if (!r.deletedFromList) problem('the deleted raid is still on the public list');
+    }
     results[c.name] = r;
     await context.close();
   }

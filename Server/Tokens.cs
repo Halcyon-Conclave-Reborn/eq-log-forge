@@ -24,5 +24,14 @@ public static class Tokens
         return CryptographicOperations.FixedTimeEquals(expected, actual);
     }
 
+    // The guild code that starting a raid needs. The app setting holds only its SHA-256 (lowercase hex).
+    public static bool CodeMatches(string? code, string? hash)
+    {
+        if (string.IsNullOrWhiteSpace(hash)) return false;
+        var expected = Encoding.ASCII.GetBytes(hash.Trim().ToLowerInvariant());
+        var actual = Encoding.ASCII.GetBytes(Hash((code ?? "").Trim()));
+        return CryptographicOperations.FixedTimeEquals(expected, actual) & code is { Length: > 0 and <= 200 };
+    }
+
     private static bool IsUrlSafe(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_';
 }

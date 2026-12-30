@@ -33,6 +33,9 @@
           <input type="text" id="title" maxlength="80" required spellcheck="false"
             placeholder="Plane of Hate, Thursday Dec 17"></label>
         <label class="check"><input type="checkbox" id="unlisted"> Unlisted: only people with the link can find it</label>
+        <label class="field">Guild code
+          <input type="password" id="create-code" maxlength="200" required autocomplete="off" spellcheck="false"
+            placeholder="From your guild's officers"></label>
         <div class="actions">
           <button type="submit" class="primary" id="create-button">Create the raid page</button>
         </div>
@@ -47,7 +50,7 @@
         <div class="actions"><a class="button primary" id="open-raid" href="#">Open the raid page</a></div>
       </div>
       <p id="create-error" class="notice error" role="alert" hidden></p>
-      <p class="hint">No account needed. Raiders make their clip with <a
+      <p class="hint">No account needed: starting a page takes your guild's code, and adding a clip only the page's link. Raiders make their clip with <a
         href="https://halcyon-conclave-reborn.github.io/eq-log-clipper/">EQ Log Clipper</a> or the merge page; the
         server keeps only combat, casts, zoning, raid and loot lines from it, never chat.</p>
     </section>

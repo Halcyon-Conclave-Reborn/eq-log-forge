@@ -110,6 +110,16 @@ public sealed class Storage
     public async Task Enqueue(string raid, CancellationToken token, TimeSpan? delay = null) =>
         await Queue.SendMessageAsync(raid, delay, cancellationToken: token);
 
+    // Everything stored for a raid: uploads, clean clips, results and its lock (skipped while a job holds it).
+    public async Task DeleteRaidBlobs(string raid, CancellationToken token)
+    {
+        foreach (var (container, prefix) in new[] { (Clips, $"incoming/{raid}/"), (Clips, $"clean/{raid}/"), (Results, $"{raid}/") })
+            await foreach (var blob in container.GetBlobsAsync(new GetBlobsOptions { Prefix = prefix }, token))
+                await container.DeleteBlobIfExistsAsync(blob.Name, cancellationToken: token);
+        try { await Clips.DeleteBlobIfExistsAsync(RaidLock.Name(raid), cancellationToken: token); }
+        catch (RequestFailedException e) when (e.Status == 412) { }
+    }
+
     public async Task<RaidEntity?> Raid(string id, CancellationToken token)
     {
         if (!Tokens.IsId(id)) return null;

@@ -6,6 +6,7 @@
   const config = window.ForgeRaids;
   const EDIT = 'forge.raids.edit';
   const NAME = 'forge.raids.name';
+  const CODE = 'forge.raids.code';
 
   function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
@@ -22,8 +23,8 @@
   }
 
   // Calls the API. Problems come back as { error } with words meant for the reader.
-  async function api(method, path, body, token) {
-    const headers = {};
+  async function api(method, path, body, token, extra = {}) {
+    const headers = { ...extra };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (token) headers['X-Edit-Token'] = token;
     let response;
@@ -63,7 +64,9 @@
       try { localStorage.setItem(EDIT, JSON.stringify(all)); } catch { /* nothing kept */ }
     },
     name: () => { try { return localStorage.getItem(NAME) ?? ''; } catch { return ''; } },
-    saveName(name) { try { localStorage.setItem(NAME, name); } catch { /* kept for this visit */ } }
+    saveName(name) { try { localStorage.setItem(NAME, name); } catch { /* kept for this visit */ } },
+    code: () => { try { return localStorage.getItem(CODE) ?? ''; } catch { return ''; } },
+    saveCode(code) { try { localStorage.setItem(CODE, code); } catch { /* typed again next time */ } }
   };
 
   const raidLink = (id) => new URL(`raid.html#${id}`, location.href).href;

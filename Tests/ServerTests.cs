@@ -3,6 +3,9 @@ using System.IO.Compression;
 using System.Text.Json;
 using Azure.Storage.Blobs.Models;
 using ForgeServer;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -88,6 +91,19 @@ public sealed class ServerTests
         Assert.IsFalse(Tokens.Matches(Tokens.NewEditToken(), hash));
         Assert.IsFalse(Tokens.Matches(null, hash));
         Assert.IsFalse(Tokens.Matches("", hash));
+    }
+
+    [TestMethod]
+    public void OnlyTheGuildCodeWhoseHashIsSetStartsARaid()
+    {
+        var hash = Tokens.Hash("Hate on Thursdays");
+        Assert.IsTrue(Tokens.CodeMatches("Hate on Thursdays", hash));
+        Assert.IsTrue(Tokens.CodeMatches(" Hate on Thursdays ", " " + hash.ToUpperInvariant()));
+        Assert.IsFalse(Tokens.CodeMatches("hate on thursdays", hash));
+        Assert.IsFalse(Tokens.CodeMatches("", Tokens.Hash("")));
+        Assert.IsFalse(Tokens.CodeMatches(null, hash));
+        Assert.IsFalse(Tokens.CodeMatches("Hate on Thursdays", ""));
+        Assert.IsFalse(Tokens.CodeMatches("Hate on Thursdays", null));
     }
 
     [TestMethod]
@@ -383,5 +399,100 @@ public sealed class ServerTests
         Assert.AreEqual(UploadState.Ready, uploads.Single().State);
         Assert.AreEqual(("failed", RaidState.Signature(after, uploads)), (RaidState.Status(after, uploads).Status, after.FailedSignature));
         Assert.AreEqual(0, (await Results(storage, raid.RowKey)).Count);
+    }
+
+    private static HttpRequest Request(string? editToken = null, string? code = null, string body = "")
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Headers["X-Forwarded-For"] = $"10.{Random.Shared.Next(256)}.{Random.Shared.Next(256)}.{Random.Shared.Next(1, 255)}";
+        if (editToken != null) context.Request.Headers["X-Edit-Token"] = editToken;
+        if (code != null) context.Request.Headers["X-Create-Code"] = code;
+        context.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
+        context.Request.ContentLength = context.Request.Body.Length;
+        return context.Request;
+    }
+
+    private static RaidApi Api(Storage storage, string? codeHash) => new(storage, new Limiter(storage),
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["RaidCreateCodeHash"] = codeHash }).Build(),
+        NullLogger<RaidApi>.Instance);
+
+    private static int Status(IActionResult result) => result switch
+    {
+        ContentResult content => content.StatusCode ?? 200,
+        IStatusCodeActionResult coded => coded.StatusCode ?? 200,
+        _ => 0
+    };
+
+    [TestMethod]
+    public async Task StartingARaidTakesTheGuildCode()
+    {
+        var storage = await Azurite();
+        const string body = """{"title":"Hate","listed":false}""";
+        Assert.AreEqual(503, Status(await Api(storage, null).Create(Request(code: "anything", body: body), default)));
+        var api = Api(storage, Tokens.Hash("Hate on Thursdays"));
+        Assert.AreEqual(403, Status(await api.Create(Request(body: body), default)));
+        Assert.AreEqual(403, Status(await api.Create(Request(code: "Hate on Fridays", body: body), default)));
+        var made = await api.Create(Request(code: "Hate on Thursdays", body: body), default);
+        Assert.AreEqual(201, Status(made));
+        var id = JsonDocument.Parse(((ContentResult)made).Content!).RootElement.GetProperty("id").GetString()!;
+        Assert.IsNotNull(await storage.Raid(id, default));
+    }
+
+    [TestMethod]
+    public async Task DeletingARaidTakesItsEditLinkAndRemovesEverything()
+    {
+        var storage = await Azurite();
+        var editToken = Tokens.NewEditToken();
+        var raid = new RaidEntity { RowKey = Tokens.NewId(), Title = "Hate", EditHash = Tokens.Hash(editToken), Created = DateTimeOffset.UtcNow };
+        await storage.Raids.AddEntityAsync(raid);
+        var (aria, borin) = RaidZips();
+        await Send(storage, raid, aria);
+        await new Rebuild(storage, NullLogger<Rebuild>.Instance).Process(raid.RowKey, 1, default);
+        var waiting = await Send(storage, raid, borin);
+        Assert.IsTrue((await Results(storage, raid.RowKey)).Count > 0);
+
+        var api = Api(storage, null);
+        Assert.AreEqual(403, Status(await api.Delete(Request(Tokens.NewEditToken()), raid.RowKey, default)));
+        Assert.IsNotNull(await storage.Raid(raid.RowKey, default));
+        Assert.AreEqual(204, Status(await api.Delete(Request(editToken), raid.RowKey, default)));
+
+        Assert.IsNull(await storage.Raid(raid.RowKey, default));
+        Assert.AreEqual(0, (await storage.UploadsOf(raid.RowKey, default)).Count);
+        Assert.AreEqual(0, (await Results(storage, raid.RowKey)).Count);
+        Assert.AreEqual(0, (await Blobs(storage, raid.RowKey)).Count);
+        Assert.AreEqual(404, Status(await api.Get(Request(), raid.RowKey, default)));
+        Assert.AreEqual(404, Status(await api.Delete(Request(editToken), raid.RowKey, default)));
+    }
+
+    private static async Task<List<string>> Blobs(Storage storage, string raid)
+    {
+        var names = new List<string>();
+        foreach (var prefix in new[] { $"incoming/{raid}/", $"clean/{raid}/" })
+            await foreach (var blob in storage.Clips.GetBlobsAsync(new GetBlobsOptions { Prefix = prefix })) names.Add(blob.Name);
+        return names;
+    }
+
+    [TestMethod]
+    public async Task AMergeFinishingAfterItsRaidWasDeletedLeavesNothingBehind()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var (aria, borin) = RaidZips();
+        await Send(storage, raid, aria);
+        await Send(storage, raid, borin);
+        var job = new Rebuild(storage, NullLogger<Rebuild>.Instance);
+        // The raid's rows go while the job is merging (its blobs were deleted earlier, before the job wrote its own).
+        job.BeforeCommit = async () =>
+        {
+            await storage.Raids.DeleteEntityAsync(RaidEntity.Partition, raid.RowKey);
+            foreach (var upload in await storage.UploadsOf(raid.RowKey, default))
+                await storage.Uploads.DeleteEntityAsync(raid.RowKey, upload.RowKey);
+        };
+
+        await job.Process(raid.RowKey, 1, default);
+
+        Assert.AreEqual(0, (await Results(storage, raid.RowKey)).Count);
+        Assert.AreEqual(0, (await Blobs(storage, raid.RowKey)).Count);
+        Assert.IsFalse(await Queued(storage, raid.RowKey));
     }
 }

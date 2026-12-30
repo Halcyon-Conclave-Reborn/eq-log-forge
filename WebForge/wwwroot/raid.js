@@ -336,6 +336,35 @@
     }
   }
 
+  function askDelete() {
+    const clips = (state.raid?.uploads ?? []).filter((u) => u.state !== 'rejected').length;
+    $('delete-question').textContent = `Delete "${state.raid?.title ?? 'this raid'}" for everyone? Its ${clips === 1 ? 'clip' : `${clips} clips`}, ` +
+      'merged results and master log are removed for good, and its links stop working.';
+    $('delete-confirm').hidden = false;
+    $('delete-raid').hidden = true;
+    $('delete-no').focus();
+  }
+
+  function keepRaid() {
+    $('delete-confirm').hidden = true;
+    $('delete-raid').hidden = false;
+  }
+
+  async function deleteRaid() {
+    $('edit-error').hidden = true;
+    $('delete-yes').disabled = true;
+    try {
+      await api('DELETE', `raids/${encodeURIComponent(id)}`, undefined, token());
+      clearTimeout(state.poll);
+      store.forgetEditToken(id);
+      location.href = 'raids.html';
+    } catch (e) {
+      $('edit-error').hidden = false;
+      $('edit-error').textContent = e.message;
+      $('delete-yes').disabled = false;
+    }
+  }
+
   function remove(upload) {
     if (!confirm(`Remove ${upload.name}'s clip (${upload.fileName}) from this raid? The raid is merged again without it.`)) return;
     edit('DELETE', `raids/${encodeURIComponent(id)}/uploads/${encodeURIComponent(upload.id)}`);
@@ -356,6 +385,9 @@
     store.forgetEditToken(id);
     load();
   });
+  $('delete-raid').addEventListener('click', askDelete);
+  $('delete-no').addEventListener('click', keepRaid);
+  $('delete-yes').addEventListener('click', deleteRaid);
   $('copy-summary').addEventListener('click', (e) => copy(state.summary, e.target));
   window.addEventListener('hashchange', () => location.reload());
 

@@ -6,14 +6,16 @@ using Azure.Storage.Blobs.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Azure.Functions.Worker;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace ForgeServer;
 
-// The pages' API. No logins: anyone may list raids, open one, create one and send a clip; the creator gets a secret edit
-// token (sent back as the X-Edit-Token header) to rename the raid, hide it from the list, choose its clock and times,
-// and remove uploads.
-public sealed class RaidApi(Storage storage, Limiter limiter, ILogger<RaidApi> log)
+// The pages' API. No logins: anyone may list raids, open one and send a clip; starting a raid takes the guild code
+// (X-Create-Code, checked against the RaidCreateCodeHash setting). The creator gets a secret edit token (sent back as
+// the X-Edit-Token header) to rename the raid, hide it from the list, choose its clock and times, remove uploads and
+// delete the raid.
+public sealed class RaidApi(Storage storage, Limiter limiter, IConfiguration config, ILogger<RaidApi> log)
 {
     private const int MaxBody = 8 * 1024;
 
@@ -33,6 +35,11 @@ public sealed class RaidApi(Storage storage, Limiter limiter, ILogger<RaidApi> l
     public Task<IActionResult> Create([HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "raids")] HttpRequest request,
         CancellationToken token) => Handle(request, "create", async () =>
     {
+        var hash = config["RaidCreateCodeHash"];
+        if (string.IsNullOrWhiteSpace(hash))
+            throw new RefusedException(503, "Starting raid pages isn't switched on for this server yet: it has no guild code set.");
+        if (!Tokens.CodeMatches(request.Headers["X-Create-Code"].ToString(), hash))
+            throw new RefusedException(403, "That guild code isn't right. Ask your guild's officers for it.");
         var body = await Read(request, ApiJson.Default.CreateRaidRequest, token);
         var window = Rules.Window(body.Start, body.End);
         var editToken = Tokens.NewEditToken();
@@ -80,6 +87,21 @@ public sealed class RaidApi(Storage storage, Limiter limiter, ILogger<RaidApi> l
         var uploads = await storage.UploadsOf(id, token);
         if (RaidState.Settings(raid) != before && uploads.Any(u => u.State == UploadState.Ready)) await storage.Enqueue(id, token);
         return Json(RaidState.View(raid, uploads, true, storage), ApiJson.Default.RaidView);
+    });
+
+    // Removes the raid and everything sent to it. The row goes first: a merge running meanwhile finds the raid gone
+    // before it publishes anything, and removes what it wrote.
+    [Function("DeleteRaid")]
+    public Task<IActionResult> Delete([HttpTrigger(AuthorizationLevel.Anonymous, "delete", Route = "raids/{id}")] HttpRequest request,
+        string id, CancellationToken token) => Handle(request, "edit", async () =>
+    {
+        await Owned(request, id, token);
+        await storage.Raids.DeleteEntityAsync(RaidEntity.Partition, id, ETag.All, token);
+        foreach (var upload in await storage.UploadsOf(id, token))
+            await storage.Uploads.DeleteEntityAsync(id, upload.RowKey, ETag.All, token);
+        await storage.DeleteRaidBlobs(id, token);
+        log.LogInformation("Deleted raid {Raid}", id);
+        return new NoContentResult();
     });
 
     // Asks the job to merge again, in case an earlier try was lost. Merging the same inputs twice changes nothing.
@@ -225,6 +247,7 @@ public sealed class RaidApi(Storage storage, Limiter limiter, ILogger<RaidApi> l
         catch (RuleException e) { return Error(400, e.Message); }
         catch (MissingException) { return Error(404, "There's no raid here. Check the link."); }
         catch (ForbiddenException) { return Error(403, "That edit link isn't right for this raid."); }
+        catch (RefusedException e) { return Error(e.Status, e.Message); }
         catch (JsonException) { return Error(400, "The request wasn't understood."); }
     }
 
@@ -260,6 +283,10 @@ public sealed class RaidApi(Storage storage, Limiter limiter, ILogger<RaidApi> l
     private sealed class MissingException : Exception;
     private sealed class ForbiddenException : Exception;
     private sealed class RejectedException(string message) : Exception(message);
+    private sealed class RefusedException(int status, string message) : Exception(message)
+    {
+        public int Status => status;
+    }
 }
 
 internal static class ResultExtensions

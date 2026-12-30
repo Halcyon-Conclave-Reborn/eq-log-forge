@@ -125,6 +125,12 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
                 }, token))
                 log.LogInformation("Raid {Raid} merged from {Count} clips ({Signature})", id, ready.Count, signature);
         }
+        catch (RequestFailedException e) when (e.Status == 404)
+        {
+            // Deleted while this ran (a row it updates is gone): remove anything written since, or try again.
+            if (await storage.Raid(id, CancellationToken.None) != null) throw;
+            await storage.DeleteRaidBlobs(id, CancellationToken.None);
+        }
         finally
         {
             Directory.Delete(work, true);
@@ -139,7 +145,12 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
         for (var attempt = 0; attempt < 5; attempt++)
         {
             var raid = await storage.Raid(id, token);
-            if (raid == null) return false;
+            if (raid == null)
+            {
+                // Deleted while merging: leave nothing behind.
+                await storage.DeleteRaidBlobs(id, token);
+                return false;
+            }
             var uploads = await storage.UploadsOf(id, token);
             var current = uploads.Any(u => u.State == UploadState.Ready) ? RaidState.Signature(raid, uploads) : null;
             if (current != signature)

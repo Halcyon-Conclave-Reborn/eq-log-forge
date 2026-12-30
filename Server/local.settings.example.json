@@ -2,7 +2,8 @@
   "IsEncrypted": false,
   "Values": {
     "AzureWebJobsStorage": "UseDevelopmentStorage=true",
-    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated"
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+    "RaidCreateCodeHash": "3d6fa38f7f6911b2c6a0eee9780c58c62de86d19d1a3631c7457aaf55c2d72e4"
   },
   "Host": {
     "LocalHttpPort": 7071,

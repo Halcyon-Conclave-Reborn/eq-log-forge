@@ -1,12 +1,13 @@
 // EQ Log Forge shared raid pages: one storage account and one Flex Consumption function app (Server/).
-// Deploy with .github/workflows/deploy-raids.yml, or by hand:
-//   az group create -n eqlogforge-raids -l <region>
-//   az deployment group create -g eqlogforge-raids -f infra/main.bicep -p location=<region>
+// Deployed by hand with the az CLI (README.md, "Shared raid pages"); .github/workflows/deploy-raids.yml deploys only the code:
+//   az group create -n eqlogforge-raids -l centralus
+//   az deployment group create -g eqlogforge-raids -f infra/main.bicep -p createCodeHash=<SHA-256 of the guild code>
+// Pass createCodeHash every time: this template sets all of the app's settings, so leaving it out switches creating off.
 // The names below are also in WebForge/wwwroot/raid-config.js and the raid pages' Content-Security-Policy; change all
 // of them together.
 
 @description('Azure region; it must offer the Flex Consumption plan (az functionapp list-flexconsumption-locations).')
-param location string = resourceGroup().location
+param location string = 'centralus'
 
 @description('Function app name: the API is https://<appName>.azurewebsites.net/api.')
 param appName string = 'eqlogforge-raids'
@@ -20,9 +21,13 @@ param pagesOrigin string = 'https://halcyon-conclave-reborn.github.io'
 @description('Most instances the app may scale out to. Each one runs one request, or one merge, at a time.')
 param maximumInstanceCount int = 40
 
+@description('SHA-256 of the guild code that starting a raid page needs, as lowercase hex. Empty: no one can start one.')
+@secure()
+param createCodeHash string = ''
+
 @description('Send logs to Application Insights (capped at dailyCapGb a day).')
 param monitoring bool = true
-param dailyCapGb string = '0.2'
+param dailyCapGb string = '0.1'
 
 var blobRoles = {
   // Includes generateUserDelegationKey, which the app needs to hand out upload links without account keys.
@@ -196,6 +201,7 @@ resource settings 'Microsoft.Web/sites/config@2024-04-01' = {
     AzureWebJobsStorage__accountName: storage.name
     AzureWebJobsStorage__credential: 'managedidentity'
     RaidPagesOrigins: pagesOrigin
+    RaidCreateCodeHash: createCodeHash
   }, monitoring ? {
     APPLICATIONINSIGHTS_CONNECTION_STRING: insights!.properties.ConnectionString
     APPLICATIONINSIGHTS_AUTHENTICATION_STRING: 'Authorization=AAD'

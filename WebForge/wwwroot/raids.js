@@ -29,7 +29,10 @@
     $('create-error').hidden = true;
     $('create-button').disabled = true;
     try {
-      const made = await api('POST', 'raids', { title: $('title').value, listed: !$('unlisted').checked });
+      const code = $('create-code').value.trim();
+      const made = await api('POST', 'raids', { title: $('title').value, listed: !$('unlisted').checked }, null,
+        { 'X-Create-Code': code });
+      store.saveCode(code);
       store.saveEditToken(made.id, made.editToken);
       $('share-link').textContent = raidLink(made.id);
       $('edit-link').textContent = editLink(made.id, made.editToken);
@@ -45,6 +48,7 @@
     }
   }
 
+  $('create-code').value = store.code();
   $('create-form').addEventListener('submit', create);
   $('copy-share').addEventListener('click', (e) => copy($('share-link').textContent, e.target));
   $('copy-edit').addEventListener('click', (e) => copy($('edit-link').textContent, e.target));

@@ -1,25 +1,21 @@
 name: Deploy the shared raid server
 
-# Run by hand (Actions → Deploy the shared raid server → Run workflow). Signs in to Azure with OpenID Connect, so no
-# secret passwords are stored: set the repository variables AZURE_CLIENT_ID, AZURE_TENANT_ID and
-# AZURE_SUBSCRIPTION_ID for an app registration (or managed identity) with a federated credential for this repository
-# and the "azure" environment, allowed to deploy to the resource group (Owner, or Contributor plus
-# Role Based Access Control Administrator, since the template assigns the app its storage roles). README.md has the steps.
+# Deploys Server/ (the raid pages' API and merge job) to its existing Flex Consumption function app whenever main changes
+# the server, Core or this file, or when run by hand. The Azure resources themselves (infra/main.bicep) are deployed by
+# hand with the az CLI; see README.md, "Shared raid pages".
+#
+# Signs in with OpenID Connect, so no passwords are stored. Set the repository variables AZURE_CLIENT_ID,
+# AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID (a user-assigned managed identity or app registration with a federated
+# credential for this repository's "azure" environment) and AZURE_FUNCTIONAPP_NAME. The identity needs only the
+# Website Contributor role on the function app. Until all four are set, the tests still run and the deploy is skipped.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'Server/**'
+      - 'Core/**'
+      - '.github/workflows/deploy-raids.yml'
   workflow_dispatch:
-    inputs:
-      resource-group:
-        description: Resource group (created if missing)
-        default: eqlogforge-raids
-        required: true
-      location:
-        description: Azure region with the Flex Consumption plan
-        default: eastus2
-        required: true
-      infrastructure:
-        description: Deploy infra/main.bicep too (not only the code)
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -41,23 +37,30 @@ jobs:
       - run: dotnet test Tests -c Release
       - run: dotnet publish Server -c Release -o server-publish
 
-      - uses: azure/login@v2
+      - name: Check the Azure settings
+        id: azure
+        env:
+          CLIENT: ${{ vars.AZURE_CLIENT_ID }}
+          TENANT: ${{ vars.AZURE_TENANT_ID }}
+          SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          APP: ${{ vars.AZURE_FUNCTIONAPP_NAME }}
+        run: |
+          if [ -n "$CLIENT" ] && [ -n "$TENANT" ] && [ -n "$SUBSCRIPTION" ] && [ -n "$APP" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Not deployed::Set AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID and AZURE_FUNCTIONAPP_NAME to deploy the raid server."
+          fi
+
+      - uses: azure/login@v3
+        if: steps.azure.outputs.ready == 'true'
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Deploy the storage account and function app
-        if: inputs.infrastructure
-        run: |
-          az group create --name "$GROUP" --location "$LOCATION" --output none
-          az deployment group create --resource-group "$GROUP" --template-file infra/main.bicep \
-            --parameters location="$LOCATION" --query properties.outputs --output json
-        env:
-          GROUP: ${{ inputs.resource-group }}
-          LOCATION: ${{ inputs.location }}
-
+      # On Flex Consumption the action finds the plan itself and uses One Deploy.
       - uses: Azure/functions-action@v1
+        if: steps.azure.outputs.ready == 'true'
         with:
-          app-name: eqlogforge-raids
+          app-name: ${{ vars.AZURE_FUNCTIONAPP_NAME }}
           package: server-publish
