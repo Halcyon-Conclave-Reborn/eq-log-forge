@@ -8,7 +8,8 @@
 // copied to eqlog_<Character>_<server>.txt for it) and the two files must be identical. After the merge the coverage
 // timeline must have one row per lined-up log, and the Fights view must list fights and show damage rows for the one
 // with the most combat (fights.png). A range dragged on the timeline must open in Fights, and the fight chosen in Fights
-// must be marked on the timeline.
+// must be marked on the timeline. The Loot view must draw without an error, and show a case's optional "loot" cards
+// ({ "Items": "51" }); clicking its first chest must pick that chest's stretch on the timeline and in Fights (loot.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -174,6 +175,21 @@ function native(c, start, end, folder) {
     });
     await page.screenshot({ path: path.join(folder, 'timeline.png'), clip: shot });
     await page.mouse.move(0, 0);
+    // The Loot view draws itself after the merge; it must not show an error.
+    await page.waitForFunction(() => {
+      const intro = document.getElementById('loot-intro');
+      return intro && intro.textContent !== 'Reading the loot…' || document.querySelector('#loot .notice.error');
+    }, null, { timeout: 60000 });
+    r.loot = {
+      cards: Object.fromEntries(await page.locator('#loot .metric').evaluateAll((cards) => cards.map((card) =>
+        [card.querySelector('.label').textContent, card.querySelector('.value').textContent]))),
+      groups: await page.locator('#loot .loot-head').evaluateAll((heads) => heads.map((head) => head.innerText.replace(/\s+/g, ' '))),
+      empty: await page.locator('#loot-body > .notice').allInnerTexts()
+    };
+    for (const error of await page.locator('#loot .notice.error').allInnerTexts()) problems.push(`${c.name}: Loot view says ${error}`);
+    for (const [label, value] of Object.entries(c.loot ?? {})) {
+      if (r.loot.cards[label] !== value) problems.push(`${c.name}: Loot view shows ${label} ${r.loot.cards[label] ?? 'nothing'}, expected ${value}`);
+    }
     await page.screenshot({ path: path.join(folder, 'result.png'), fullPage: true });
 
     // Fights: listed after the merge, and choosing the one with the most combat shows its damage by actor.
@@ -198,6 +214,30 @@ function native(c, start, end, folder) {
         span, { timeout: 10000 }).then(() => true, () => false);
       if (!r.timelineFollowsFight) problems.push(`${c.name}: the timeline didn't mark the chosen fight ${span}`);
       await page.locator('#fights').screenshot({ path: path.join(folder, 'fights.png') });
+    }
+
+    // Clicking a chest in the Loot view picks its stretch, and the timeline and Fights follow (loot.png).
+    const chest = page.locator('#loot .loot-group').first();
+    if (await chest.count()) {
+      const range = await chest.evaluate((g) => ({ start: g.dataset.start, end: g.dataset.end }));
+      const sent = page.evaluate(() => new Promise((resolve) =>
+        document.addEventListener('forge:select-range', (e) => resolve(e.detail), { once: true })));
+      await chest.locator('.loot-head').click();
+      r.lootPick = await sent;
+      if (r.lootPick.source !== 'loot' || r.lootPick.start !== range.start || r.lootPick.end !== range.end) {
+        problems.push(`${c.name}: clicking a chest sent ${JSON.stringify(r.lootPick)}, not ${JSON.stringify(range)} from loot`);
+      }
+      const span = `${range.start.slice(11)} – ${range.end.slice(11)}`;
+      r.timelineFollowsLoot = await page.waitForFunction((s) => document.querySelector('#timeline .tl-selected')?.textContent.includes(s),
+        span, { timeout: 10000 }).then(() => true, () => false);
+      if (!r.timelineFollowsLoot) problems.push(`${c.name}: the timeline didn't mark the chest's stretch ${span}`);
+      r.fightsFollowLoot = await page.locator(`#fights .fight-detail[data-start="${range.start}"][data-end="${range.end}"]`)
+        .waitFor({ timeout: 120000 }).then(() => true, () => false);
+      if (!r.fightsFollowLoot) problems.push(`${c.name}: Fights didn't show the chest's stretch`);
+      if (!await chest.evaluate((g) => g.classList.contains('picked'))) problems.push(`${c.name}: the clicked chest isn't marked`);
+      const rolls = chest.locator('details.rolls').first();
+      if (await rolls.count()) await rolls.evaluate((d) => { d.open = true; });
+      await page.locator('#loot').screenshot({ path: path.join(folder, 'loot.png') });
     }
 
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);

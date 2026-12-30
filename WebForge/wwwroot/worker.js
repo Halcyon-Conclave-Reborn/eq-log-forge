@@ -72,7 +72,11 @@ const commands = {
   fights: () => JSON.parse(bridge.Fights()),
   fight: ({ start, end }) => JSON.parse(bridge.Fight(start, end)),
   whatDiffered: ({ query }) => JSON.parse(bridge.WhatDiffered(JSON.stringify(query))),
-  whatDifferedEvent: ({ query, index }) => JSON.parse(bridge.WhatDifferedEvent(JSON.stringify(query), index))
+  whatDifferedEvent: ({ query, index }) => JSON.parse(bridge.WhatDifferedEvent(JSON.stringify(query), index)),
+  // The Loot view (loot.js).
+  loot: ({ settings }) => JSON.parse(bridge.Loot(settings)),
+  lootHolders: ({ query }) => JSON.parse(bridge.LootHolders(query)),
+  lootScan: ({ reference }) => JSON.parse(bridge.LootScan(reference))
 };
 Object.assign(commands, sendCommands(() => ({ bridge, FS }), { mount, unmount, folders }));
 

@@ -38,6 +38,7 @@ public static class FightViews
 {
     private const string Format = "yyyy-MM-dd HH:mm:ss";
     private const string OutsideSpan = "Outside shared span";
+    private const int MaxEventRows = 5000; // fights.js MAX_EVENT_ROWS must match.
 
     private sealed record Metric(string Key, string Name, string Who, string Measure, EventKind Kind, bool ByTarget);
 
@@ -121,7 +122,7 @@ public static class FightViews
         }
         var index = comparison.Rows.Select((row, i) => (row, i))
             .ToDictionary(p => p.row, p => p.i, (IEqualityComparer<EventDifference>)ReferenceEqualityComparer.Instance);
-        var page = Sort(shown, query.Sort, query.Descending).Take(Math.Clamp(query.Limit, 1, 5000))
+        var page = Sort(shown, query.Sort, query.Descending).Take(Math.Clamp(query.Limit, 1, MaxEventRows))
             .Select(r => new FightEvent(index[r], Stamp(r.Time), r.SeenBy, r.Marks, r.Amount, r.Action, r.Match, r.Context))
             .ToArray();
 

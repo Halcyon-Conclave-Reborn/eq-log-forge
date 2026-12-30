@@ -29,6 +29,10 @@ public class EqParserTests
     [DataRow("You have joined the raid.", "Aria joined the raid.")]
     [DataRow("Zuvoltik says, 'My leader is Sylvara.'", "Zuvoltik says 'My leader is Sylvara'")]
     [DataRow("Orlen`s warder says, 'My leader is Orlen.'", "orlen`s warder says, 'my leader is ORLEN.'")]
+    [DataRow("--You have looted a Gem of Ages from an ornate chest .--", "--Aria has looted a Gem of Ages from an ornate chest .--")]
+    [DataRow("A Brass Key was given to you.", "A Brass Key was given to Aria.")]
+    [DataRow("You grabbed a Brass Key from an ornate chest .", "Aria grabbed a Brass Key from an ornate chest .")]
+    [DataRow("You have been delegated Raid Master Looter.", "Aria has been delegated Raid Master Looter.")]
     public void ObserversAgreeAndExportDoesNotDependOnReader(string local, string remote)
     {
         var first = EqParser.Parse(default, 1, "Aria", local);
@@ -78,6 +82,12 @@ public class EqParserTests
     [DataRow("Bob says out of character, 'My leader is Orlen.'")]
     [DataRow("Bob says, 'secret', Fennix says, 'My leader is Orlen.'")]
     [DataRow("You say, 'My leader is Orlen.'")]
+    [DataRow("Bob tells the raid, 'Al rolled a 5 on Sword.'")]
+    [DataRow("Bob tells the raid,  '--Al has looted a Sword from a bat's corpse.--'")]
+    [DataRow("Bob says, 'A Sword was given to Al.'")]
+    [DataRow("Bob rolled a 5 on Sword. secret")]
+    [DataRow("--Al has looted a Sword.--")]
+    [DataRow("Al won the need roll on 0 item(s): Sword with a roll of 5.")]
     public void UnknownOrPrivateLinesAreNotRetained(string action) =>
         Assert.IsNull(EqParser.Parse(default, 1, "Aria", action));
 
@@ -91,5 +101,45 @@ public class EqParserTests
         Assert.AreEqual("Targeted (Player): Ben", EqParser.Parse(default, 3, "Aria", "Targeted (Player)  Ben")?.Text);
         Assert.IsFalse(EqParser.Parse(default, 4, "Aria", "Targeted (NPC): a bat")!.Exportable);
         Assert.IsTrue(EqParser.Parse(default, 5, "Aria", "Aria has joined the group.")!.Exportable);
+    }
+
+    [TestMethod]
+    public void LootLinesKeepTheirFields()
+    {
+        (string Action, LootLine Loot)[] cases =
+        [
+            ("Bob rolled a 812 on Ring of the Bat.", new(LootAction.Roll, "Bob", "Ring of the Bat", 1, 812, false, "")),
+            ("Bob rolled a 3 on .", new(LootAction.Roll, "Bob", "", 1, 3, false, "")),
+            ("Cal won the greed roll on 2 item(s): Bat's Wing with a roll of 640.",
+                new(LootAction.Win, "Cal", "Bat's Wing", 2, 640, false, "")),
+            ("Dee won the need roll on 1 item(s): Blade, Edge of Night with a roll of 999.",
+                new(LootAction.Win, "Dee", "Blade, Edge of Night", 1, 999, true, "")),
+            ("No one was interested in the 3 item(s): Spider Silk. These items can be randomed again or will be available " +
+                "to everyone after the corpse unlocks.", new(LootAction.NoOne, "", "Spider Silk", 3, 0, false, "")),
+            ("--You have looted 2 Spider Silk from Fippy`s Treasures .--",
+                new(LootAction.Looted, "Aria", "Spider Silk", 2, 0, false, "Fippy`s Treasures ")),
+            ("--Bob has looted an Ember from a fire beetle's corpse.--",
+                new(LootAction.Looted, "Bob", "Ember", 1, 0, false, "a fire beetle's corpse")),
+            ("2 Brass Keys were given to Cal.", new(LootAction.Given, "Cal", "Brass Keys", 2, 0, false, "")),
+            ("Dee grabbed a Brass Key from an ornate chest .", new(LootAction.Grabbed, "Dee", "Brass Key", 1, 0, false, "an ornate chest ")),
+            ("**A Magic Die is rolled by Bob. It could have been any number from 0 to 1000, but this time it turned up a 77.",
+                new(LootAction.Random, "Bob", "", 1, 77, false, "") { Low = 0, High = 1000 }),
+            ("A fiery chest has been defeated by a group of hardy adventurers! Please join us in congratulating Bob along " +
+                "with everyone else who participated in this achievement!", new(LootAction.Defeated, "Bob", "", 0, 0, false, "A fiery chest")),
+            ("Cal has been delegated Raid Master Looter.", new(LootAction.MasterLooter, "Cal", "", 0, 0, false, "")),
+            ("Cal is no longer delegated Raid Master Looter. ", new(LootAction.MasterLooterEnd, "Cal", "", 0, 0, false, ""))
+        ];
+        foreach (var (action, loot) in cases)
+        {
+            var parsed = EqParser.Parse(default, 1, "Aria", action);
+            Assert.AreEqual(EventKind.Loot, parsed?.Kind, action);
+            Assert.AreEqual(loot, parsed!.Loot, action);
+            Assert.IsTrue(parsed.Exportable && !parsed.IsCombat, action);
+            // The rewritten text reads back as the same line.
+            Assert.AreEqual(parsed.Signature, EqParser.Parse(default, 2, "Cal", parsed.Text)?.Signature, action);
+        }
+        var chest = EqParser.Parse(default, 1, "Aria", cases[5].Action)!;
+        Assert.IsTrue(chest.Loot!.IsObject);
+        Assert.AreEqual("--Aria has looted 2 Spider Silk from Fippy`s Treasures .--", chest.Text);
     }
 }

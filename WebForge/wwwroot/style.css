@@ -374,6 +374,81 @@ dialog.differ::backdrop { background: rgba(5, 8, 14, 0.72); }
   .context-row > :nth-child(5), .context-row > :nth-child(6) { display: none; }
 }
 
+/* loot */
+.loot .muted { color: var(--muted); }
+.loot-settings { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; margin: 14px 0 4px; }
+.loot-settings input[type="number"] {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 8px; width: 5rem; font-variant-numeric: tabular-nums;
+}
+.loot-settings .check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.loot-settings .check input { width: 18px; height: 18px; accent-color: var(--gold); }
+.loot-ignore { flex-basis: 100%; margin-top: 0; }
+.loot-ignore .hint { margin-top: 6px; }
+.loot .cards { margin-top: 16px; }
+
+.loot-group { margin-top: 18px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.loot-group.picked { border-color: var(--gold); box-shadow: inset 3px 0 0 var(--gold); }
+.loot-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 12px; background: var(--card-2);
+  width: 100%; border: none; border-radius: 0; text-align: left;
+}
+.loot-head:hover:not(:disabled) { background: #29354b; }
+.loot-head:focus-visible { outline-offset: -2px; }
+.loot-head .title { font-weight: 600; }
+.loot-head .side { margin-left: auto; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.loot-group .grid th:first-child, .loot-group .grid td:first-child { padding-left: 12px; }
+.loot-group .grid tr:last-child td { border-bottom: none; }
+
+.place, .pill {
+  display: inline-block; border-radius: 999px; padding: 0 9px; font-size: 0.78rem; font-weight: 600; line-height: 1.6;
+  white-space: nowrap; border: 1px solid var(--line); color: var(--muted);
+}
+.place.chest { color: #1b1408; background: var(--gold); border-color: transparent; }
+.place.boss { color: #2a0d0d; background: var(--red); border-color: transparent; }
+.pill.need { color: var(--gold-2); border-color: var(--gold); }
+.pill.greed { color: var(--teal); border-color: var(--teal); }
+.pill.random { color: #c9b3ff; border-color: #8f78d6; }
+.pill.given, .pill.grabbed { color: #9fd3ff; border-color: #5b9bd5; }
+.pill.transfer { color: var(--gold-2); border-style: dashed; border-color: var(--gold); }
+.pill.unclaimed { border-style: dashed; }
+
+button.item {
+  background: none; border: none; padding: 0; color: var(--text); text-align: left; font: inherit; cursor: pointer;
+}
+button.item:hover:not(:disabled) { color: var(--teal); text-decoration: underline; }
+.loot .waiting { color: var(--gold); }
+.loot .tag { color: var(--muted); font-size: 0.85rem; }
+.loot tr.ignored td { opacity: 0.5; }
+
+.loot details.rolls { margin: 2px 0 0; font-size: 0.85rem; }
+.loot details.rolls summary { color: var(--muted); }
+.loot details.rolls[open] summary { color: var(--teal); }
+.loot details.rolls ol {
+  list-style: none; margin: 4px 0 2px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  gap: 0 16px;
+}
+/* The same columns in every chest's table. */
+.loot-items { table-layout: fixed; min-width: 640px; }
+.loot-items th:nth-child(2) { width: 9.5rem; }
+.loot-items th:nth-child(3) { width: 9rem; }
+.loot-items th:nth-child(4) { width: 4.5rem; }
+.loot-items th:nth-child(5) { width: 8.5rem; }
+.loot-items td { overflow-wrap: anywhere; }
+.loot details.rolls li { display: flex; justify-content: space-between; gap: 8px; min-width: 0; color: var(--muted); }
+.loot details.rolls li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loot details.rolls li.top { color: var(--text); font-weight: 600; }
+.loot details.rolls .num { font-variant-numeric: tabular-nums; }
+
+.loot-players tr.over td { background: rgba(240, 128, 128, 0.12); }
+.loot-players .tag.over { color: var(--red); font-weight: 600; }
+
+.loot-search { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.loot-search input { flex: 1 1 16rem; max-width: 24rem; }
+.loot-who td:last-child { white-space: nowrap; }
+
+body.busy .loot-settings input, body.busy .loot button, body.busy .loot input { pointer-events: none; opacity: 0.6; }
+
 /* send */
 .paths { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 18px 0; }
 .path-choice {

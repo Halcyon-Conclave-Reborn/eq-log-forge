@@ -153,4 +153,15 @@ public sealed class SessionFinderTests
         Assert.IsFalse(raid.Left);
         Assert.AreEqual(Start.AddSeconds(465), raid.End);
     }
+
+    [TestMethod]
+    public void ChestLootAfterTheLastFightBelongsToTheRaid()
+    {
+        var log = Write((0, Join), (10, Hit), (200, "Bob rolled a 812 on Ring of the Bat."),
+            (220, "--You have looted a Ring of the Bat from an ornate chest .--"),
+            (240, "Bob tells the raid, 'Al rolled a 5 on Sword.'"),
+            (300, "**A Magic Die is rolled by Bob. It could have been any number from 0 to 100, but this time it turned up a 7."),
+            (560, "--Bob has looted a Gem from an ornate chest .--"));
+        Assert.AreEqual(Start.AddSeconds(220), SessionFinder.Find(log).Single().End);
+    }
 }

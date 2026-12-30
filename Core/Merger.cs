@@ -283,7 +283,57 @@ public static class Merger
         Flush();
         FlagDelayedCopies(output, token);
         RepairCrossedRepeats(output, alignments[0].Character, token);
+        FoldLootEchoes(output, token);
         return output;
+    }
+
+    // Every log in range writes each loot line once, and the game repeats one only when it happens again, so within a
+    // few seconds a loot line happened as many times as the log that saw it most often recorded it. A slow log can
+    // stamp its copy two seconds late, past one-second pairing; such a copy joins a row that lacks that log.
+    private static void FoldLootEchoes(List<UnionEvent> events, CancellationToken token)
+    {
+        var window = TimeSpan.FromSeconds(3);
+        var clusters = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        HashSet<int> remove = [];
+        void Fold(List<int> cluster)
+        {
+            if (cluster.Count < 2) return;
+            var most = cluster.SelectMany(i => events[i].Witnesses.Select(w => w.Character).Distinct())
+                .CountBy(name => name).Max(p => p.Value);
+            if (cluster.Count <= most) return;
+            var keep = cluster.OrderByDescending(i => events[i].Witnesses.Count).ThenBy(i => i).Take(most).Order().ToArray();
+            var witnesses = keep.ToDictionary(i => i, i => events[i].Witnesses.ToList());
+            foreach (var extra in cluster.Except(keep))
+            {
+                foreach (var witness in events[extra].Witnesses)
+                {
+                    var home = keep.Where(i => witnesses[i].All(w => w.Character != witness.Character))
+                        .OrderBy(i => Math.Abs((events[i].Time - events[extra].Time).Ticks)).ThenBy(i => i).FirstOrDefault(-1);
+                    if (home >= 0) witnesses[home].Add(witness);
+                }
+                remove.Add(extra);
+            }
+            foreach (var i in keep)
+                if (witnesses[i].Count != events[i].Witnesses.Count)
+                    events[i] = events[i] with { Witnesses = witnesses[i] };
+        }
+        for (int i = 0; i < events.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var e = events[i].Representative;
+            if (e.Kind != EventKind.Loot) continue;
+            if (clusters.TryGetValue(e.Signature, out var cluster) && events[i].Time - events[cluster[^1]].Time <= window)
+            {
+                cluster.Add(i);
+                continue;
+            }
+            if (cluster != null) Fold(cluster);
+            clusters[e.Signature] = [i];
+        }
+        foreach (var cluster in clusters.Values) Fold(cluster);
+        if (remove.Count == 0) return;
+        int index = 0;
+        events.RemoveAll(_ => remove.Contains(index++));
     }
 
     // A sees X,Y,X at t,t+1,t+1 and B sees X,Y,X at t+1,t+1,t+2. Matching X at

@@ -1,9 +1,5 @@
 {
   "logs": "C:\\path\\to\\EverQuest\\Logs",
-  "parity": {
-    "logs": ["eqlog_*.txt", "C:\\path\\to\\renamed-raid.txt"],
-    "identity": { "C:\\path\\to\\renamed-raid.txt": "Quillon,teek" }
-  },
   "e2e": {
     "raid": { "log": "eqlog_Orlen_teek.txt", "boxed": "eqlog_Maelis_teek.txt", "day": "Dec 17", "time": "20:00" },
     "live": { "log": "eqlog_Brenna_teek.txt", "day": "Jun 17", "time": "20:00" },
@@ -18,7 +14,8 @@
       { "name": "Three logs, one renamed", "reference": "Orlen", "cancel": true,
         "files": ["C:\\path\\to\\EverQuest\\Logs\\eqlog_Orlen_teek.txt", "C:\\path\\to\\renamed-raid.txt",
           "C:\\path\\to\\eqlog_Durn_teek-selected.txt"],
-        "identities": { "renamed-raid.txt": { "character": "Quillon", "server": "teek" } } }
+        "identities": { "renamed-raid.txt": { "character": "Quillon", "server": "teek" } },
+        "loot": { "Chests": "1", "Items": "51", "Need / greed wins": "24 / 1", "Handed out": "21" } }
     ]
   },
   "send": {
