@@ -136,6 +136,40 @@ public sealed class RaidEncountersTests
     }
 
     [TestMethod]
+    public void OutsideItsInstanceARaidsTaskMakesNoFightPartOfIt()
+    {
+        Boundary Task(string who, int second) =>
+            new(who, Start.AddSeconds(second), "You have been assigned the task 'Guardian of the House'.", EventKind.Task);
+        var view = Build([
+            // The task taken, the raid kills what stands near its giver, a named one too, then goes in.
+            .. Fight("Aria", "a moss snake", 100, 200), Line(200, "Aria", "A moss snake was slain by Aria!"),
+            .. Fight("Aria", "Fearsniffer", 300, 500), Line(500, "Aria", "Fearsniffer was slain by Aria!"),
+            .. Fight("Aria", "Lilth", 700, 900), .. Fight("Borin", "Lilth", 700, 900), Line(900, "Borin", "Lilth was slain by Borin!")],
+            Zone("Aria", 0, "House of Thule, Upper Floors"), Zone("Borin", 0, "House of Thule, Upper Floors"),
+            Task("Aria", 50), Task("Borin", 50),
+            Zone("Aria", 600, "House of Thule - Second Floor"), Zone("Borin", 610, "House of Thule - Second Floor"));
+
+        CollectionAssert.AreEqual(new[] { null, null, "Guardian of the House" }, RaidEncounters.Fights(view).Select(f => f.Raid).ToArray());
+        var found = RaidEncounters.Find(view);
+        CollectionAssert.AreEqual(new[] { "Fearsniffer ", "Lilth Guardian of the House" }, found.Select(e => $"{e.Name} {e.Raid}").ToArray());
+        CollectionAssert.AreEqual(new[] { 2 }, RaidEncounters.Instances(view).Single().Attempts.Single().Fights.ToArray());
+        Assert.AreEqual("Thu Dec 17 · Guardian of the House", RaidEncounters.Title(Start, found));
+    }
+
+    [TestMethod]
+    public void ARaidWhoseInstanceHasTheOpenZonesNameIsKnownByItsTask()
+    {
+        var view = Build([
+            .. Fight("Aria", "a shade", 100, 200), Line(200, "Aria", "A shade was slain by Aria!"),
+            .. Fight("Borin", "Xibobtik", 500, 700), Line(700, "Borin", "Xibobtik was slain by Borin!")],
+            Zone("Aria", 0, "Darklight Caverns"), Zone("Borin", 0, "Darklight Caverns"),
+            new("Aria", Start.AddSeconds(50), "You have been assigned the task 'The Spirit Fades'.", EventKind.Task));
+
+        CollectionAssert.AreEqual(new[] { "The Spirit Fades", "The Spirit Fades" }, RaidEncounters.Fights(view).Select(f => f.Raid).ToArray());
+        Assert.AreEqual("The Spirit Fades", RaidEncounters.Find(view).Single().Raid);
+    }
+
+    [TestMethod]
     public void ARaidWithNoBossFoundIsOneEncounterNamedAfterIt()
     {
         var view = Build([
