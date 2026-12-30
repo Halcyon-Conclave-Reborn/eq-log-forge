@@ -395,8 +395,9 @@
             onclick: () => { if (open) state.open.delete(key); else state.open.add(key); redraw(); } },
           el('span', { class: 'when' }, clock(d.at)),
           el('span', { class: 'what' }, d.killer ? `Killed by ${shown(d.killer)}` : 'Died'),
-          el('span', { class: 'blow' }, blow ? `Killing blow: ${shown(names[blow[2]])}'s ${names[blow[4]] ?? 'hit'} for ` +
-            `${count(blow[5])}${blow[6] ? ' (critical)' : ''}` : 'No killing blow in the log'),
+          el('span', { class: 'blow' }, blow ? `Killing blow: ${names[blow[2]] ? `${names[blow[2]]}'s ` : ''}` +
+            `${names[blow[4]] ?? (names[blow[2]] ? 'hit' : 'a hit')} for ${count(blow[5])}${blow[6] ? ' (critical)' : ''}`
+            : 'No killing blow in the log'),
           el('span', { class: 'fight' }, label(d.fight.number))),
           open ? recap(d) : null);
       }))
@@ -419,7 +420,7 @@
         el('tbody', {}, d.events.map(([before, heal, source, kind, ability, amount, crit]) =>
           el('tr', { class: heal ? 'heal' : 'hit' },
             el('td', { class: 'num muted' }, before ? `−${before}s` : '0s'),
-            el('td', {}, shown(names[source])),
+            el('td', {}, names[source] || el('span', { class: 'muted' }, 'No name in the log')),
             el('td', {}, ability >= 0 ? names[ability] : el('span', { class: 'muted' }, 'No spell named'),
               ' ', el('span', { class: `bd-kind k${heal ? `h${kind}` : kind}` }, heal ? HEALS[kind] : KINDS[kind])),
             el('td', { class: 'num amount', title: crit ? 'A critical' : null }, `${heal ? '+' : '−'}${count(amount)}${crit ? ' ✦' : ''}`))))));
