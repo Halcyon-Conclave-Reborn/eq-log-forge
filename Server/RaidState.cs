@@ -3,7 +3,7 @@ namespace ForgeServer;
 // A raid's state as the pages see it, worked out from its table rows each time, so it can't drift out of step.
 public static class RaidState
 {
-    public static BuildSettings Settings(RaidEntity raid) => new(raid.Reference,
+    public static BuildSettings Settings(RaidEntity raid) => new(Value(raid.Reference),
         string.IsNullOrEmpty(raid.Start) ? null : Rules.Time(raid.Start), string.IsNullOrEmpty(raid.End) ? null : Rules.Time(raid.End));
 
     public static string Signature(RaidEntity raid, IEnumerable<UploadEntity> uploads) =>
@@ -16,7 +16,11 @@ public static class RaidState
         var signature = Signature(raid, uploads);
         if (signature == raid.BuiltSignature) return ("ready", null);
         if (signature == raid.FailedSignature) return ("failed", raid.FailedMessage);
-        return (signature == raid.Building ? "building" : "queued", null);
+        if (signature != raid.Building) return ("queued", null);
+        // A merge that ran out of retries leaves Building set; after the job's time limit it has certainly stopped.
+        return raid.BuildingSince is { } since && DateTimeOffset.UtcNow - since > TimeSpan.FromMinutes(35)
+            ? ("failed", "The merge stopped before it finished. The raid's creator can try again with Rebuild.")
+            : ("building", null);
     }
 
     public static RaidView View(RaidEntity raid, IReadOnlyCollection<UploadEntity> uploads, bool editor, Storage? storage)
@@ -26,7 +30,7 @@ public static class RaidState
             ? new(storage.ResultsBase(raid.RowKey, built), raid.BuiltReference ?? "", raid.BuiltStart ?? "", raid.BuiltEnd ?? "",
                 raid.BuiltAt?.ToString("O") ?? "")
             : null;
-        return new(raid.RowKey, raid.Title, raid.Listed, raid.Created.ToString("O"), Value(raid.Server), raid.Reference, raid.Start, raid.End,
+        return new(raid.RowKey, raid.Title, raid.Listed, raid.Created.ToString("O"), Value(raid.Server), Value(raid.Reference), Value(raid.Start), Value(raid.End),
             status, message, editor, uploads.Where(u => u.State != UploadState.Waiting).Select(Upload).ToArray(), results);
     }
 
@@ -37,8 +41,8 @@ public static class RaidState
     {
         var built = !string.IsNullOrEmpty(raid.BuiltSignature);
         return new(raid.RowKey, raid.Title, raid.Created.ToString("O"), Value(raid.Server), raid.Uploads,
-            built ? "ready" : raid.Uploads > 0 ? "building" : "empty", built ? raid.BuiltReference : raid.Reference,
-            built ? raid.BuiltStart : raid.Start, built ? raid.BuiltEnd : raid.End);
+            built ? "ready" : raid.Uploads > 0 ? "building" : "empty", Value(built ? raid.BuiltReference : raid.Reference),
+            Value(built ? raid.BuiltStart : raid.Start), Value(built ? raid.BuiltEnd : raid.End));
     }
 
     private static string? Value(string? text) => string.IsNullOrEmpty(text) ? null : text;

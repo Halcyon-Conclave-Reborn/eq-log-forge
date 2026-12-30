@@ -70,7 +70,12 @@ public sealed class RaidApi(Storage storage, Limiter limiter, ILogger<RaidApi> l
             var window = Rules.Window(body.Start, body.End);
             (raid.Start, raid.End) = window is { } w ? (Rules.Stamp(w.Start), Rules.Stamp(w.End)) : (null, null);
         }
-        await storage.Raids.UpdateEntityAsync(raid, ETag.All, TableUpdateMode.Replace, token);
+        // Only the columns edited here, so a merge finishing meanwhile keeps its results. Empty text means unset.
+        await storage.Raids.UpdateEntityAsync(new TableEntity(RaidEntity.Partition, id)
+        {
+            ["Title"] = raid.Title, ["Listed"] = raid.Listed, ["Reference"] = raid.Reference ?? "", ["Start"] = raid.Start ?? "",
+            ["End"] = raid.End ?? ""
+        }, ETag.All, TableUpdateMode.Merge, token);
         var uploads = await storage.UploadsOf(id, token);
         if (RaidState.Settings(raid) != before && uploads.Any(u => u.State == UploadState.Ready)) await storage.Enqueue(id, token);
         return Json(RaidState.View(raid, uploads, true, storage), ApiJson.Default.RaidView);
@@ -82,11 +87,10 @@ public sealed class RaidApi(Storage storage, Limiter limiter, ILogger<RaidApi> l
         HttpRequest request, string id, CancellationToken token) => Handle(request, "rebuild", async () =>
     {
         var raid = await Owned(request, id, token);
-        if (raid.FailedSignature != null)
-        {
-            raid.FailedSignature = raid.FailedMessage = null;
-            await storage.Raids.UpdateEntityAsync(raid, ETag.All, TableUpdateMode.Replace, token);
-        }
+        // Only these columns, so a merge finishing meanwhile keeps its results.
+        raid.FailedSignature = raid.FailedMessage = raid.Building = "";
+        await storage.Raids.UpdateEntityAsync(new TableEntity(RaidEntity.Partition, id)
+            { ["FailedSignature"] = "", ["FailedMessage"] = "", ["Building"] = "" }, ETag.All, TableUpdateMode.Merge, token);
         await storage.Enqueue(id, token);
         return Json(RaidState.View(raid, await storage.UploadsOf(id, token), true, storage), ApiJson.Default.RaidView, 202);
     });

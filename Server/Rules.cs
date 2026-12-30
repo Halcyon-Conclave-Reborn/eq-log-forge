@@ -64,7 +64,8 @@ public static partial class Rules
 
     private static string Text(string? value, int max, string message)
     {
-        var text = Spaces().Replace(new string((value ?? "").Where(c => !char.IsControl(c)).ToArray()), " ").Trim();
+        var spaced = Spaces().Replace(value ?? "", " ");
+        var text = new string(spaced.Where(c => !char.IsControl(c)).ToArray()).Trim();
         return text.Length is > 0 && text.Length <= max ? text : throw new RuleException(message);
     }
 }

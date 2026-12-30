@@ -8,7 +8,7 @@ namespace ForgeServer;
 public sealed record BuildSettings(string? Reference, DateTime? Start, DateTime? End);
 
 // The results of one rebuild, as files for the page. The view files hold exactly the JSON WebForge's Bridge returns for
-// the same merge, so raid.html draws them with the merge page's own timeline.js and fights.js.
+// the same merge, so raid.html draws them with the merge page's own timeline.js, fights.js and loot.js.
 public sealed record Manifest(string Reference, string Start, string End, bool ChosenWindow, int Aligned, bool Exportable,
     string? FileName, int[] Timelines, int Fights);
 
@@ -16,7 +16,11 @@ public static class Builder
 {
     // The coverage timeline is stored at these widths; the page takes the one that fits (timeline.js asks for 24 to 400).
     public static readonly int[] TimelineBins = [100, 200, 300, 400];
-    public const string Describe = "describe.json", Note = "note.txt", Fights = "fights.json", ManifestFile = "manifest.json";
+    public const string Describe = "describe.json", Note = "note.txt", Fights = "fights.json", Loot = "loot.json",
+        ManifestFile = "manifest.json";
+    // The Loot view is stored with everything shown and nothing ignored; raid.js narrows it to the reader's settings
+    // the way LootLedger.View does.
+    public static readonly LootSettings LootStored = new(Everything: true);
     public static string Timeline(int bins) => $"timeline-{bins}.json";
     // Fight 0 is the whole raid.
     public static string Fight(int number) => $"fight-{number}.json";
@@ -66,6 +70,7 @@ public static class Builder
             Write(Fight(fight.Number), JsonSerializer.Serialize(FightViews.Detail(view, Rules.Time(fight.Start), Rules.Time(fight.End)),
                 ViewJson.Default.FightDetail));
         }
+        Write(Loot, JsonSerializer.Serialize(LootLedger.Build(raid).View(LootStored), LootViewJson.Default.LootView));
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length);
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
