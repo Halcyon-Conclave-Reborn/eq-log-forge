@@ -204,7 +204,7 @@
   function statusText(r) {
     const ready = r.uploads.filter((u) => u.state === 'ready').length;
     switch (r.status) {
-      case 'empty': return 'No logs yet. Add your clip below, and share this page with the other raiders.';
+      case 'empty': return 'No logs yet. Add yours below, and share this page with the other raiders.';
       case 'checking': return 'Checking a new clip…';
       case 'queued': return `Waiting to merge ${ready === 1 ? 'the clip' : `${ready} clips`}…`;
       case 'building': return `Merging ${ready === 1 ? 'the clip' : `${ready} clips`}… This can take a minute.`;
@@ -278,7 +278,9 @@
 
   // ---------- Sending a clip ----------
 
-  function put(url, file, progress) {
+  const aborted = () => Object.assign(new Error('Cancelled. Nothing was added to this raid.'), { aborted: true });
+
+  function put(url, file, progress, signal) {
     return new Promise((resolve, reject) => {
       const request = new XMLHttpRequest();
       request.open('PUT', url);
@@ -288,8 +290,32 @@
       request.onload = () => request.status >= 200 && request.status < 300 ? resolve()
         : reject(new Error(`The upload failed (${request.status}). Try again.`));
       request.onerror = () => reject(new Error("The upload didn't get through. Check your connection and try again."));
+      request.onabort = () => reject(aborted());
+      signal?.addEventListener('abort', () => request.abort(), { once: true });
       request.send(file);
     });
+  }
+
+  // Sends a clip to this raid: a ticket from the server, the zip straight to storage, then the server checks it.
+  // progress(part) gets 0..1 while the zip goes up, checking() once it's there. Aborting the signal stops it before the
+  // server is told it's there.
+  async function upload(file, { name, fileName, progress = () => {}, checking = () => {}, signal = null }) {
+    if (file.size > MAX_BYTES) throw new Error('That clip is over 25 MB, more than a raid page takes.');
+    const uploads = `raids/${encodeURIComponent(id)}/uploads`;
+    const ticket = await api('POST', uploads, { name, fileName, size: file.size });
+    if (signal?.aborted) throw aborted();
+    await put(ticket.url, file, progress, signal);
+    if (signal?.aborted) throw aborted();
+    checking();
+    await api('POST', `${uploads}/${encodeURIComponent(ticket.id)}/confirm`, {});
+  }
+
+  // The raid's times on its reference character's clock: the ones its creator set, or those of the merged raid.
+  function raidWindow() {
+    const r = state.raid;
+    if (r?.start && r?.end) return { start: r.start, end: r.end, reference: r.reference || r.results?.reference || null };
+    if (r?.results?.start && r.results.end) return { start: r.results.start, end: r.results.end, reference: r.results.reference };
+    return null;
   }
 
   async function send(event) {
@@ -306,10 +332,8 @@
     store.saveName(name);
     try {
       say('Starting…');
-      const ticket = await api('POST', `raids/${encodeURIComponent(id)}/uploads`, { name, fileName: file.name, size: file.size });
-      await put(ticket.url, file, (part) => say(`Sending… ${Math.round(part * 100)}%`));
-      say('Checking…');
-      await api('POST', `raids/${encodeURIComponent(id)}/uploads/${encodeURIComponent(ticket.id)}/confirm`, {});
+      await upload(file, { name, fileName: file.name, progress: (part) => say(`Sending… ${Math.round(part * 100)}%`),
+        checking: () => say('Checking…') });
       say('Thanks! Your clip is in; the raid is merged again in a moment.');
       $('clip').value = '';
     } catch (e) {
@@ -390,6 +414,9 @@
   $('delete-yes').addEventListener('click', deleteRaid);
   $('copy-summary').addEventListener('click', (e) => copy(state.summary, e.target));
   window.addEventListener('hashchange', () => location.reload());
+
+  // For raid-send.js, which makes the raider's clip on this page and sends it here.
+  window.ForgeRaidPage = { id, raid: () => state.raid, window: raidWindow, upload, reload: load };
 
   if (!/^[A-Za-z0-9_-]{22}$/.test(id ?? '')) {
     error('This link is missing its raid. Pick one from the list of shared raids.');
