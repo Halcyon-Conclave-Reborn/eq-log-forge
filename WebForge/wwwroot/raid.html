@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Unlike the merge page, a shared raid page talks to the raid server and its storage, and nowhere else.
+       These origins match raid-config.js. -->
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://eqlogforge-raids.azurewebsites.net https://eqlogforgeraids.blob.core.windows.net; form-action 'none'; base-uri 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="A raid whose logs EQ Log Forge merged together, shared by the raiders.">
+  <title>Shared raid · EQ Log Forge</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="raid-config.js" defer></script>
+  <script src="raid-common.js" defer></script>
+  <script src="timeline.js" defer></script>
+  <script src="fights.js" defer></script>
+  <script src="loot.js" defer></script>
+  <script src="raid.js" defer></script>
+</head>
+<body>
+  <header class="hero">
+    <a href="raids.html"><img src="favicon.svg" alt="Shared raids" class="logo" width="56" height="56"></a>
+    <div>
+      <h1 id="raid-title">Shared raid</h1>
+      <p id="raid-meta">Loading…</p>
+    </div>
+  </header>
+
+  <main>
+    <p id="raid-error" class="notice error" role="alert" hidden></p>
+
+    <section class="card" id="uploads" hidden>
+      <h2>Logs</h2>
+      <p id="raid-status" class="notice" role="status"></p>
+      <div class="scroll">
+        <table class="grid upload-list" id="upload-list" hidden>
+          <thead><tr><th>Sent by</th><th>Characters</th><th class="num">Lines</th><th>Status</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <h3>Add my clip</h3>
+      <form id="add-form" class="raid-form">
+        <div class="window">
+          <label class="field">Your name
+            <input type="text" id="uploader" maxlength="40" required spellcheck="false" placeholder="So others know whose log it is"></label>
+          <label class="field">Clip (.zip)
+            <input type="file" id="clip" accept=".zip,application/zip" required></label>
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary" id="add-button">Add my clip</button>
+          <span id="add-status" class="muted" role="status"></span>
+        </div>
+      </form>
+      <p class="hint">Send the zip <a href="https://halcyon-conclave-reborn.github.io/eq-log-clipper/">EQ Log Clipper</a>
+        makes, up to 25 MB. The server keeps only combat, casts, zoning, raid and loot lines from it, the same ones the
+        clipper keeps; tells, says and every chat channel are thrown away, even if you send a whole log.</p>
+    </section>
+
+    <section class="card" id="editor" hidden>
+      <h2>Raid settings</h2>
+      <p class="hint">You opened this page with its edit link, so you can change these and remove uploads.</p>
+      <form id="edit-form" class="raid-form">
+        <label class="field">Name <input type="text" id="edit-title" maxlength="80" required spellcheck="false"></label>
+        <label class="check"><input type="checkbox" id="edit-unlisted"> Unlisted: only people with the link can find it</label>
+        <div class="window">
+          <label class="field">Whose clock <input type="text" id="edit-reference" spellcheck="false" placeholder="First log's character"></label>
+          <label class="field">From <input type="text" id="edit-start" spellcheck="false" placeholder="yyyy-MM-dd HH:mm:ss"></label>
+          <label class="field">To <input type="text" id="edit-end" spellcheck="false" placeholder="yyyy-MM-dd HH:mm:ss"></label>
+        </div>
+        <p class="hint">Leave the clock and times empty to use the first raid found in the first log, as the merge page
+          does. Times are on that character's clock.</p>
+        <div class="actions">
+          <button type="submit" class="primary">Save</button>
+          <button type="button" id="rebuild">Merge again</button>
+          <button type="button" id="copy-edit">Copy edit link</button>
+          <button type="button" id="forget-edit" class="link">Forget the edit link in this browser</button>
+        </div>
+      </form>
+      <p id="edit-error" class="notice error" role="alert" hidden></p>
+    </section>
+
+    <section class="card" id="step-result" hidden>
+      <h2>Master log</h2>
+      <div id="cards" class="cards"></div>
+      <p id="result-status" class="hint"></p>
+      <div class="actions">
+        <a class="button primary" id="download" href="#">Download master log</a>
+        <button type="button" id="copy-summary">Copy summary for Discord</button>
+      </div>
+      <p id="not-exportable" class="notice" hidden>A master log needs at least two logs that line up and some combat.
+        Ask another raider to add a clip of the same raid.</p>
+      <ol class="plain" id="next-steps">
+        <li>In EQLogParser choose <b>File → Open and Monitor Log File → Everything</b> and pick the downloaded
+          <code>eqlog_Raidmaster_…</code> file.</li>
+      </ol>
+      <div id="timeline" class="timeline" hidden></div>
+
+      <h3>Clocks</h3>
+      <div class="scroll">
+        <table class="grid" id="clocks">
+          <thead><tr><th>Log</th><th class="num">Clock shift</th><th class="num">Shared moments</th><th>How it lined up</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <details id="zones-box">
+        <summary>Zone changes written to the master log</summary>
+        <div class="scroll">
+          <table class="grid" id="zones">
+            <thead><tr><th class="num">Time</th><th>Zone</th><th>Agreed by</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </details>
+      <details id="summary-box">
+        <summary>Summary text</summary>
+        <textarea id="summary-text" readonly rows="7"></textarea>
+      </details>
+      <p class="hint">Fights below can show the whole raid or one fight at a time. To look at any other stretch, or to
+        compare a row's exact events, open the master log in EQLogParser, or merge the clips on <a href="index.html">the merge page</a>.</p>
+    </section>
+
+    <section class="card fights" id="fights" hidden></section>
+    <section class="card loot" id="loot" hidden></section>
+  </main>
+
+  <footer><a href="raids.html">All shared raids</a> · <a href="index.html">Merge logs in your browser</a></footer>
+</body>
+</html>

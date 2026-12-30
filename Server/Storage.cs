@@ -45,11 +45,12 @@ public sealed class Storage
         }
         else
         {
-            var account = config["AzureWebJobsStorage__accountName"]
+            // App settings named AzureWebJobsStorage__accountName arrive as AzureWebJobsStorage:accountName.
+            var account = config["AzureWebJobsStorage:accountName"]
                 ?? throw new InvalidOperationException("Set AzureWebJobsStorage (a connection string) or AzureWebJobsStorage__accountName.");
             var credential = new DefaultAzureCredential(new DefaultAzureCredentialOptions
             {
-                ManagedIdentityClientId = config["AzureWebJobsStorage__clientId"]
+                ManagedIdentityClientId = config["AzureWebJobsStorage:clientId"]
             });
             Blobs = new BlobServiceClient(new Uri($"https://{account}.blob.core.windows.net"), credential);
             Queue = new QueueClient(new Uri($"https://{account}.queue.core.windows.net/{RebuildQueue}"), credential);
