@@ -9,6 +9,9 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
 {
     public string FileName => $"eqlog_Raidmaster_{Server}_{Start:yyyyMMdd_HHmmss}.txt";
     public IReadOnlyDictionary<string, FileSpan> FileSpans { get; init; } = new Dictionary<string, FileSpan>();
+    // Spells landing on an observer that others had no message for, and spells wearing off an observer: each seen only
+    // by that observer's log, so never in the master log.
+    public IReadOnlyList<OwnEffect> OwnEffects { get; init; } = [];
     public int Observers => Sources.Select(s => s.Character).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
     public static Raid Build(IReadOnlyList<LogSource> sources, string reference, DateTime start, DateTime end,
@@ -56,7 +59,22 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
         }
         return new(primary.First().Server, primary.Key, start, end, sources.ToArray(), result,
             GetBoundaries(captures, result, start, end))
-        { FileSpans = spans };
+        { FileSpans = spans, OwnEffects = GetOwnEffects(captures, result, start, end) };
+    }
+
+    // Spell effects only their log's owner saw (Observation.Local), on the reference clock.
+    internal static OwnEffect[] GetOwnEffects(IEnumerable<Capture> captures, Reconstruction result, DateTime start, DateTime end)
+    {
+        var effects = new List<OwnEffect>();
+        foreach (var capture in captures)
+        {
+            var character = capture.Source.Character;
+            if (result.Alignments.Single(a => a.Character == character).Offset is not int shift) continue;
+            foreach (var e in capture.Events)
+                if (e is { Kind: EventKind.Effect, Local: true } && e.Time.AddSeconds(shift) is var time && time >= start && time <= end)
+                    effects.Add(new(character, time, e.Spell, e.Amount, e.Text));
+        }
+        return [.. effects.OrderBy(e => e.Time)];
     }
 
     // Within one observer every file shares a clock. For each second keep the fullest file's lines, then add
@@ -112,7 +130,7 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
             if (result.Alignments.Single(a => a.Character == character).Offset is not int shift) continue;
             var prior = capture.PriorZone;
             var boundaryAtStart = false;
-            foreach (var e in capture.Events.Where(e => !e.Exportable && e.Kind != EventKind.Identity))
+            foreach (var e in capture.Events.Where(e => !e.Exportable && e.Kind is not (EventKind.Identity or EventKind.Effect)))
             {
                 var time = e.Time.AddSeconds(shift);
                 // Other observers were read with clock padding. Resolve the last zone only after alignment.
@@ -275,4 +293,8 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
 }
 
 public sealed record Boundary(string Character, DateTime Time, string Text, EventKind Kind);
+
+// Character's own log shows Spell landing on them (Amount 1) or wearing off (Amount 0); Text is the line as written.
+public sealed record OwnEffect(string Character, DateTime Time, string? Spell, long Amount, string Text);
+
 public sealed record RaidZone(DateTime Time, string Text, IReadOnlyList<string> Observers);

@@ -133,6 +133,8 @@ public static class EqParser
             ObserverMessages.TryGetValue(action.TrimEnd('.', '!'), out var signal) && Character.IsMatch(character))
             return new(time, line, signal, character, "", 0, signal.ToString(), action);
 
+        // Spell landings: Core/SpellMessages.cs.
+        Observation? Landing() => Character.IsMatch(character) ? SpellTable.Game.Landing(time, line, character, action) : null;
         bool Has(string fragment) => action.Contains(fragment, StringComparison.OrdinalIgnoreCase);
         var rule = Has("'My leader is ") ? PetLeader :
             Has("The gods have healed ") ? DivineHeal :
@@ -151,14 +153,14 @@ public static class EqParser
         if (rule is null)
             return action.Equals("LOADING, PLEASE WAIT...", StringComparison.OrdinalIgnoreCase) && Character.IsMatch(character)
                 ? new(time, line, EventKind.Loading, character, "", 0, "LOADING", "LOADING, PLEASE WAIT...")
-                : null;
+                : Landing();
 
         if (!Character.IsMatch(character) || rule != PetLeader && Speech.IsMatch(action)) return null;
         // Passive ticks have no healer; "over time" is not the name of a recipient.
         if (rule == Heal && (Has(" been healed ") || Has(" is healed ") || Has(" are healed ") || Has(" was healed ")))
-            return null;
+            return Landing();
         var match = rule.Match(action);
-        if (!match.Success) return null;
+        if (!match.Success) return Landing();
         string Field(string key) => match.Groups[key].Value;
         string Entity(string value) => value.ToLowerInvariant() switch
         {

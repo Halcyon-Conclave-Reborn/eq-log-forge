@@ -4,4 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="SpellTable.bin" LogicalName="Forge.SpellTable.bin" Condition="Exists('SpellTable.bin')" />
+  </ItemGroup>
 </Project>

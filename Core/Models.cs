@@ -22,9 +22,12 @@ public sealed record Observation(DateTime Time, int Line, EventKind Kind, string
     long Amount, string Signature, string Text)
 {
     public bool IsCombat => Kind is EventKind.Damage or EventKind.Heal or EventKind.Defense or EventKind.Death;
-    public bool Exportable => IsCombat || Kind is EventKind.Cast or EventKind.Loot or EventKind.Ability or
+    public bool Exportable => !Local && (IsCombat || Kind is EventKind.Cast or EventKind.Loot or EventKind.Ability or
         EventKind.Effect or EventKind.Interrupt or EventKind.Unconscious or EventKind.Taunt or EventKind.Speech ||
-        (Kind == EventKind.Identity && Actor.Length > 0);
+        (Kind == EventKind.Identity && Actor.Length > 0));
+    // An Effect only the log's owner saw (a wear-off, or a landing with no message for others): kept out of the master
+    // log, it reaches the views through Raid.OwnEffects.
+    public bool Local { get; init; }
     // The spell, ability or effect a Cast, Ability, Effect or Interrupt names, as the game spells it.
     public string? Spell { get; init; }
     internal bool ActiveCombat { get; init; }

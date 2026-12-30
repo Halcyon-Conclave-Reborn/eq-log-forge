@@ -84,6 +84,7 @@ public sealed class StatusEvidenceTests
     [DataRow("You return to life.")]
     [DataRow("Ben has been charmed.")]
     [DataRow("Ben offers you a resurrection.")]
+    // Some of these are spell messages (a landing or a wear-off, EventKind.Effect), never the observer's status.
     public void AmbiguousFadesAndOtherPlayersAreNotObserverStatus(string text) =>
-        Assert.IsNull(EqParser.Parse(default, 1, "Aria", text));
+        Assert.IsTrue(EqParser.Parse(default, 1, "Aria", text) is null or { Kind: EventKind.Effect });
 }

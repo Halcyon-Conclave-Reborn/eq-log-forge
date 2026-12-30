@@ -1,0 +1,138 @@
+namespace Forge;
+
+// Made-up spells: the tests don't depend on the game's files.
+[TestClass]
+public class SpellTableTests
+{
+    private static readonly DateTime T = new(2030, 1, 1, 20, 0, 0);
+    private static readonly SpellTable table = SpellTable.Load(new MemoryStream(SpellTable.Build(
+    [
+        new(1, "Glimmering Ward", 60, true, 3, "You are wrapped in a glimmering ward.", " is wrapped in a glimmering ward.", "The glimmering ward fades."),
+        new(2, "Glimmering Ward Rk. II", 540, true, 3, "You are wrapped in a glimmering ward.", " is wrapped in a glimmering ward.", "The glimmering ward fades."),
+        new(3, "Crackling Hex", null, false, 2, "Your skin crackles with sparks.", "'s skin crackles with sparks.", null),
+        new(4, "Sour Brew", 60, false, 1, "You feel sour.", " is soured.", "You feel sweet again."),
+        new(5, "Sour Mist", 60, false, 1, "You feel sour.", " is soured.", "You feel sweet again."),
+        new(6, "Mending Tide I", null, true, 4, null, " is washed by a mending tide.", null),
+        new(7, "Mending Tide II", null, true, 4, null, " is washed by a mending tide.", null),
+        new(8, "Test Glow", null, true, 0, null, " gleams faintly.", null),
+        new(9, "Plain Glow A", null, true, 0, null, " shimmers.", null), new(10, "Plain Glow B", null, true, 0, null, " shimmers.", null),
+        new(11, "Plain Glow C", null, true, 0, null, " shimmers.", null), new(12, "Plain Glow D", null, true, 0, null, " shimmers.", null),
+        new(13, "Quiet Calm", 30, true, 2, "A quiet calm settles over you.", null, "The quiet calm lifts."),
+        new(14, "Silent Strike", null, false, 0, null, null, null) { PlayerSpell = true },
+        new(15, "Hidden Hum", null, false, 0, null, null, null),
+    ])));
+
+    [TestMethod]
+    public void BuildKeepsNamesDurationsAndBenefit()
+    {
+        Assert.AreEqual(new SpellInfo("Glimmering Ward", 540, true) { Id = 1 }, table.Book.Find("Glimmering Ward Rk. II"));
+        Assert.AreEqual(new SpellInfo("Sour Brew", 60, false) { Id = 4 }, table.Book.Find("Sour Brew"));
+        Assert.AreEqual("Mending Tide", table.Book.Find("Mending Tide II")?.Name);
+        Assert.AreEqual("Silent Strike", table.Book.Find("Silent Strike")?.Name);
+        Assert.IsNull(table.Book.Find("Test Glow"));
+        Assert.IsNull(table.Book.Find("Hidden Hum"));
+    }
+    [TestMethod]
+    [DataRow("The Clockwork Warden is wrapped in a glimmering ward.", "The Clockwork Warden", "Glimmering Ward")]
+    [DataRow("Brynna's skin crackles with sparks.", "Brynna", "Crackling Hex")]
+    [DataRow("a frost bat is soured.", "a frost bat", "Sour Brew / Sour Mist")]
+    [DataRow("Tamsin is washed by a mending tide.", "Tamsin", "Mending Tide")]
+    [DataRow("Fennix`s warder shimmers.", "Fennix`s warder", null)]
+    public void ReadsLandings(string line, string target, string? spell)
+    {
+        var e = table.Landing(T, 1, "Aria", line);
+        Assert.IsNotNull(e);
+        Assert.AreEqual(EventKind.Effect, e.Kind);
+        Assert.AreEqual("", e.Actor);
+        Assert.AreEqual(target, e.Target);
+        Assert.AreEqual(spell, e.Spell);
+        Assert.AreEqual(1, e.Amount);
+        Assert.AreEqual(line, e.Text);
+    }
+
+    [TestMethod]
+    [DataRow("You is soured.")]
+    [DataRow("Brynna says, it is soured.")]
+    [DataRow("Brynna is soured")]
+    [DataRow("Brynna is soured again.")]
+    [DataRow("Brynna is very soured.")]
+    [DataRow("Brynna 42 is soured.")]
+    [DataRow("Brynna gleams faintly.")]
+    [DataRow("is soured.")]
+    public void IgnoresAnythingElse(string line) => Assert.IsNull(table.Landing(T, 1, "Aria", line));
+
+    [TestMethod]
+    public void NamesTheCasterWithoutChangingTheSignature()
+    {
+        var seen = table.Landing(T.AddSeconds(3), 2, "Aria", "Tamsin is wrapped in a glimmering ward.")!;
+        var events = new List<Observation>
+        {
+            Cast("Brynna", "Glimmering Ward Rk. II", T),
+            seen,
+            Cast("Orlen", "Sour Mist", T.AddSeconds(10)),
+            table.Landing(T.AddSeconds(11), 4, "Aria", "a bat is soured.")!,
+            table.Landing(T.AddSeconds(30), 5, "Aria", "a rat is soured.")!,
+        };
+        table.AttributeCasters(events);
+        Assert.AreEqual(("Brynna", "Glimmering Ward"), (events[1].Actor, events[1].Spell));
+        Assert.AreEqual(seen.Signature, events[1].Signature);
+        Assert.AreEqual(("Orlen", "Sour Mist"), (events[3].Actor, events[3].Spell));
+        Assert.AreEqual(("", "Sour Brew / Sour Mist"), (events[4].Actor, events[4].Spell));
+    }
+
+    [TestMethod]
+    public void LeavesTheCasterOutWhenTwoCouldHaveCastIt()
+    {
+        var events = new List<Observation>
+        {
+            Cast("Brynna", "Sour Brew", T),
+            Cast("Orlen", "Sour Mist", T),
+            table.Landing(T.AddSeconds(1), 3, "Aria", "a bat is soured.")!,
+        };
+        table.AttributeCasters(events);
+        Assert.AreEqual("", events[2].Actor);
+    }
+
+    [TestMethod]
+    [DataRow("You are wrapped in a glimmering ward.", "Aria is wrapped in a glimmering ward.", "Glimmering Ward")]
+    [DataRow("You feel sour.", "Aria is soured.", "Sour Brew / Sour Mist")]
+    [DataRow("Your skin crackles with sparks.", "Aria's skin crackles with sparks.", "Crackling Hex")]
+    public void WritesTheOwnersLandingAsOthersSawIt(string line, string seen, string spell)
+    {
+        var own = table.Landing(T, 1, "Aria", line)!;
+        var other = table.Landing(T, 1, "Brynna", seen)!;
+        Assert.AreEqual(("Aria", spell, seen, 1L), (own.Target, own.Spell, own.Text, own.Amount));
+        Assert.AreEqual(other.Signature, own.Signature);
+        Assert.IsTrue(own.Exportable);
+    }
+
+    [TestMethod]
+    [DataRow("A quiet calm settles over you.", "Quiet Calm", 1)]
+    [DataRow("The quiet calm lifts.", "Quiet Calm", 0)]
+    [DataRow("You feel sweet again.", "Sour Brew / Sour Mist", 0)]
+    [DataRow("The glimmering ward fades.", "Glimmering Ward", 0)]
+    public void KeepsWhatOnlyTheOwnerSawOutOfTheMasterLog(string line, string spell, int amount)
+    {
+        var e = table.Landing(T, 1, "Aria", line)!;
+        Assert.AreEqual(("Aria", spell, (long)amount, line), (e.Target, e.Spell, e.Amount, e.Text));
+        Assert.IsTrue(e.Local);
+        Assert.IsFalse(e.Exportable);
+    }
+
+    [TestMethod]
+    public void NamesTheCasterOfTheOwnersLandingButNotOfAWearOff()
+    {
+        var events = new List<Observation>
+        {
+            Cast("Brynna", "Quiet Calm", T),
+            table.Landing(T.AddSeconds(2), 2, "Aria", "A quiet calm settles over you.")!,
+            table.Landing(T.AddSeconds(3), 3, "Aria", "The quiet calm lifts.")!,
+        };
+        table.AttributeCasters(events);
+        Assert.AreEqual("Brynna", events[1].Actor);
+        Assert.AreEqual("", events[2].Actor);
+    }
+
+    private static Observation Cast(string actor, string spell, DateTime time) =>
+        new(time, 1, EventKind.Cast, actor, "", 0, $"CAST|{actor}|{spell}", $"{actor} begins casting {spell}.") { Spell = spell };
+}
