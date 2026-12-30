@@ -35,12 +35,24 @@ public static class RaidViews
             !single && view.Combat > 0, status, clocks, zones);
     }
 
+    // The bosses and raids the merged raid fought (RaidEncounters), and the raid page name they suggest.
+    public static RaidEncounterView Encounters(Analysis view)
+    {
+        var found = RaidEncounters.Find(view);
+        return new(RaidEncounters.Title(view.Raid.Start, found), [.. found.Select(e => new RaidEncounterRow(e.Name, e.Raid,
+            e.Zone, Stamp(e.Start), Stamp(e.End), e.Attempts, e.Killed is { } killed ? Stamp(killed) : null, e.Events))]);
+    }
+
     private static string Stamp(DateTime time) => time.ToString(Format, CultureInfo.InvariantCulture);
 }
 
 public sealed record RaidSession(string Start, string End, string Kind, bool LikelyRaid, int Rejoins, string Evidence);
 public sealed record RaidClock(string Character, int? Offset, int Evidence, string Reason, string Lean);
 public sealed record RaidZoneRow(string Time, string Text, string[] Observers);
+// Name is the boss, or the raid's name for a raid fought with no boss found in it; Killed is null when it didn't die.
+public sealed record RaidEncounterRow(string Name, string? Raid, string? Zone, string Start, string End, int Attempts,
+    string? Killed, int Events);
+public sealed record RaidEncounterView(string Title, RaidEncounterRow[] Encounters);
 public sealed record RaidResult(string Reference, string Server, string Start, string End, string FileName, int Aligned,
     int Observers, int Combat, int Recovered, int Uncertain, int LeanMatches, int PossibleLag, bool Exportable,
     string Status, RaidClock[] Clocks, RaidZoneRow[] Zones);

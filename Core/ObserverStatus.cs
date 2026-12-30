@@ -11,7 +11,7 @@ public sealed record ObserverStatus(string Character, string Status, DateTime St
         var names = raid.Result.Alignments.Where(a => a.Offset.HasValue)
             .ToDictionary(a => a.Character, a => a.Character, StringComparer.OrdinalIgnoreCase);
         List<ObserverStatus> rows = [];
-        var markers = raid.Boundaries.Where(m => m.Kind != EventKind.Release).ToList();
+        var markers = raid.Boundaries.Where(m => m.Kind is not (EventKind.Release or EventKind.Task)).ToList();
         var departures = new Dictionary<string, Boundary>(StringComparer.OrdinalIgnoreCase);
         var signals = raid.Boundaries.Where(m => m.Kind is EventKind.Release or EventKind.Resurrection)
             .OrderBy(m => m.Time).ToArray();

@@ -70,7 +70,8 @@ public static class EqParser
     private static readonly Regex Cast = Rule($@"{Actor} begins? (?:(?<mode>casting|singing) {Spell}\.|to (?<mode>cast a spell|sing a song)\. <{Spell}>)");
     private static readonly Regex Raid = Rule(@"(?<actor>[a-z]{1,24}) (?<raid>(?:has |have )?joined the (?:raid|group)|(?:has|have) left the (?:raid|group)|is now the leader of your raid)\.");
     private static readonly Regex Frame = Rule($@"Targeted \((?<frame>NPC|Player)\):? +{Target}");
-    private static readonly Regex Zone = Rule($@"You have entered {Target}\.");
+    // Instanced zones can hold a colon: "The Well: Terror in the Dark".
+    private static readonly Regex Zone = Rule(@"You have entered (?<target>[a-z][a-z0-9 '`,:-]{0,95}?)\.");
     // A summon naming its master after /pet leader, which EQLogParser uses to assign the pet. Only this exact sentence
     // passes; the names can't hold quotes or commas, so no other speech rides along.
     private static readonly Regex PetLeader = Rule(@"(?<actor>[a-z][a-z0-9 `-]{0,63}?) says,? 'My leader is (?<target>[a-z]{1,24})\.?'");
@@ -101,11 +102,26 @@ public static class EqParser
         "Please join us in congratulating (?<player>[a-z]{1,24}) along with everyone else who participated in this achievement!");
     private static readonly Regex MasterLooter = Rule($@"{Who} (?:(?<end>is|are) no longer|has been|have been) delegated Raid Master Looter\. ?");
 
+    // Shared tasks: in later expansions a raid is one. Whole system sentences like the loot lines: task names are quoted
+    // and may hold apostrophes, but chat starts with its speaker and a verb, so it can't pass. Kept in clips, never in the
+    // master log. Invitations, "Your task 'X' has been updated." and timers you ask for are left out.
+    private const string TaskName = @"'(?<task>[^\r\n]{1,95}?)'";
+    private static readonly (Regex Rule, string Type)[] TaskRules =
+    [
+        (Rule($@"You have been assigned the task {TaskName}\."), "assigned"),
+        (Rule($@"You have been removed from the shared task {TaskName}\."), "removed"),
+        (Rule($@"(?<actor>[a-z]{{1,24}}) has been removed from your shared task, {TaskName}\."), "removed"),
+        (Rule($@"Your shared task, {TaskName}, has ended\."), "ended"),
+        (Rule($@"You have received a replay timer for {TaskName}: [0-9dhms:]{{1,40}} remaining\."), "timer")
+    ];
+
     public static Observation? Parse(DateTime time, int line, string character, string action)
     {
         if (action.Length is 0 or > 512) return null;
         if (MaybeLoot(action) && Character.IsMatch(character) && ParseLoot(time, line, character, action) is { } loot)
             return loot;
+        if (MaybeTask(action) && Character.IsMatch(character) && ParseTask(time, line, character, action) is { } task)
+            return task;
         if (action.StartsWith("You regain ", StringComparison.OrdinalIgnoreCase) &&
             ResurrectionXp.IsMatch(action) && Character.IsMatch(character))
             return new(time, line, EventKind.Resurrection, character, "", 0, nameof(EventKind.Resurrection), action);
@@ -281,6 +297,30 @@ public static class EqParser
         action.Contains(" given to ", StringComparison.Ordinal) || action.Contains(" grabbed ", StringComparison.Ordinal) ||
         action.Contains(" hardy adventurers! ", StringComparison.Ordinal) ||
         action.Contains(" delegated Raid Master Looter.", StringComparison.Ordinal);
+
+    private static Observation? ParseTask(DateTime time, int line, string character, string action) =>
+        ReadTask(character, action) is (var type, var task)
+            ? new(time, line, EventKind.Task, character, task, 0,
+                FormattableString.Invariant($"{EventKind.Task}|{type}|{character}|{task}").ToUpperInvariant(), action)
+            : null;
+
+    private static bool MaybeTask(string action) =>
+        action.Contains(" task", StringComparison.Ordinal) || action.StartsWith("You have received a replay timer for ", StringComparison.Ordinal);
+
+    // A line about the log owner's own task: its kind ("assigned", "removed", "ended" or "timer") and the task's name.
+    // Others leaving the task are left out.
+    internal static (string Type, string Task)? ReadTask(string character, string action)
+    {
+        foreach (var (rule, type) in TaskRules)
+        {
+            var match = rule.Match(action);
+            if (!match.Success) continue;
+            if (match.Groups["actor"] is { Success: true } actor && !actor.Value.Equals(character, StringComparison.OrdinalIgnoreCase))
+                return null;
+            return (type, match.Groups["task"].Value);
+        }
+        return null;
+    }
 
     // The text is rewritten the same way in every log, with "you" replaced by the owner, so one line seen by several
     // raiders counts once when the logs are merged.

@@ -97,10 +97,36 @@ public class EqParserTests
         var zone = EqParser.Parse(default, 1, "Aria", "You have entered The Plane of Fear.");
         Assert.AreEqual("The Plane of Fear", zone?.Target);
         Assert.IsFalse(zone!.Exportable);
+        // A raid instance names its raid after a colon.
+        Assert.AreEqual("The Well: Terror in the Dark", EqParser.Parse(default, 1, "Aria", "You have entered The Well: Terror in the Dark.")?.Target);
         Assert.IsFalse(EqParser.Parse(default, 2, "Aria", "LOADING, PLEASE WAIT...")!.Exportable);
         Assert.AreEqual("Targeted (Player): Ben", EqParser.Parse(default, 3, "Aria", "Targeted (Player)  Ben")?.Text);
         Assert.IsFalse(EqParser.Parse(default, 4, "Aria", "Targeted (NPC): a bat")!.Exportable);
         Assert.IsTrue(EqParser.Parse(default, 5, "Aria", "Aria has joined the group.")!.Exportable);
+    }
+
+    [TestMethod]
+    [DataRow("You have been assigned the task 'Don't Fear the Destroyer'.", "Don't Fear the Destroyer")]
+    [DataRow("You have been removed from the shared task 'What Could Go Wrong?'.", "What Could Go Wrong?")]
+    [DataRow("Aria has been removed from your shared task, 'The Spirit Fades'.", "The Spirit Fades")]
+    [DataRow("Your shared task, 'Kill the Hatchlings', has ended.", "Kill the Hatchlings")]
+    [DataRow("You have received a replay timer for 'Hippity Hoppity Kill': 0d:5h:0m:0s remaining.", "Hippity Hoppity Kill")]
+    [DataRow("Bob has been removed from your shared task, 'The Spirit Fades'.", null)]
+    [DataRow("Your task 'Hippity Hoppity Kill' has been updated.", null)]
+    [DataRow("Bob has asked you to join the shared task 'Hippity Hoppity Kill'.        Would you like to join?", null)]
+    [DataRow("Bob tells the guild, '4 TAs for Hippity Hoppity Kill'", null)]
+    [DataRow("Bob tells the group, 'You have been assigned the task 'Tick Tock'.'", null)]
+    [DataRow(":~ Bob You have been assigned the task 'Tick Tock'.", null)]
+    public void OwnTaskLinesAreReadButNeverExported(string action, string? task)
+    {
+        var parsed = EqParser.Parse(default, 1, "Aria", action);
+        if (task == null)
+        {
+            Assert.AreNotEqual(EventKind.Task, parsed?.Kind, action);
+            return;
+        }
+        Assert.AreEqual((EventKind.Task, "Aria", task, action), (parsed?.Kind, parsed?.Actor, parsed?.Target, parsed?.Text));
+        Assert.IsFalse(parsed!.Exportable);
     }
 
     [TestMethod]

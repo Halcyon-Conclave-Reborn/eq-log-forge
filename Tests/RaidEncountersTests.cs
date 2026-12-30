@@ -43,7 +43,9 @@ public sealed class RaidEncountersTests
         Assert.AreEqual(("House of Thule - First Floor", 1, Start.AddSeconds(800)), (anagorn.Zone, anagorn.Attempts, anagorn.Killed));
         Assert.AreEqual((Start.AddSeconds(600), Start.AddSeconds(800)), (anagorn.Start, anagorn.End));
         Assert.AreEqual("The Roots of Evil", found[1].Zone);
-        Assert.AreEqual("Thu Dec 17 · Anagorn, Thornbustle", RaidEncounters.Title(Start, found));
+        // Each raid instance is its raid, so the page is named after the raids, not every boss in them.
+        CollectionAssert.AreEqual(new[] { "Tick Tock", "The Roots of Evil" }, found.Select(e => e.Raid).ToArray());
+        Assert.AreEqual("Thu Dec 17 · Tick Tock, The Roots of Evil", RaidEncounters.Title(Start, found));
     }
 
     [TestMethod]
@@ -68,7 +70,54 @@ public sealed class RaidEncountersTests
         Assert.AreEqual((Start, Start.AddSeconds(1800)), (lilth.Start, lilth.End));
         Assert.IsNull(found[1].Killed);
         Assert.AreEqual(1, found[2].Attempts);
-        Assert.AreEqual("Thu Dec 17 · Lilth", RaidEncounters.Title(Start, found));
+        Assert.AreEqual("Thu Dec 17 · Guardian of the House", RaidEncounters.Title(Start, found));
+    }
+
+    [TestMethod]
+    public void ARaidTaskNamesTheFightsInItButAGroupMissionNeverDoes()
+    {
+        Boundary Task(string who, int second, string text) => new(who, Start.AddSeconds(second), text, EventKind.Task);
+        var view = Build([
+            .. Fight("Aria", "Vyskudra", 100, 300), Line(300, "Aria", "Vyskudra was slain by Aria!"),
+            .. Fight("Borin", "Xibobtik", 500, 700), Line(700, "Borin", "Xibobtik was slain by Borin!"),
+            .. Fight("Borin", "Daeneryss", 900, 1100), Line(1100, "Borin", "Daeneryss was slain by Borin!")],
+            // Still in a group mission all night: never a raid.
+            Task("Aria", 0, "You have been assigned the task 'Hippity Hoppity Kill'."),
+            Task("Borin", 400, "You have been assigned the task 'The Spirit Fades'."),
+            Task("Borin", 800, "You have been removed from the shared task 'The Spirit Fades'."));
+
+        var found = RaidEncounters.Find(view);
+        CollectionAssert.AreEqual(new[] { null, "The Spirit Fades", null }, found.Select(e => e.Raid).ToArray());
+        Assert.AreEqual("Thu Dec 17 · The Spirit Fades", RaidEncounters.Title(Start, found));
+    }
+
+    [TestMethod]
+    public void ARaidWithNoBossFoundIsOneEncounterNamedAfterIt()
+    {
+        var view = Build([
+            // Waves in a raid instance the raid wiped on, and trash outside one.
+            .. Fight("Aria", "a voracious tentacle terror", 100, 400), .. Fight("Borin", "a voracious tentacle terror", 600, 800),
+            .. Fight("Aria", "a rotdog pup", 1000, 1300)],
+            Zone("Aria", 0, "The Well: Terror in the Dark"), Zone("Borin", 0, "The Well: Terror in the Dark"),
+            Zone("Aria", 900, "The Grounds"), Zone("Borin", 900, "The Grounds"));
+
+        var terror = RaidEncounters.Find(view).Single();
+        Assert.AreEqual(("Terror in the Dark", "Terror in the Dark", "The Well: Terror in the Dark", 2, (DateTime?)null),
+            (terror.Name, terror.Raid, terror.Zone, terror.Attempts, terror.Killed));
+        Assert.AreEqual((Start.AddSeconds(100), Start.AddSeconds(800)), (terror.Start, terror.End));
+        Assert.AreEqual("Thu Dec 17 · Terror in the Dark", RaidEncounters.Title(Start, [terror]));
+    }
+
+    [TestMethod]
+    public void RaidNamesKnowEachExpansionsRaidsByTheirZoneOrTask()
+    {
+        Assert.AreEqual("Terror in the Dark", RaidNames.Find("The Well: Terror in the Dark"));
+        Assert.AreEqual("Fippy's Revenge", RaidNames.Find("Brell's Rest - Fippy's Revenge"));
+        Assert.AreEqual("Tick Tock", RaidNames.Find("house of thule - first floor"));
+        Assert.AreEqual("Shei Vinitras", RaidNames.Find("Shei Vinitras"));
+        Assert.AreEqual("Lord Nagafen", RaidNames.Find("Lord Nagafen"));
+        Assert.IsNull(RaidNames.Find("Hippity Hoppity Kill"));
+        Assert.IsNull(RaidNames.Find("The Feerrott"));
     }
 
     [TestMethod]
@@ -77,6 +126,9 @@ public sealed class RaidEncountersTests
         RaidEncounter Boss(string name, bool killed) => new(name, null, Start, Start, 1, killed ? Start : null, 1);
         Assert.AreEqual("Raid on Thu Dec 17", RaidEncounters.Title(Start, []));
         Assert.AreEqual("Thu Dec 17 · Vyskudra", RaidEncounters.Title(Start, [Boss("Vyskudra", false)]));
+        // A raid the raid wiped on names the night over a named mob killed on the way in.
+        Assert.AreEqual("Thu Dec 17 · Terror in the Dark",
+            RaidEncounters.Title(Start, [Boss("Fearsniffer", true), Boss("Terror in the Dark", false) with { Raid = "Terror in the Dark" }]));
         var many = Enumerable.Range(1, 9).Select(i => Boss($"The Nightmare Clock {i}", true)).ToArray();
         var title = RaidEncounters.Title(Start, many);
         Assert.IsTrue(title.Length <= RaidEncounters.MaxTitle, title);
