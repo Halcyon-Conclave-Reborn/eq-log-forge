@@ -910,7 +910,13 @@ function native(reference, start, end, clips, folder) {
         if (!/press the button again/.test(s.failed.status)) problem(`a failed upload says "${s.failed.status}"`);
         if (s.failed.editable.join() !== 'name') problem(`after a failed upload these can be edited: ${s.failed.editable.join(', ')}`);
         await shot(page, 's1-failed.png', '#start');
+        const old = await page.locator('#send-status').evaluate((box) => box.textContent);
         await page.click('#send-deliver');
+        // The old error stays up until the retry's work starts: wait for its own outcome.
+        await page.waitForFunction((old) => {
+          const box = document.getElementById('send-status');
+          return document.getElementById('send-result-file').textContent.trim() || (!box.hidden && box.textContent !== old);
+        }, old, { timeout: 900000 });
         await idle(page);
         s.status = await status(page);
         if (s.status) problem(`starting says "${s.status}"`);
