@@ -194,6 +194,19 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
   }
 }
 
+// No publishing passwords: code goes out with Azure sign-ins (the deploy workflow's OIDC identity, or az as an admin).
+resource scmBasicAuth 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04-01' = {
+  parent: app
+  name: 'scm'
+  properties: { allow: false }
+}
+
+resource ftpBasicAuth 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04-01' = {
+  parent: app
+  name: 'ftp'
+  properties: { allow: false }
+}
+
 resource settings 'Microsoft.Web/sites/config@2024-04-01' = {
   parent: app
   name: 'appsettings'
