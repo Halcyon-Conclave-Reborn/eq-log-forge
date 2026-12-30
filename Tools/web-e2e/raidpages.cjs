@@ -977,8 +977,15 @@ function native(reference, start, end, clips, folder) {
         answer = asked(page);
         await pickRaid(page);
         s.join = { match: await matchOffer(page, 'start', answer) };
+        // The first page started holds this very clip: pick it among the offers (others hold other clips).
+        if (s.join.match.offered && s.join.match.target !== s.fromFolder?.raid) {
+          const pick = page.locator('#start-match button', { hasText: `It's “${s.form.title}” (` });
+          if (await pick.count() === 1) await pick.click();
+          s.join.match.target = (await page.locator('#start-match-link').getAttribute('href')).replace(/^raid\.html#/, '');
+        }
         const target = s.join.match.target;
         if (!target) problem('the third start offers no raid page');
+        else if (target !== s.fromFolder?.raid) problem(`the first page started isn't among the offers: ${s.join.match.text}`);
         else {
           const before = (await api('GET', 'raids')).raids.length;
           const ready = (await api('GET', `raids/${target}`)).uploads.filter((u) => u.state === 'ready').length;

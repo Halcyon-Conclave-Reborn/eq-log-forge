@@ -915,6 +915,7 @@
 
   async function deliver() {
     const destination = options.destination;
+    status(null);
     working(destination.doing);
     $('send-result').hidden = true;
     $('send-handoff-form')?.setAttribute('hidden', '');
