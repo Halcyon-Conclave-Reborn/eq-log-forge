@@ -106,8 +106,31 @@ public static partial class Bridge
 
     // The log's raids and combat sessions, newest first. The page offers the likely raids, or all of them when none is.
     [JSExport]
-    public static string SendRaids(string id) => Send(SessionFinder.Find(SendIdentified(id).Source)
+    public static string SendRaids(string id) => Send(SendSessions(id)
         .Select(s => new RaidSession(Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence)).ToArray());
+
+    // Which of the log's sessions is the raid a shared raid page is about: start and end are its window, on its reference
+    // character's clock. "null" when none fits.
+    [JSExport]
+    public static string SendMatch(string id, string start, string end)
+    {
+        if (RaidWindowMatch.Find(SendSessions(id), Parse(start), Parse(end)) is not { } match) return "null";
+        var s = match.Session;
+        return Send(new SendMatched(new(Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence),
+            match.Hours, match.Fit.ToString().ToLowerInvariant(), (int)match.Overlap.TotalMinutes));
+    }
+
+    // Reading a big log for its sessions takes a while, so the last one's are kept until that log changes.
+    private static (SendLog Log, IReadOnlyList<LogSession> Sessions)? sendSessions;
+
+    private static IReadOnlyList<LogSession> SendSessions(string id)
+    {
+        var log = SendIdentified(id);
+        if (sendSessions is { } kept && ReferenceEquals(kept.Log, log)) return kept.Sessions;
+        var sessions = SessionFinder.Find(log.Source);
+        sendSessions = (log, sessions);
+        return sessions;
+    }
 
     // The chosen character's lines for the raid, kept until the zip is saved.
     [JSExport]
@@ -280,6 +303,8 @@ public sealed record SendPart(string Character, string Server, string Label, str
 public sealed record SendScreened(string[] Check, LeftOut[] LeftOut);
 public sealed record SendBoxedLogs(SendPart[] Boxed, LeftOut[] LeftOut);
 public sealed record SendSaved(string Name, int Size, SendPart[] Parts);
+// Hours: what to add to the log's clock to read the raid page's. Fit: whole, start, end or part (Forge.WindowFit).
+public sealed record SendMatched(RaidSession Session, int Hours, string Fit, int Overlap);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(SendEntry[]))]
@@ -291,4 +316,5 @@ public sealed record SendSaved(string Name, int Size, SendPart[] Parts);
 [JsonSerializable(typeof(LeftOut))]
 [JsonSerializable(typeof(SendBoxedLogs))]
 [JsonSerializable(typeof(SendSaved))]
+[JsonSerializable(typeof(SendMatched))]
 internal sealed partial class SendJson : JsonSerializerContext;

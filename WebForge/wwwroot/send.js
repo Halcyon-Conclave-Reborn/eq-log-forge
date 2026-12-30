@@ -1,6 +1,8 @@
 // "Send my raid log": cuts one raid out of a raider's EverQuest logs into a small zip, exactly as the Windows clipper
 // does. Forge's engine (Bridge.Send.cs) does the work in its own worker (worker.js + send-worker.js); this file is the
-// page around it. It also switches the page between its two paths: sending a log, and merging logs (app.js).
+// view around it. On the merge page (index.html) it saves the zip and switches the page between its two paths: sending
+// a log, and merging logs (app.js). A shared raid page (raid.html, raid-send.js) mounts the same view with a destination
+// that uploads the zip to that raid, and the raid's times to find the raider's raid by.
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
@@ -24,9 +26,14 @@
     smaller: new Map(), // other log id -> why it isn't in the zip although it's boxed (another copy has more)
     boxed: [],          // boxed characters' parts, one per character
     unticked: new Set(),
-    clip: null,         // the saved zip: { name, size, parts, bytes, lastModified }
-    download: null
+    clip: null,         // the zip: { name, size, parts, bytes, characters, lastModified }
+    download: null,
+    delivering: false,  // the destination has the zip (an upload can be cancelled on its own)
+    noWindow: false     // the raids were listed while the raid page had no times yet
   };
+
+  // How the view was mounted (see mount below).
+  let options = {};
 
   // ---------- Formatting (times are the log's own clock, kept as text) ----------
 
@@ -65,7 +72,7 @@
     return node;
   }
 
-  const VIEW = `
+  const view = (o) => `
     <section class="card" id="send-logs">
       <h2><span class="badge">1</span> Find your logs</h2>
       <div class="actions">
@@ -114,7 +121,7 @@
     </section>
 
     <section class="card" id="send-save" hidden>
-      <h2><span class="badge">4</span> Save and send</h2>
+      <h2><span class="badge">4</span> ${o.title}</h2>
       <p id="send-summary"></p>
       <div id="send-boxed" hidden>
         <p>These characters were fighting in this raid too, so they're probably ones you boxed. Their logs go in the
@@ -125,6 +132,7 @@
         <summary></summary>
         <ul id="send-left-out-list" class="left-out"></ul>
       </details>
+      <div id="send-extra"></div>
       <div class="actions">
         <button type="button" id="send-deliver" class="primary" hidden></button>
       </div>
@@ -132,14 +140,47 @@
         <p id="send-result-file" class="saved"></p>
         <ul id="send-result-parts" class="plain"></ul>
         <div id="send-result-next"></div>
-        <div class="actions">
+        ${o.merge ? `<div class="actions">
           <button type="button" id="send-to-merge">Add it to Merge logs</button>
+          <button type="button" id="send-handoff">Send it to a raid page</button>
         </div>
+        <form id="send-handoff-form" class="handoff" hidden>
+          <label class="field">The raid page's link
+            <input type="text" id="send-handoff-link" autocomplete="off" spellcheck="false"
+              placeholder="https://…/raid.html#…"></label>
+          <p id="send-handoff-error" role="alert" hidden></p>
+          <button type="submit" class="primary">Open the raid page</button>
+          <p class="hint">Paste the link your guild shared. The raid page opens here with this zip ready to send; nothing
+            leaves your computer until you press Send there.</p>
+        </form>` : ''}
       </div>
     </section>
 
-    <section class="card">
+    ${o.about === 'raid' ? `<details class="about" id="send-about">
+      <summary>What goes in the zip, and how you can check</summary>
+      ${KEPT}
+      <h3>How you can check</h3>
+      <ul class="plain">
+        <li>Your files are read by your own browser. Only the zip goes to this raid's server, and only when you press
+          Send; this page can't reach anywhere else (the <code>Content-Security-Policy</code> line at the top of the page
+          source). The server keeps the same lines again, even if a whole log were sent.</li>
+        <li>Lines are copied exactly as your log wrote them.</li>
+        <li>It runs the same code as EQ Log Forge's Windows clipper, so it keeps the same lines.</li>
+      </ul>
+    </details>` : `<section class="card">
       <h2>What goes in the zip</h2>
+      ${KEPT}
+      <h2>How you can check</h2>
+      <ul class="plain">
+        <li>Your files are read by your own browser. This page tells the browser to block it from sending anything
+          anywhere (the <code>Content-Security-Policy</code> line at the top of the page source). Once the page has
+          loaded, it even works with your internet turned off.</li>
+        <li>Lines are copied exactly as your log wrote them. Open the zip and read them before you send it.</li>
+        <li>It runs the same code as EQ Log Forge's Windows clipper, so it keeps the same lines.</li>
+      </ul>
+    </section>`}`;
+
+  const KEPT = `
       <div class="columns">
         <ul class="kept">
           <li>Combat: hits, misses, heals and deaths</li>
@@ -158,16 +199,7 @@
           <li>OOC and auction</li>
           <li>Anything else in your log</li>
         </ul>
-      </div>
-      <h2>How you can check</h2>
-      <ul class="plain">
-        <li>Your files are read by your own browser. This page tells the browser to block it from sending anything
-          anywhere (the <code>Content-Security-Policy</code> line at the top of the page source). Once the page has
-          loaded, it even works with your internet turned off.</li>
-        <li>Lines are copied exactly as your log wrote them. Open the zip and read them before you send it.</li>
-        <li>It runs the same code as EQ Log Forge's Windows clipper, so it keeps the same lines.</li>
-      </ul>
-    </section>`;
+      </div>`;
 
   function status(message, error = false) {
     const box = $('send-status');
@@ -274,6 +306,7 @@
 
   // Everything waiting on the engine, including for it to start, ends as cancelled.
   function stopEngine() {
+    if (!worker) return;
     worker.terminate();
     const stopped = cancelled();
     stopReady(stopped);
@@ -282,6 +315,7 @@
   }
 
   async function call(command, args = {}) {
+    if (!worker) startEngine();
     await ready;
     return new Promise((resolve, reject) => {
       const id = ++next;
@@ -602,10 +636,13 @@
 
   // ---------- Step 3: the raid ----------
 
+  const same = (a, b) => a.start === b.start && a.end === b.end;
+
   async function findRaids(id) {
     const log = logOf(id);
     state.main = log;
     state.raids = [];
+    state.noWindow = false;
     show(3);
     $('send-raids').replaceChildren();
     $('send-raid-note').hidden = true;
@@ -613,15 +650,74 @@
     status(null);
     working(`Looking for raids in ${log.size ? `${size(log.size)} of ` : ''}${log.character}'s log…`);
     const sessions = await fresh(() => call('sendRaids', { log: id }));
+    const notes = [];
     let raids = sessions.filter((s) => s.likelyRaid);
     if (raids.length === 0 && sessions.length > 0) {
       raids = sessions;
-      $('send-raid-note').textContent = 'No raid joins found, so these are your recent combat sessions.';
-      $('send-raid-note').hidden = false;
+      notes.push('No raid joins found, so these are your recent combat sessions.');
     }
     if (raids.length === 0) throw new Error(`No combat found in ${log.label}.`);
+    // On a raid page: the raid among these whose times line up with the page's.
+    let match = null;
+    if (options.window) {
+      const page = options.window();
+      state.noWindow = !page;
+      if (!page) {
+        notes.push(NO_WINDOW);
+      } else {
+        match = await call('sendMatch', { log: id, start: page.start, end: page.end });
+        if (match && !raids.some((raid) => same(raid, match.session))) {
+          raids = sessions.filter((s) => s.likelyRaid || same(s, match.session));
+        }
+        notes.push(match ? matched(match, page) : `None of your raids lines up with this raid page's ${when(page)}, ` +
+          'even allowing for another time zone. Pick the raid you were in.');
+      }
+    }
+    $('send-raid-note').textContent = notes.join(' ');
+    $('send-raid-note').hidden = notes.length === 0;
+    $('send-raid-note').classList.toggle('matched', match !== null);
     state.raids = raids;
-    listRaids(RAIDS);
+    const at = match ? raids.findIndex((raid) => same(raid, match.session)) : -1;
+    listRaids(Math.max(RAIDS, at + 1));
+    if (at >= 0) {
+      choose($('send-raids'), $('send-raids').querySelectorAll('button')[at]);
+      await clipRaid(raids[at]);
+    }
+  }
+
+  // The raid page's times, on its reference character's clock.
+  const when = (page) => `${day(page.start)}, ${clock(page.start)} – ${clock(page.end)}` +
+    (page.reference ? ` on ${page.reference}'s clock` : '');
+
+  const NO_WINDOW = 'This raid page has no raid time yet: the first clip sent to it sets it. Pick the raid you were in.';
+
+  // The raid page got its times (a clip was merged, or its creator set them) after the raids were listed without them:
+  // look again for the one that lines up, unless the raider has picked one already.
+  function windowChanged() {
+    const page = options.window?.();
+    if (!state.noWindow || !page || $('send-raid').hidden) return;
+    state.noWindow = false;
+    if (depth > 0 || $('send-raids').querySelector('.chosen')) {
+      const note = $('send-raid-note');
+      note.textContent = note.textContent.replace(NO_WINDOW, `This raid page has its time now: ${when(page)}.`);
+      return;
+    }
+    busy(() => findRaids(state.main.id));
+  }
+
+  // Why this raid was picked (Bridge SendMatched: hours to add to the raider's clock to read the page's).
+  function matched(match, page) {
+    const s = match.session;
+    const hours = Math.abs(match.hours);
+    const zone = match.hours === 0 ? '' : ` (your log's times are ${hours} ${hours === 1 ? 'hour' : 'hours'} ` +
+      `${match.hours > 0 ? 'earlier' : 'later'} than ${page.reference ? `${page.reference}'s` : 'the raid page\'s'}, as ` +
+      'from another time zone)';
+    const how = {
+      whole: `lines up with this raid page's ${when(page)}${zone}`,
+      start: `starts with this raid page's ${when(page)}${zone}, and you left before it ended`,
+      end: `ends with this raid page's ${when(page)}${zone}; you joined after it began`
+    }[match.fit] ?? `overlaps this raid page's ${when(page)}${zone} for ${length(match.overlap * 60000)}`;
+    return `Picked ${day(s.start)}, ${clock(s.start)} – ${clock(s.end)}: it ${how}. Not the right raid? Pick another.`;
   }
 
   function listRaids(limit) {
@@ -649,6 +745,7 @@
   async function clipRaid(raid) {
     show(4);
     for (const id of ['send-boxed', 'send-left-out', 'send-deliver', 'send-result']) $(id).hidden = true;
+    $('send-extra').hidden = false;
     $('send-summary').textContent = '';
     status(null);
     Object.assign(state, { part: null, checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null });
@@ -670,6 +767,11 @@
     $('send-deliver').hidden = false;
   }
 
+  // The characters whose logs go in the zip: the chosen one, then the boxed ones still ticked.
+  const boxedTicked = () => state.boxed.map((part) => part.character)
+    .filter((character) => !state.unticked.has(character.toLowerCase()));
+  const characters = () => [state.main.character, ...boxedTicked()];
+
   async function check(id) {
     try {
       return await fresh(() => call('sendCheck', { log: id }));
@@ -687,6 +789,7 @@
     state.smaller = new Map(found.leftOut.map((out) => [out.id, out]));
     renderBoxed();
     renderLeftOut();
+    options.destination.ready?.(characters());
   }
 
   function renderBoxed() {
@@ -697,7 +800,9 @@
         if (box.checked) state.unticked.delete(part.character.toLowerCase());
         else state.unticked.add(part.character.toLowerCase());
         $('send-result').hidden = true;
+        $('send-deliver').hidden = false;
         renderLeftOut();
+        options.destination.ready?.(characters());
       });
       return el('li', {}, el('label', {}, box, el('span', {}, el('strong', {}, part.character),
         el('span', { class: 'detail' }, `  ${count(part.combat)} combat lines · ${part.label}`))));
@@ -747,13 +852,16 @@
 
   // ---------- Where the zip goes ----------
 
-  // The zip is made the same way whatever happens to it next, and a destination takes it from there. For now the only
-  // one saves it to this computer. Shared raid pages can bring one that uploads it instead, with the same members, and
-  // nothing else here has to change.
+  // The zip is made the same way whatever happens to it next, and a destination takes it from there. The merge page's
+  // saves it to this computer; a shared raid page's (raid-send.js) uploads it to that raid. A destination has:
+  //   button, doing: the button's words, and what the progress line says meanwhile;
+  //   deliver(clip, working): returns { done: a sentence, next: page content for what to do next }. working(text, done,
+  //     total) updates the progress line. Throwing an error with `aborted` set says so without alarm;
+  //   optional: extra (an element shown above the button), ready(characters) (called with the characters whose logs go
+  //     in the zip whenever they change), abort() (Cancel while it delivers), once (hide the button once delivered).
   const saveToComputer = {
     button: 'Save zip',
     doing: 'Saving the zip…',
-    // Returns what to tell the raider: a sentence, then page content for what to do next.
     async deliver(clip) {
       if (state.download) URL.revokeObjectURL(state.download);
       state.download = URL.createObjectURL(new Blob([clip.bytes], { type: 'application/zip' }));
@@ -767,28 +875,38 @@
         done: `Saved ${clip.name} (${size(clip.size)}), usually to your Downloads folder.`,
         next: [
           el('p', {}, 'Send that file to whoever runs the parse, for example by dragging it into a Discord DM. Please ' +
-            "don't unzip it or rename the logs inside: their names tell the parser whose log each one is."),
+            "don't unzip it or rename the logs inside: their names tell the parser whose log each one is. Or, if your " +
+            'guild uses a shared raid page, send it there.'),
           el('p', {}, again)
         ]
       };
     }
   };
-  const destination = saveToComputer;
 
   // The zip, made exactly as the Windows clipper makes it: the chosen character, then the boxed characters still ticked.
   async function makeClip() {
-    const characters = state.boxed.map((part) => part.character)
-      .filter((character) => !state.unticked.has(character.toLowerCase()));
-    const clip = await call('sendSave', { characters: characters.join(',') });
-    return { ...clip, lastModified: Date.now() };
+    const clip = await call('sendSave', { characters: boxedTicked().join(',') });
+    return { ...clip, characters: characters(), lastModified: Date.now() };
   }
 
   async function deliver() {
+    const destination = options.destination;
     working(destination.doing);
     $('send-result').hidden = true;
+    $('send-handoff-form')?.setAttribute('hidden', '');
     const clip = await makeClip();
     state.clip = clip;
-    const told = await destination.deliver(clip);
+    let told;
+    state.delivering = true;
+    try {
+      told = await destination.deliver(clip, working);
+    } catch (error) {
+      if (!error.aborted) throw error;
+      status(error.message);
+      return;
+    } finally {
+      state.delivering = false;
+    }
     const parts = clip.parts;
     $('send-result-file').textContent = told.done +
       (parts.length > 1 ? ` It holds a separate log for each character: ${parts.map((p) => p.character).join(', ')}.` : '');
@@ -797,6 +915,12 @@
       `${clock(part.first)} and ${clock(part.last)}. Everything else was left out.`)));
     $('send-result-next').replaceChildren(...told.next);
     $('send-result').hidden = false;
+    if (destination.once) {
+      // Sent: the choices that made it fold away, and Start over sends another.
+      for (const id of ['send-deliver', 'send-character', 'send-raid', 'send-boxed', 'send-left-out', 'send-extra']) {
+        $(id).hidden = true;
+      }
+    }
   }
 
   function toMerge() {
@@ -806,12 +930,82 @@
     window.ForgeViews.merge.add([file]);
   }
 
+  // ---------- Handing a saved zip to a shared raid page ----------
+
+  // The merge page may not send anything, so a zip saved there reaches a raid page through this browser's own storage
+  // on this site: the raid page (raid-send.js) offers it to the raider, who sends it from there. One zip at a time,
+  // forgotten once sent or turned down, or after a day.
+  const HANDOFF_DB = 'eq-log-forge-handoff';
+  const HANDOFF_KEY = 'latest';
+  const HANDOFF_AGE = 24 * 3600 * 1000;
+
+  function handoffStore(mode) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(HANDOFF_DB, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('clips');
+      open.onsuccess = () => resolve(open.result.transaction('clips', mode).objectStore('clips'));
+      open.onerror = () => reject(open.error);
+    });
+  }
+
+  const request = (r) => new Promise((resolve, reject) => {
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+
+  const handoff = {
+    // A raid page's id from its link (raid.html#id, or with the edit link's /token), or the id itself.
+    raid(text) {
+      const m = /(?:^|#)([A-Za-z0-9_-]{22})(?:\/[^\s]*)?$/.exec(text.trim());
+      return m ? m[1] : null;
+    },
+    async put(entry) {
+      await request((await handoffStore('readwrite')).put({ ...entry, created: Date.now() }, HANDOFF_KEY));
+    },
+    // The zip waiting for this raid, or null. One that's too old is forgotten.
+    async take(raid) {
+      try {
+        const entry = await request((await handoffStore('readonly')).get(HANDOFF_KEY));
+        if (!entry) return null;
+        if (Date.now() - entry.created > HANDOFF_AGE) {
+          await handoff.clear();
+          return null;
+        }
+        return entry.raid === raid ? entry : null;
+      } catch {
+        return null;
+      }
+    },
+    async clear() {
+      try { await request((await handoffStore('readwrite')).delete(HANDOFF_KEY)); } catch { /* nothing kept */ }
+    }
+  };
+
+  async function toRaidPage(event) {
+    event.preventDefault();
+    const text = $('send-handoff-link').value;
+    const raid = handoff.raid(text);
+    const error = $('send-handoff-error');
+    error.textContent = raid ? '' : /raids\.html/.test(text)
+      ? "That's the list of raids. Open your raid there and copy the link of its page."
+      : "That isn't a raid page's link. It looks like https://…/raid.html#… followed by 22 letters and digits.";
+    error.hidden = !!raid;
+    if (!raid) {
+      $('send-handoff-link').focus();
+      return;
+    }
+    const clip = state.clip;
+    await handoff.put({ raid, name: clip.name, size: clip.size, characters: clip.characters,
+      bytes: new Blob([clip.bytes], { type: 'application/zip' }) });
+    location.href = `raid.html#${raid}`;
+  }
+
   // ---------- Starting over and cancelling ----------
 
   function reset() {
     if (state.download) URL.revokeObjectURL(state.download);
     Object.assign(state, { items: [], logs: [], refused: [], identities: {}, main: null, raids: [], part: null,
-      checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null, download: null });
+      checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null, download: null, noWindow: false });
   }
 
   function startOver() {
@@ -826,7 +1020,12 @@
   }
 
   // The engine can't be interrupted mid-task, so Cancel replaces it and gives the new one the same files and answers.
+  // While the zip is on its way somewhere, Cancel stops that instead.
   function cancel() {
+    if (state.delivering && options.destination.abort) {
+      options.destination.abort();
+      return;
+    }
     stopEngine();
     startEngine();
     busy(restore);
@@ -881,9 +1080,10 @@
     }
   }
 
-  // ---------- The two paths: send a log (#send), or merge logs (app.js; the page opens on it) ----------
+  // ---------- The two paths on the merge page: send a log (#send), or merge logs (app.js; the page opens on it) ----------
 
-  const pathOf = () => location.hash === '#send' ? 'send' : 'merge';
+  // On a raid page there's just this view, so it's always the one showing.
+  const pathOf = () => !options.paths || location.hash === '#send' ? 'send' : 'merge';
 
   function go(path) {
     if (location.hash !== `#${path}`) location.hash = path;
@@ -901,19 +1101,29 @@
       if (chosen) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
-    if (path === 'send' && !worker) startEngine();
+    if (path === 'send') warm();
+  }
+
+  // The engine is big, so it loads once the raider shows they'll use it: on the merge page when they open this path, on
+  // a raid page when they start choosing logs.
+  function warm() {
+    if (!worker) startEngine();
   }
 
   // ---------- Start ----------
 
-  function init() {
-    window.ForgeViews = window.ForgeViews || {};
-    window.ForgeViews.send = { go };
-    const view = $('send-view');
-    view.innerHTML = VIEW;
+  // Shows the view in the container. Options: destination (where the zip goes; saved to this computer by default),
+  // title (step 4's heading), about ('local' for the merge page's notes on privacy, 'raid' for a raid page's), merge
+  // (offer Merge logs and a raid page once saved), paths (the merge page's two paths), window() (a raid page's times:
+  // { start, end, reference } or null, so its raid can be picked for the raider).
+  function mount(container, o = {}) {
+    options = { destination: saveToComputer, title: 'Save and send', about: 'local', merge: false, paths: false,
+      window: null, ...o };
+    container.innerHTML = view(options);
 
     const picker = typeof window.showDirectoryPicker === 'function';
     $('send-folder').addEventListener('click', () => {
+      warm();
       if (!picker) {
         $('send-pick-folder').click();
         return;
@@ -936,7 +1146,10 @@
       event.target.value = '';
       busy(() => add(flatFolderLogs(files)));
     });
-    $('send-files').addEventListener('click', () => $('send-pick-files').click());
+    $('send-files').addEventListener('click', () => {
+      warm();
+      $('send-pick-files').click();
+    });
     $('send-pick-files').addEventListener('change', (event) => {
       const files = [...event.target.files];
       event.target.value = '';
@@ -944,9 +1157,20 @@
     });
     $('send-start-over').addEventListener('click', startOver);
     $('send-cancel').addEventListener('click', cancel);
+    const destination = options.destination;
+    if (destination.extra) $('send-extra').append(destination.extra);
     $('send-deliver').textContent = destination.button;
     $('send-deliver').addEventListener('click', () => busy(deliver));
-    $('send-to-merge').addEventListener('click', toMerge);
+    if (options.merge) {
+      $('send-to-merge').addEventListener('click', toMerge);
+      $('send-handoff').addEventListener('click', () => {
+        const form = $('send-handoff-form');
+        form.hidden = !form.hidden;
+        if (!form.hidden) $('send-handoff-link').focus();
+      });
+      $('send-handoff-link').addEventListener('input', () => { $('send-handoff-error').hidden = true; });
+      $('send-handoff-form').addEventListener('submit', (event) => busy(() => toRaidPage(event)));
+    }
 
     const drop = $('send-drop');
     for (const name of ['dragenter', 'dragover']) {
@@ -964,6 +1188,7 @@
       event.preventDefault();
       drop.classList.remove('over');
       if (depth > 0) return;
+      warm();
       // Entries must be taken during the event; the list is emptied once it returns.
       const folders = [];
       const files = [];
@@ -982,10 +1207,15 @@
       });
     });
 
-    window.addEventListener('hashchange', showPath);
-    showPath();
+    if (options.paths) {
+      window.addEventListener('hashchange', showPath);
+      showPath();
+    }
     if (picker) showRemembered();
   }
 
-  init();
+  window.ForgeViews = window.ForgeViews || {};
+  window.ForgeViews.send = { go, mount, handoff, windowChanged };
+  // The merge page shows this view as one of its two paths; a raid page mounts it itself (raid-send.js).
+  if (document.querySelector('.paths')) mount($('send-view'), { paths: true, merge: true });
 })();

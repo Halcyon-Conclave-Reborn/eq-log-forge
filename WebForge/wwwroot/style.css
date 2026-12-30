@@ -504,3 +504,39 @@ input[type="file"] { font: inherit; color: var(--muted); }
 .upload-list .remove { padding: 2px 10px; font-size: 1.1rem; line-height: 1.4; }
 .upload-list tr.rejected td:first-child { opacity: 0.7; }
 #add-status { color: var(--muted); }
+
+/* send to raid (raid.html's Add my log, and the merge page's hand-off to a raid page) */
+#add-log { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 18px; }
+#add-log > h2 { margin-bottom: 4px; }
+#add-intro { margin-top: 0; }
+#add-log .card { background: none; border: 0; border-top: 1px dashed var(--line); border-radius: 0; box-shadow: none; padding: 16px 0 0; margin: 16px 0 0; }
+#add-log #send-logs { border-top: 0; padding-top: 4px; }
+#add-log .card h2 { font-size: 1.05rem; margin-bottom: 12px; }
+#send-raid-note.matched {
+  color: var(--text); background: rgba(127, 209, 199, 0.07); border: 1px solid var(--teal); border-radius: 10px;
+  padding: 10px 14px; margin: 0 0 12px;
+}
+#send-extra:not(:empty) { margin: 4px 0 14px; }
+#send-name { width: 100%; max-width: 24rem; }
+#send-about { margin-top: 18px; border-top: 1px dashed var(--line); padding-top: 14px; }
+#send-about h3 { margin-top: 14px; }
+#send-about .columns { margin-top: 12px; }
+.handoff {
+  margin: 14px 0; padding: 12px 16px; border: 1px solid var(--gold); border-radius: 12px; background: rgba(232, 184, 90, 0.06);
+}
+.handoff p { margin: 0 0 10px; }
+.handoff p:last-child { margin-bottom: 0; }
+.handoff .hint { margin: 10px 0 0; }
+.handoff .field input { width: 100%; max-width: 16rem; }
+.handoff .actions { align-items: end; }
+.handoff .actions button.link { padding-block: 10px; }
+.handoff .actions .field { flex: 0 1 16rem; }
+form.handoff { display: grid; gap: 10px; justify-items: start; }
+form.handoff .field { width: 100%; }
+form.handoff .field input { max-width: 36rem; }
+form.handoff .hint { margin: 0; }
+#send-handoff-error { margin: 0; color: var(--red); }
+#handoff-status:empty { display: none; }
+#add-zip { margin-top: 20px; border-top: 1px dashed var(--line); padding-top: 14px; }
+#add-zip .raid-form { margin-top: 12px; }
+#add-zip .raid-form .window { margin: 0; }

@@ -13,7 +13,16 @@
 //   unlisted raids stay off the list;
 // - starting a raid takes the guild code (Server/local.settings.json's hash is of CODE); a wrong one is refused;
 // - the last raid is deleted with its edit link: the page goes back to the list, and the raid's rows and blobs are gone.
-// Screenshots: raids.png, raid.png.
+// Then "Add my log", with CONFIG's "send" section (as send.cjs): on a new raid's page, which must not load the engine
+// before the raider starts, the folder is dropped, the character and raid picked (no raid is picked for them: the page
+// has no times yet; once its creator sets times the raid that lines up is picked by itself, and they're unset again)
+// and the clip sent, after which the character and raid lists fold away. The zip sent and the one stored must be
+// EQLogClipper.exe's for the same logs and raid, byte for byte, and the master log the command-line Forge's on it. Sent
+// again from a reloaded page, the raid must be picked by the page's times; sent once more from the merge page (Save
+// zip, Send it to a raid page, the offer on the raid page), which must make no request off its own site. Neither may
+// change the master log, and the hand-over is forgotten once sent. A clip zip dropped on the raid page must go to
+// "Add a zip I already made" without loading the engine.
+// Screenshots: raids.png, raid.png, add-my-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -23,7 +32,10 @@ const os = require('os');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node raidpages.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
-const { cases } = JSON.parse(fs.readFileSync(configPath, 'utf8')).webForge;
+const config = JSON.parse(fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, ''));
+const { cases } = config.webForge;
+const sendConfig = config.send;
+const { clipper, unzip, raidLine } = require('./clipper.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
@@ -189,6 +201,7 @@ function native(reference, start, end, clips, folder) {
     if (!page.url().endsWith(`#${id}`)) problem(`the edit token stayed in the address bar: ${page.url()}`);
     if (!await page.locator('#editor').isVisible()) problem('the edit link did not open the editor');
     const send = async (file, name) => {
+      await page.evaluate(() => { document.getElementById('add-zip').open = true; });
       await page.fill('#uploader', name);
       await page.setInputFiles('#clip', file);
       await page.click('#add-button');
@@ -396,6 +409,284 @@ function native(reference, start, end, clips, folder) {
       if (!r.deletedFromList) problem('the deleted raid is still on the public list');
     }
     results[c.name] = r;
+    await context.close();
+  }
+
+  // Add my log: a clip made on raid.html itself, sent three ways to one new raid.
+  if (sendConfig) {
+    const want = sendConfig.raid;
+    const r = {};
+    const problem = (text) => problems.push(`Add my log: ${text}`);
+    const folder = path.join(out, 'add-my-log');
+    fs.rmSync(folder, { recursive: true, force: true });
+    fs.mkdirSync(folder, { recursive: true });
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const shot = (page, name, part) => part ? page.locator(part).screenshot({ path: path.join(folder, name) })
+      : page.screenshot({ path: path.join(folder, name), fullPage: true });
+    const logsFolder = path.join(sendConfig.folder, 'Logs');
+    const logs = fs.readdirSync(logsFolder).filter((name) => /^eqlog_.*\.txt$/i.test(name)).map((name) => path.join(logsFolder, name));
+    const expected = await clipper(logs, path.join(folder, 'clipper'), {
+      main: (line) => new RegExp(`^${want.character}\\s`).test(line), raidLine: raidLine(want) });
+    const clip = fs.readFileSync(expected.zip);
+    r.clipper = { name: path.basename(expected.zip), bytes: clip.length };
+
+    const created = await fetch(`${API}/raids`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Create-Code': CODE },
+      body: JSON.stringify({ title: 'Add my log (test)', listed: false }) }).then((res) => res.json());
+    const id = created.id;
+    raids.push({ id, title: 'Add my log (test)', unlisted: true });
+    r.raid = id;
+    // The raid's times as its creator might set them: the first and last line of the raider's own log in the clip (which
+    // can start well before the raid, so the note may say the raid "ends with" them rather than lines up).
+    const setTimes = (start, end) => fetch(`${API}/raids/${id}`, { method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-Edit-Token': created.editToken },
+      body: JSON.stringify({ start, end }) }).then((res) => { if (!res.ok) throw new Error(`setting the times: ${res.status}`); });
+    const clipTimes = (() => {
+      const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const [, text] = [...unzip(expected.zip)].find(([name]) => name.toLowerCase().includes(`_${want.character.toLowerCase()}_`));
+      const stamps = text.toString('utf8').split(/\r?\n/).map((line) => /^\[\w{3} (\w{3}) (\d{1,2}) ([\d:]{8}) (\d{4})\]/.exec(line))
+        .filter(Boolean).map(([, month, date, time, year]) =>
+          `${year}-${String(MONTHS.indexOf(month) + 1).padStart(2, '0')}-${date.padStart(2, '0')} ${time}`);
+      return { start: stamps[0], end: stamps.at(-1) };
+    })();
+
+    const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1100, height: 1000 } });
+    // The zips the pages PUT to storage, kept in the page: the browser doesn't hand a Blob body to the test.
+    await context.addInitScript(() => {
+      const { open, send } = XMLHttpRequest.prototype;
+      XMLHttpRequest.prototype.open = function (method, ...rest) { this.put = method === 'PUT'; return open.call(this, method, ...rest); };
+      XMLHttpRequest.prototype.send = function (body) {
+        if (this.put && body instanceof Blob) (window.sentZips ??= []).push(body);
+        return send.call(this, body);
+      };
+    });
+    const sentZip = (page) => page.evaluate(async () => {
+      const blob = window.sentZips?.at(-1);
+      if (!blob) return null;
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let text = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return btoa(text);
+    }).then((text) => text && Buffer.from(text, 'base64'));
+    const watch = (page, name) => {
+      page.on('pageerror', (e) => problem(`${name}: page error ${e.message}`));
+      page.on('console', (m) => {
+        if (['error', 'warning'].includes(m.type()) && !/favicon/.test(m.text())) problem(`${name}: ${m.text()}`);
+      });
+    };
+    const idle = (page) => page.waitForFunction(() => !document.getElementById('send-view').classList.contains('busy'),
+      null, { timeout: 900000 });
+    const drop = async (page, file) => {
+      const cdp = await page.context().newCDPSession(page);
+      const data = { items: [], files: [file], dragOperationsMask: 1 };
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, x: 300, y: 300, data });
+    };
+    const status = (page) => page.locator('#send-status').evaluate((box) => box.hidden ? '' : box.innerText);
+    // The folder dropped and the character picked: the raids are listed, or one is picked and clipped.
+    const start = async (page) => {
+      await drop(page, sendConfig.folder);
+      await page.waitForSelector('#send-list li', { timeout: 300000 });
+      await idle(page);
+      if (await page.locator('#send-more-logs').isVisible()) await page.click('#send-more-logs');
+      await page.locator('#send-list button')
+        .filter({ has: page.locator('.title', { hasText: new RegExp(`^${want.character}\\s`) }) }).first().click();
+      await idle(page);
+    };
+    const pickRaid = async (page) => {
+      const button = () => page.locator('#send-raids button').filter({ hasText: want.day }).filter({ hasText: want.time });
+      if (await button().count() === 0 && await page.locator('#send-more-raids').isVisible()) await page.click('#send-more-raids');
+      await button().first().click();
+      await idle(page);
+    };
+    // The raid once it has merged this many clips, and its master log.
+    const merged = async (count) => {
+      const until = Date.now() + 900000;
+      for (;;) {
+        const raid = await api('GET', `raids/${id}`);
+        const ready = raid.uploads.filter((u) => u.state === 'ready');
+        if (raid.status === 'ready' && ready.length === count) {
+          const manifest = await (await fetch(`${raid.results.base}manifest.json`)).json();
+          const master = manifest.exportable
+            ? Buffer.from(await (await fetch(raid.results.base + manifest.fileName)).arrayBuffer()) : null;
+          return { raid, manifest, master };
+        }
+        if (raid.status === 'failed' || raid.uploads.some((u) => u.state === 'rejected')) {
+          throw new Error(`the raid failed: ${raid.message ?? raid.uploads.map((u) => u.message).join(', ')}`);
+        }
+        if (Date.now() > until) throw new Error(`${ready.length} of ${count} clips merged in after 15 minutes`);
+        await wait(2000);
+      }
+    };
+    const unchanged = (name, now, first) => {
+      const same = first.master && now.master?.equals(first.master) && now.manifest.fileName === first.manifest.fileName;
+      if (!same) problem(`${name} changed the master log`);
+      return same;
+    };
+
+    try {
+      // 1. On the raid page, before it has times: the raid is picked by the raider.
+      const page = await context.newPage();
+      watch(page, 'raid.html');
+      const requests = [];
+      page.on('request', (req) => requests.push(req.url()));
+      await page.goto(`${base}raid.html#${id}`);
+      await page.waitForSelector('#send-folder', { state: 'visible' });
+      await page.waitForFunction(() => /^No logs yet/.test(document.getElementById('raid-status').textContent));
+      await wait(500);
+      r.engineBeforeStart = page.workers().length + requests.filter((url) => /_framework\/|worker\.js/.test(url)).length;
+      if (r.engineBeforeStart) problem('raid.html loaded the engine before the raider started');
+      await shot(page, 'r1-raid-page.png');
+      await start(page);
+      r.noTimes = await page.locator('#send-raid-note').innerText();
+      if (!/no raid time yet/.test(r.noTimes)) problem(`with no raid times the note says "${r.noTimes}"`);
+      if (await page.locator('#send-raids button.chosen').count()) problem('a raid was picked although the page has no times');
+      await shot(page, 'r2-raids.png');
+      // The raid's creator sets its times while the raids are listed: the one that lines up is picked by itself. Then
+      // they're unset again, so the first clip sets them.
+      r.timesArrive = { times: clipTimes };
+      await setTimes(clipTimes.start, clipTimes.end);
+      await page.evaluate(() => window.ForgeRaidPage.reload());
+      await page.waitForSelector('#send-raids button.chosen', { timeout: 60000 }).catch(() => {});
+      await idle(page);
+      r.timesArrive.chosen = await page.locator('#send-raids button.chosen .title').allInnerTexts();
+      r.timesArrive.note = await page.locator('#send-raid-note').innerText();
+      if (r.timesArrive.chosen.length !== 1 || !r.timesArrive.chosen[0].includes(want.day)
+        || !r.timesArrive.chosen[0].includes(want.time)) problem(`once the page had times it picked ${r.timesArrive.chosen.join(', ') || 'nothing'}`);
+      if (!/^Picked .* this raid page's /.test(r.timesArrive.note)) problem(`once the page had times the note says "${r.timesArrive.note}"`);
+      await setTimes('', '');
+      await page.evaluate(() => window.ForgeRaidPage.reload());
+      await page.waitForFunction(() => window.ForgeRaidPage.window() === null, null, { timeout: 30000 });
+      await pickRaid(page);
+      r.boxed = await page.locator('#send-boxed-list input').evaluateAll((boxes) => boxes.map((box) => box.dataset.character));
+      if (JSON.stringify(r.boxed) !== JSON.stringify(want.boxed)) problem(`boxed ${r.boxed}, expected ${want.boxed}`);
+      r.name = await page.inputValue('#send-name');
+      const characters = [want.character, ...r.boxed].join(' + ').slice(0, 40);
+      if (r.name.toLowerCase() !== characters.toLowerCase()) problem(`the name is "${r.name}", expected "${characters}"`);
+      r.button = await page.locator('#send-deliver').innerText();
+      await page.locator('#send-save').scrollIntoViewIfNeeded();
+      await shot(page, 'r3-ready.png');
+      await page.click('#send-deliver');
+      await idle(page);
+      r.status = await status(page);
+      if (r.status) problem(`sending says "${r.status}"`);
+      r.result = await page.locator('#send-result-file').innerText();
+      if (!/^Sent /.test(r.result)) problem(`after sending: "${r.result}"`);
+      if (await page.locator('#send-deliver').isVisible()) problem('Send my clip is still offered after sending');
+      r.folded = { character: await page.locator('#send-character').isVisible(), raid: await page.locator('#send-raid').isVisible() };
+      if (r.folded.character || r.folded.raid) problem('the character and raid lists are still shown after sending');
+      const first = await merged(1);
+      await page.waitForFunction(() => document.getElementById('raid-status').textContent.startsWith('Merged'), null,
+        { timeout: 60000 }).catch(() => problem('raid.html does not show the clip merged'));
+      await shot(page, 'r4-sent.png', '#uploads');
+      const sent = await sentZip(page);
+      const upload = first.raid.uploads[0];
+      const [clean] = helper('fetch', CONNECTION, id, path.join(clipRoot, 'add-my-log'), upload.id);
+      r.sent = { name: upload.name, fileName: upload.fileName, characters: upload.characters, lines: upload.lines,
+        sameName: upload.fileName === path.basename(expected.zip), sameBytes: sent?.equals(clip) ?? null,
+        storedSameBytes: fs.readFileSync(clean).equals(clip) };
+      if (!r.sent.sameName) problem(`the clip was sent as ${upload.fileName}, the clipper's is ${path.basename(expected.zip)}`);
+      if (!r.sent.sameBytes) problem('the zip sent differs from the clipper\'s');
+      if (!r.sent.storedSameBytes) problem('the stored clip differs from the clipper\'s zip');
+      if (first.master) {
+        const cli = native(first.manifest.reference, first.manifest.start, first.manifest.end, [clean], path.join(folder, 'native'));
+        r.master = { name: first.manifest.fileName, bytes: first.master.length, identical: cli.bytes.equals(first.master),
+          sameName: cli.name === first.manifest.fileName };
+        if (!r.master.identical || !r.master.sameName) problem(`the master log differs from the command-line Forge's (${cli.name})`);
+      } else problem('the clip gave no master log');
+
+      // 2. Sent again from the reloaded page, which now has times: the raid is picked for the raider.
+      await page.reload();
+      await page.waitForFunction(() => window.ForgeRaidPage?.window() !== null, null, { timeout: 30000 });
+      r.window = await page.evaluate(() => window.ForgeRaidPage.window());
+      await start(page);
+      r.matched = {
+        chosen: await page.locator('#send-raids button.chosen .title').allInnerTexts(),
+        note: await page.locator('#send-raid-note').innerText()
+      };
+      if (r.matched.chosen.length !== 1 || !r.matched.chosen[0].includes(want.day) || !r.matched.chosen[0].includes(want.time)) {
+        problem(`the page picked ${r.matched.chosen.join(', ') || 'nothing'}`);
+      }
+      if (!/^Picked .* lines up with this raid page's/.test(r.matched.note)) problem(`the picked raid's note: "${r.matched.note}"`);
+      if (!await page.locator('#send-deliver').isVisible()) problem('the picked raid was not made ready to send');
+      await page.locator('#send-raid').scrollIntoViewIfNeeded();
+      await shot(page, 'r5-picked.png', '#send-raid');
+      await page.click('#send-deliver');
+      await idle(page);
+      const second = await merged(2);
+      r.secondSame = unchanged('sending the same clip again', second, first);
+
+      // 3. From the merge page: Save zip, Send it to a raid page, then the offer on the raid page.
+      const index = await context.newPage();
+      watch(index, 'index.html');
+      let onIndex = true;
+      const offSite = [];
+      index.on('request', (req) => {
+        if (onIndex && !/^(blob|data):/.test(req.url()) && !req.url().startsWith(base)) offSite.push(req.url());
+      });
+      await index.goto(`${base}index.html#send`);
+      await start(index);
+      await pickRaid(index);
+      const [download] = await Promise.all([index.waitForEvent('download'), index.click('#send-deliver')]);
+      const saved = path.join(folder, 'saved', download.suggestedFilename());
+      await download.saveAs(saved);
+      await idle(index);
+      r.handoff = { savedSame: fs.readFileSync(saved).equals(clip) };
+      if (!r.handoff.savedSame) problem('Save zip on the merge page differs from the clipper\'s zip');
+      await index.click('#send-handoff');
+      await index.fill('#send-handoff-link', `${base}raids.html`);
+      await index.click('#send-handoff-form button[type=submit]');
+      r.handoff.wrongLink = await index.locator('#send-handoff-error').innerText();
+      if (!/list of raids/.test(r.handoff.wrongLink)) problem(`a raids.html link says "${r.handoff.wrongLink}"`);
+      await index.fill('#send-handoff-link', `${base}raid.html#${id}`);
+      await shot(index, 'h1-merge-page.png', '#send-save');
+      onIndex = false;
+      await Promise.all([index.waitForURL(new RegExp(`raid\\.html#${id}$`)), index.click('#send-handoff-form button[type=submit]')]);
+      r.handoff.offSite = offSite;
+      if (offSite.length) problem(`the merge page made requests off its site: ${offSite.join(', ')}`);
+      await index.waitForSelector('#handoff', { state: 'visible', timeout: 30000 });
+      r.handoff.offer = (await index.locator('#handoff').innerText()).replace(/\s+/g, ' ').trim();
+      if (!r.handoff.offer.includes(path.basename(saved))) problem(`the offer names no ${path.basename(saved)}: "${r.handoff.offer}"`);
+      r.handoff.name = await index.inputValue('#handoff-name');
+      r.handoff.engine = index.workers().length;
+      if (r.handoff.engine) problem('the hand-over offer loaded the engine');
+      await shot(index, 'h2-offer.png', '#uploads');
+      await index.click('#handoff-send');
+      await index.waitForFunction(() => !/^(Sending|Checking)|^$/.test(document.getElementById('handoff-status').textContent),
+        null, { timeout: 120000 });
+      r.handoff.status = await index.locator('#handoff-status').innerText();
+      if (!/^Sent /.test(r.handoff.status)) problem(`the hand-over says "${r.handoff.status}"`);
+      r.handoff.sentSame = (await sentZip(index))?.equals(clip) ?? null;
+      if (!r.handoff.sentSame) problem('the handed-over zip sent differs from the clipper\'s');
+      const third = await merged(3);
+      r.handoff.same = unchanged('sending the handed-over clip', third, first);
+      const [handed] = helper('fetch', CONNECTION, id, path.join(clipRoot, 'add-my-log-handed'),
+        third.raid.uploads.find((u) => !first.raid.uploads.concat(second.raid.uploads).some((x) => x.id === u.id)).id);
+      r.handoff.storedSameBytes = fs.readFileSync(handed).equals(clip);
+      if (!r.handoff.storedSameBytes) problem('the handed-over clip stored differs from the clipper\'s zip');
+      await index.waitForFunction(() => document.getElementById('raid-status').textContent.startsWith('Merged 3'), null,
+        { timeout: 60000 }).catch(() => {});
+      await shot(index, 'h3-sent.png', '#uploads');
+      await index.reload();
+      await index.waitForSelector('#uploads', { state: 'visible' });
+      r.handoff.kept = await index.evaluate((raid) => window.ForgeViews.send.handoff.take(raid).then((entry) => entry !== null), id);
+      if (r.handoff.kept || await index.locator('#handoff').isVisible()) problem('the handed-over clip is still offered after sending');
+      // A clip zip dropped on the page goes to "Add a zip I already made", ready to send as it is; the engine stays unloaded.
+      await drop(index, expected.zip);
+      await index.waitForFunction(() => document.getElementById('clip').files.length === 1, null, { timeout: 10000 })
+        .catch(() => {});
+      r.droppedZip = await index.evaluate(() => ({ open: document.getElementById('add-zip').open,
+        file: document.getElementById('clip').files[0]?.name ?? null, status: document.getElementById('add-status').textContent }));
+      r.droppedZip.engine = index.workers().length;
+      if (!r.droppedZip.open || r.droppedZip.file !== path.basename(expected.zip)) {
+        problem(`a dropped clip zip went to ${r.droppedZip.open ? 'Add a zip without its file' : 'the send view'}`);
+      }
+      if (r.droppedZip.engine || await index.locator('#send-list li').count()) problem('a dropped clip zip started making a clip');
+      await shot(index, 'h4-dropped-zip.png', '#add-log');
+      r.uploads = third.raid.uploads.map((u) => `${u.name}: ${u.state} ${u.characters.join('+')} ${u.lines} lines`);
+    } catch (e) {
+      problem(e.message);
+    }
+    results.addMyLog = r;
     await context.close();
   }
 
