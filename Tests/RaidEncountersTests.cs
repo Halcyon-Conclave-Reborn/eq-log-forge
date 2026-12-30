@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Forge.Tests;
 
 [TestClass]
@@ -106,6 +108,36 @@ public sealed class RaidEncountersTests
             (terror.Name, terror.Raid, terror.Zone, terror.Attempts, terror.Killed));
         Assert.AreEqual((Start.AddSeconds(100), Start.AddSeconds(800)), (terror.Start, terror.End));
         Assert.AreEqual("Thu Dec 17 · Terror in the Dark", RaidEncounters.Title(Start, [terror]));
+    }
+
+    [TestMethod]
+    public void TheViewListsEachBossWithTheNameItSuggestsAndTheNoteSaysWhatDied()
+    {
+        var view = Build([
+            .. Fight("Aria", "Lilth", 0, 200),
+            .. Fight("Aria", "Lilth", 300, 600), Line(600, "Aria", "Lilth was slain by Borin!"),
+            .. Fight("Borin", "Vyskudra", 900, 1080),
+            .. Fight("Aria", "Thornbustle", 1300, 1500), Line(1500, "Aria", "Thornbustle was slain by Aria!")],
+            Zone("Aria", 0, "House of Thule - Second Floor"), Zone("Borin", 0, "House of Thule - Second Floor"),
+            Zone("Aria", 1250, "The Roots of Evil"), Zone("Borin", 1250, "The Roots of Evil"));
+
+        var encounters = RaidViews.Encounters(view);
+        Assert.AreEqual("Thu Dec 17 · Guardian of the House, The Roots of Evil", encounters.Title);
+        Assert.AreEqual("Guardian of the House, The Roots of Evil", encounters.Fought);
+        var lilth = encounters.Encounters[0];
+        Assert.AreEqual(new RaidEncounterRow("Lilth", "Guardian of the House", "House of Thule - Second Floor", "2026-12-17 16:00:00",
+            "2026-12-17 16:10:00", 2, "2026-12-17 16:10:00", lilth.Events), lilth);
+        CollectionAssert.AreEqual(new[] { "Lilth", "Vyskudra", "Thornbustle" }, encounters.Encounters.Select(e => e.Name).ToArray());
+        Assert.IsNull(encounters.Encounters[1].Killed);
+
+        var json = JsonSerializer.Serialize(encounters, ViewJson.Default.RaidEncounterView);
+        StringAssert.Contains(json, "\"fought\":\"Guardian of the House, The Roots of Evil\"");
+        Assert.AreEqual("", RaidViews.Encounters(Start, []).Fought);
+
+        var note = CoverageNote.Create(view).Split(Environment.NewLine);
+        Assert.AreEqual("Raids: Guardian of the House, The Roots of Evil. Killed: Lilth, Thornbustle. Not killed: Vyskudra.", note[1]);
+        // Nothing fought, no line.
+        Assert.IsFalse(CoverageNote.Create(Build(Fight("Aria", "a rotdog pup", 100, 190))).Contains("Killed"));
     }
 
     [TestMethod]

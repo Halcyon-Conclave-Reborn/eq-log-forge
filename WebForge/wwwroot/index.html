@@ -12,6 +12,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="timeline.js" defer></script>
+  <script src="encounters.js" defer></script>
   <script src="fights.js" defer></script>
   <script src="app.js" defer></script>
   <script src="loot.js" defer></script>
@@ -130,6 +131,7 @@
       </details>
     </section>
 
+    <section class="card encounters" id="encounters" hidden></section>
     <section class="card fights" id="fights" hidden></section>
     <section class="card loot" id="loot" hidden></section>
 
@@ -144,6 +146,8 @@
           looted items) go in the master log. Chat never does.</li>
         <li>After a merge, the coverage timeline shows when each log was recording and what it missed, and Fights shows
           each stretch of combat and what each log saw and missed. The Windows version of Forge adds zoom and an audit.</li>
+        <li>Encounters lists the bosses the raid fought, by the game's raid they belong to: when, how many attempts, and
+          whether they died. Choose one to see its fight on the timeline and in Fights.</li>
         <li>The Loot view lists who got what from each chest: need or greed, the rolls, items handed out, and who won
           more need rolls than your limit. Trash corpses stay hidden unless you ask for everything.</li>
       </ul>

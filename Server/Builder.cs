@@ -8,16 +8,18 @@ namespace ForgeServer;
 public sealed record BuildSettings(string? Reference, DateTime? Start, DateTime? End);
 
 // The results of one rebuild, as files for the page. The view files hold exactly the JSON WebForge's Bridge returns for
-// the same merge, so raid.html draws them with the merge page's own timeline.js, fights.js and loot.js.
+// the same merge, so raid.html draws them with the merge page's own timeline.js, fights.js, loot.js and encounters.js.
+// Title is the raid page name the bosses fought suggest and Fought what it lists (RaidEncounterView); the creator's own
+// title is never changed.
 public sealed record Manifest(string Reference, string Start, string End, bool ChosenWindow, int Aligned, bool Exportable,
-    string? FileName, int[] Timelines, int Fights);
+    string? FileName, int[] Timelines, int Fights, string Title, string Fought);
 
 public static class Builder
 {
     // The coverage timeline is stored at these widths; the page takes the one that fits (timeline.js asks for 24 to 400).
     public static readonly int[] TimelineBins = [100, 200, 300, 400];
     public const string Describe = "describe.json", Note = "note.txt", Fights = "fights.json", Loot = "loot.json",
-        ManifestFile = "manifest.json";
+        Encounters = "encounters.json", ManifestFile = "manifest.json";
     // The Loot view is stored with everything shown and nothing ignored; raid.js narrows it to the reader's settings
     // the way LootLedger.View does.
     public static readonly LootSettings LootStored = new(Everything: true);
@@ -53,10 +55,13 @@ public static class Builder
 
         var result = RaidViews.Describe(view);
         Write(Describe, JsonSerializer.Serialize(result, ViewJson.Default.RaidResult));
+        var found = RaidEncounters.Find(view);
+        var encounters = RaidViews.Encounters(raid.Start, found);
+        Write(Encounters, JsonSerializer.Serialize(encounters, ViewJson.Default.RaidEncounterView));
         if (result.Exportable)
         {
             // The browser's engine writes "\n" between the note's lines; Environment.NewLine is "\r\n" on Windows.
-            Write(Note, CoverageNote.Create(view).ReplaceLineEndings("\n"));
+            Write(Note, CoverageNote.Create(view, found).ReplaceLineEndings("\n"));
             raid.Export(Path.Combine(output, raid.FileName), false, token);
         }
         foreach (var bins in TimelineBins)
@@ -72,7 +77,8 @@ public static class Builder
         }
         Write(Loot, JsonSerializer.Serialize(LootLedger.Build(raid).View(LootStored), LootViewJson.Default.LootView));
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
-            result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length);
+            result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
+            encounters.Fought);
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
     }

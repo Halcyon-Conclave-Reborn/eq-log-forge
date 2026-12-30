@@ -8,7 +8,10 @@
 // - the stored master log must be byte for byte the command-line Forge's on the server's re-filtered clips, over the
 //   stored window;
 // - every stored view file must equal what the merge page's engine (worker.js and the Bridge, in Edge) returns for the
-//   same clips and window, and raid.js's Loot answers for other settings must equal the engine's;
+//   same clips and window (encounters.json too), and raid.js's Loot answers for other settings must equal the engine's;
+// - the bosses fought must include the case's "encounters"; the manifest, the raid's results and (for listed raids) the
+//   raid list carry the name they suggest and what was fought, the creator's title stays, and raid.html's Encounters
+//   card lists the same bosses with no suggested name;
 // - re-filtered clips must hold no chat; a broken upload must be turned away and can be removed with the edit link;
 //   unlisted raids stay off the list;
 // - starting a raid takes the guild code (Server/local.settings.json's hash is of CODE); a wrong one is refused;
@@ -22,7 +25,7 @@
 // zip, Send it to a raid page, the offer on the raid page), which must make no request off its own site. Neither may
 // change the master log, and the hand-over is forgotten once sent. A clip zip dropped on the raid page must go to
 // "Add a zip I already made" without loading the engine.
-// Screenshots: raids.png, raid.png, add-my-log/*.png.
+// Screenshots: raids.png, raid.png, encounters.png, add-my-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -52,6 +55,20 @@ const LOOT_SETTINGS = [
 ];
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.wasm': 'application/wasm', '.json': 'application/json', '.zip': 'application/zip' };
+
+// A case's "encounters" (one or a list of { name, zone, raid, attempts, killed }) must each be among the bosses, in order.
+function encounterProblems(c, rows) {
+  const expected = [c.encounters ?? []].flat();
+  const keys = ['name', 'zone', 'raid', 'attempts', 'killed'];
+  const problems = [];
+  let at = 0;
+  for (const want of expected) {
+    const found = rows.findIndex((row, i) => i >= at && keys.every((k) => !(k in want) || (want[k] ?? null) === (row[k] ?? null)));
+    if (found < 0) problems.push(`Encounters doesn't show ${JSON.stringify(want)} (after row ${at})`);
+    else at = found + 1;
+  }
+  return problems;
+}
 
 const helper = (...args) => JSON.parse(execFileSync(dotnet, ['run', path.join(__dirname, 'raidclips.cs'), '--', ...args],
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim().split(/\r?\n/).pop());
@@ -297,6 +314,7 @@ function native(reference, start, end, clips, folder) {
       for (const s of lootSettings) got.lootSettings.push(await call('loot', { settings: JSON.stringify(s) }));
       got.holders = [];
       for (const q of holderQueries) got.holders.push(await call('lootHolders', { query: q }));
+      got.encounters = await call('encounters');
       worker.terminate();
       return got;
     }, { files: clean.map((zip) => ({ url: `/__clips/${index}/${path.basename(zip)}`, name: path.basename(zip) })),
@@ -306,13 +324,27 @@ function native(reference, start, end, clips, folder) {
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     r.compared = [];
     const files = ['describe', ...manifest.timelines.map((b) => `timeline-${b}`), 'fights', 'fight-0',
-      ...engine.fights.fights.map((f) => `fight-${f.number}`), 'loot'];
+      ...engine.fights.fights.map((f) => `fight-${f.number}`), 'loot', 'encounters'];
     for (const name of files) {
       const mine = await read(`${name}.json`);
       if (!same(mine, engine[name])) problem(`${name}.json differs from the engine's answer`);
       else r.compared.push(name);
     }
     if (manifest.fights !== engine.fights.fights.length) problem(`the manifest lists ${manifest.fights} fights, the engine ${engine.fights.fights.length}`);
+    // What the raid fought: the case's bosses, and the name they suggest kept beside the creator's title, never over it.
+    for (const p of encounterProblems(c, engine.encounters.encounters)) problem(p);
+    r.encounters = { title: engine.encounters.title, fought: engine.encounters.fought, bosses: engine.encounters.encounters.length };
+    if (manifest.title !== engine.encounters.title || manifest.fought !== engine.encounters.fought) {
+      problem(`the manifest suggests "${manifest.title}" (${manifest.fought}), the engine "${engine.encounters.title}" (${engine.encounters.fought})`);
+    }
+    if (raid.results.suggested !== engine.encounters.title || (raid.results.fought ?? '') !== engine.encounters.fought) {
+      problem(`the raid's results suggest ${JSON.stringify([raid.results.suggested, raid.results.fought])}`);
+    }
+    if (raid.title !== `${c.name} (test)`) problem(`the merge changed the raid's title to ${raid.title}`);
+    if (!unlisted) {
+      const item = (await api('GET', 'raids')).raids.find((x) => x.id === id);
+      if ((item?.fought ?? '') !== engine.encounters.fought) problem(`the raid list says it fought ${item?.fought ?? 'nothing'}`);
+    }
     const note = (await read('note.txt', false)).toString('utf8');
     if (note !== engine.note) problem('note.txt differs from the engine\'s summary'); else r.compared.push('note');
     // raid.js's own answers (what timeline.js, fights.js and loot.js get on the raid page).
@@ -370,6 +402,17 @@ function native(reference, start, end, clips, folder) {
     for (const [label, value] of Object.entries(c.loot ?? {})) {
       if (r.page.loot[label] !== value) problem(`raid.html's Loot shows ${label} ${r.page.loot[label] ?? 'nothing'}, expected ${value}`);
     }
+    // Encounters: one row per boss the engine found, and no suggested name (the page has its own title).
+    await page.waitForSelector('#encounters .enc-row, #encounters .notice', { timeout: 60000 }).catch(() => {});
+    r.page.encounters = await page.locator('#encounters .enc-row').evaluateAll((rows) => rows.map((row) =>
+      [row.dataset.name, row.dataset.start, row.dataset.end, row.dataset.killed || null]));
+    const bosses = engine.encounters.encounters.map((e) => [e.name, e.start, e.end, e.killed ?? null]);
+    if (!same(r.page.encounters, bosses)) problem(`raid.html's Encounters shows ${JSON.stringify(r.page.encounters)}, not ${JSON.stringify(bosses)}`);
+    if (await page.locator('#encounters .enc-title').count()) problem('raid.html suggests a raid page name');
+    const stray = await page.locator('#encounters').evaluate((e) => [...e.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).length);
+    if (stray) problem(`raid.html's Encounters card has ${stray} stray text nodes`);
+    for (const error of await page.locator('#encounters .notice.error').allInnerTexts()) problem(`Encounters says ${error}`);
+    if (r.page.encounters.length) await page.locator('#encounters').screenshot({ path: path.join(folder, 'encounters.png') });
     if (r.page.download !== stored + manifest.fileName) problem(`the download link is ${r.page.download}`);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(folder, 'raid.png'), fullPage: true });

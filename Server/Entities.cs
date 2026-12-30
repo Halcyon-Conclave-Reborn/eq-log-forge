@@ -28,6 +28,10 @@ public sealed class RaidEntity : ITableEntity
     public string? BuiltStart { get; set; }
     public string? BuiltEnd { get; set; }
     public DateTimeOffset? BuiltAt { get; set; }
+    // What the merge found the raid fought (Manifest.Fought) and the raid page name that suggests (Manifest.Title).
+    // Never copied into Title: that stays the creator's.
+    public string? BuiltFought { get; set; }
+    public string? BuiltTitle { get; set; }
     public string? FailedSignature { get; set; }
     public string? FailedMessage { get; set; }
     public string? Building { get; set; }
