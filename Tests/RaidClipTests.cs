@@ -112,6 +112,22 @@ public sealed class RaidClipTests
     }
 
     [TestMethod]
+    public void TheSamePartsAlwaysGiveTheSameArchive()
+    {
+        var path = Path.Combine(folder, "eqlog_Aria_teek.txt");
+        File.WriteAllLines(path, [Line(0, "You have joined the raid."), Line(38, "You hit a giant for 505 points of damage.")]);
+        var part = RaidClip.Collect(LogReader.Discover([path]).Single(), Start, Start.AddMinutes(1));
+
+        var first = RaidClip.Save([part], folder);
+        var second = RaidClip.Save([part], folder);
+
+        CollectionAssert.AreEqual(File.ReadAllBytes(first.Path), File.ReadAllBytes(second.Path));
+        using var zip = ZipFile.OpenRead(first.Path);
+        var entry = zip.Entries.Single();
+        Assert.AreEqual((Start.AddSeconds(38), 0), (entry.LastWriteTime.DateTime, entry.ExternalAttributes));
+    }
+
+    [TestMethod]
     public void EmptyWindowWritesNothing()
     {
         var path = Path.Combine(folder, "eqlog_Aria_teek.txt");

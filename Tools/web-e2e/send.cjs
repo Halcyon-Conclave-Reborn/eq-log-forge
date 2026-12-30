@@ -5,9 +5,9 @@
 // Needs the clipper built in Release (dotnet build Clipper -c Release). Screenshots and zips go to OUTPUT_FOLDER.
 // A: the page opens on Merge logs; Send my raid log; the EverQuest folder dropped, then a renamed log, a text file and
 //    a broken zip chosen as files; the raid with its boxed characters; every other log explained; a boxed character
-//    unticked and explained, then ticked again; the zip must match the clipper's for the same logs (same file name,
-//    same entries, byte for byte); then added to Merge logs.
-// B: a renamed log as the raider's own: the page suggests who recorded it; Cancel keeps the files; zip matches the clipper.
+//    unticked and explained, then ticked again; the zip must be the clipper's for the same logs, byte for byte; then
+//    added to Merge logs.
+// B: a renamed log as the raider's own: the page suggests who recorded it; Cancel keeps the files; the zip is the clipper's.
 // C: the Edge/Chrome folder picker over two installs, remembered after a reload.
 // D: the Firefox folder input over a folder holding two installs, then Start over.
 // E: a folder and a file dropped while EverQuest keeps writing are read again; a chosen file that changes is named.
@@ -111,7 +111,7 @@ function clipper(inputs, folder, { main, identity = null, raidLine = null }) {
   });
 }
 
-// The web zip against the clipper's: same file name, the same entries in the same order, each byte for byte.
+// The web zip against the clipper's: the same file name and the same bytes. When they differ, the entries say where.
 function compare(name, web, native) {
   const [a, b] = [unzip(web), unzip(native)];
   const result = {
@@ -120,11 +120,13 @@ function compare(name, web, native) {
     entries: [...a.keys()],
     sameEntries: JSON.stringify([...a.keys()]) === JSON.stringify([...b.keys()]),
     identical: a.size === b.size && [...a].every(([entry, bytes]) => b.get(entry)?.equals(bytes)),
+    sameBytes: fs.readFileSync(web).equals(fs.readFileSync(native)),
     bytes: Object.fromEntries([...a].map(([entry, bytes]) => [entry, bytes.length]))
   };
   check(result.sameName, `${name}: the web zip is ${path.basename(web)}, the clipper's ${path.basename(native)}`);
   check(result.sameEntries, `${name}: entries differ: ${[...a.keys()]} vs ${[...b.keys()]}`);
   check(result.identical, `${name}: entry contents differ from the clipper's`);
+  check(result.sameBytes, `${name}: the zip's bytes differ from the clipper's`);
   return result;
 }
 

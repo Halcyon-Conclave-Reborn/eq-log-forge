@@ -145,6 +145,8 @@
           <li>Combat: hits, misses, heals and deaths</li>
           <li>Spell casts</li>
           <li>Zoning, plus your raid join and leave messages</li>
+          <li>Loot: rolls and who won them, items looted or handed out, <code>/random</code> results, and the chest and
+            boss kill announcements</li>
           <li>Pets answering <code>/pet leader</code> (“Fennix says, 'My leader is Orlen.'”), so the parser knows whose
             pet it is</li>
           <li>Only from 10 minutes before the raid to 5 minutes after, plus the last zone you entered</li>
