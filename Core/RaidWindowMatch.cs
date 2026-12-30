@@ -15,16 +15,26 @@ public sealed record WindowMatch(LogSession Session, int Hours, WindowFit Fit, T
 // Finds which of a raider's sessions is the raid a shared raid page is about. The page's window is on its reference
 // character's clock, and a raider in another time zone logs the same moments whole hours earlier or later, so each
 // session is tried at every whole-hour shift up to MaxHours. A session must overlap the window by at least half of the
-// shorter of the two. The closest wins: the distance between the start times plus between the end times, plus
-// HourCost for each hour of shift, so a raider's own clock wins between two raids that both line up, and a stretch
-// inside the window isn't moved an hour just to line up one end. Ties go to the smaller shift.
+// shorter of the two. The closest wins: the distance between the start times plus between the end times, plus a cost
+// for the shift: HourCost for each hour up to ZoneHours (the spread of US time zones, where nearly every raider is),
+// and FarHourCost for each hour beyond, so a raid that only lines up from a far-off clock doesn't beat tonight's raid
+// joined late or left early. A raider's own clock still wins between two raids that both line up, and a stretch inside
+// the window isn't moved an hour just to line up one end. Ties go to the smaller shift.
 // Likely raids come first: plain combat sessions are tried only when no raid fits.
 public static class RaidWindowMatch
 {
     public const int MaxHours = 12;
+    public const int ZoneHours = 3;
     public static readonly TimeSpan HourCost = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan FarHourCost = TimeSpan.FromMinutes(60);
     // How close an end has to be to count as lined up, for Fit.
     public static readonly TimeSpan Edge = TimeSpan.FromMinutes(20);
+
+    private static TimeSpan ShiftCost(int hours)
+    {
+        var size = Math.Abs(hours);
+        return HourCost * Math.Min(size, ZoneHours) + FarHourCost * Math.Max(0, size - ZoneHours);
+    }
 
     public static WindowMatch? Find(IReadOnlyCollection<LogSession> sessions, DateTime start, DateTime end)
     {
@@ -46,7 +56,7 @@ public static class RaidWindowMatch
                 if (overlap < TimeSpan.Zero || overlap * 2 < shorter) continue;
                 var startGap = (from - start).Duration();
                 var endGap = (to - end).Duration();
-                var rank = (Cost: startGap + endGap + HourCost * Math.Abs(hours), Hours: Math.Abs(hours));
+                var rank = (Cost: startGap + endGap + ShiftCost(hours), Hours: Math.Abs(hours));
                 if (rank.CompareTo(bestRank) >= 0) continue;
                 var fit = (startGap <= Edge, endGap <= Edge) switch
                 {

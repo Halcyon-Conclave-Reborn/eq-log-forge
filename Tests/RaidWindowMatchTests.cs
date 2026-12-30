@@ -67,6 +67,18 @@ public sealed class RaidWindowMatchTests
     }
 
     [TestMethod]
+    public void TonightsRaidJoinedLateBeatsAnAfternoonRaidThatOnlyLinesUpFromFarAway()
+    {
+        // Joined tonight's raid two hours late; an afternoon raid of the same length lines up exactly five or six hours on.
+        var tonight = Raid(12, "22:00", "23:00");
+        Assert.AreEqual(tonight, RaidWindowMatch.Find([Raid(12, "15:00", "18:00"), tonight], Start, End)?.Session);
+        Assert.AreEqual(tonight, RaidWindowMatch.Find([Raid(12, "14:00", "17:00"), tonight], Start, End)?.Session);
+        // Left tonight's raid two hours early, with an evening raid five hours later.
+        var early = Raid(12, "20:00", "21:00");
+        Assert.AreEqual(early, RaidWindowMatch.Find([early, Raid(13, "01:00", "04:00")], Start, End)?.Session);
+    }
+
+    [TestMethod]
     public void TriesCombatOnlyWhenNoRaidFits()
     {
         var raid = Raid(12, "21:00", "23:00");

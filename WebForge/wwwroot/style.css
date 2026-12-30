@@ -529,6 +529,7 @@ input[type="file"] { font: inherit; color: var(--muted); }
 .handoff .hint { margin: 10px 0 0; }
 .handoff .field input { width: 100%; max-width: 16rem; }
 .handoff .actions { align-items: end; }
+.handoff .actions button.link { padding-block: 10px; }
 .handoff .actions .field { flex: 0 1 16rem; }
 form.handoff { display: grid; gap: 10px; justify-items: start; }
 form.handoff .field { width: 100%; }

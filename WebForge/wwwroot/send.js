@@ -28,7 +28,8 @@
     unticked: new Set(),
     clip: null,         // the zip: { name, size, parts, bytes, characters, lastModified }
     download: null,
-    delivering: false   // the destination has the zip (an upload can be cancelled on its own)
+    delivering: false,  // the destination has the zip (an upload can be cancelled on its own)
+    noWindow: false     // the raids were listed while the raid page had no times yet
   };
 
   // How the view was mounted (see mount below).
@@ -641,6 +642,7 @@
     const log = logOf(id);
     state.main = log;
     state.raids = [];
+    state.noWindow = false;
     show(3);
     $('send-raids').replaceChildren();
     $('send-raid-note').hidden = true;
@@ -659,8 +661,9 @@
     let match = null;
     if (options.window) {
       const page = options.window();
+      state.noWindow = !page;
       if (!page) {
-        notes.push("This raid page has no raid time yet: the first clip sent to it sets it. Pick the raid you were in.");
+        notes.push(NO_WINDOW);
       } else {
         match = await call('sendMatch', { log: id, start: page.start, end: page.end });
         if (match && !raids.some((raid) => same(raid, match.session))) {
@@ -685,6 +688,22 @@
   // The raid page's times, on its reference character's clock.
   const when = (page) => `${day(page.start)}, ${clock(page.start)} – ${clock(page.end)}` +
     (page.reference ? ` on ${page.reference}'s clock` : '');
+
+  const NO_WINDOW = 'This raid page has no raid time yet: the first clip sent to it sets it. Pick the raid you were in.';
+
+  // The raid page got its times (a clip was merged, or its creator set them) after the raids were listed without them:
+  // look again for the one that lines up, unless the raider has picked one already.
+  function windowChanged() {
+    const page = options.window?.();
+    if (!state.noWindow || !page || $('send-raid').hidden) return;
+    state.noWindow = false;
+    if (depth > 0 || $('send-raids').querySelector('.chosen')) {
+      const note = $('send-raid-note');
+      note.textContent = note.textContent.replace(NO_WINDOW, `This raid page has its time now: ${when(page)}.`);
+      return;
+    }
+    busy(() => findRaids(state.main.id));
+  }
 
   // Why this raid was picked (Bridge SendMatched: hours to add to the raider's clock to read the page's).
   function matched(match, page) {
@@ -726,6 +745,7 @@
   async function clipRaid(raid) {
     show(4);
     for (const id of ['send-boxed', 'send-left-out', 'send-deliver', 'send-result']) $(id).hidden = true;
+    $('send-extra').hidden = false;
     $('send-summary').textContent = '';
     status(null);
     Object.assign(state, { part: null, checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null });
@@ -895,7 +915,12 @@
       `${clock(part.first)} and ${clock(part.last)}. Everything else was left out.`)));
     $('send-result-next').replaceChildren(...told.next);
     $('send-result').hidden = false;
-    if (destination.once) $('send-deliver').hidden = true;
+    if (destination.once) {
+      // Sent: the choices that made it fold away, and Start over sends another.
+      for (const id of ['send-deliver', 'send-character', 'send-raid', 'send-boxed', 'send-left-out', 'send-extra']) {
+        $(id).hidden = true;
+      }
+    }
   }
 
   function toMerge() {
@@ -980,7 +1005,7 @@
   function reset() {
     if (state.download) URL.revokeObjectURL(state.download);
     Object.assign(state, { items: [], logs: [], refused: [], identities: {}, main: null, raids: [], part: null,
-      checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null, download: null });
+      checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null, download: null, noWindow: false });
   }
 
   function startOver() {
@@ -1190,7 +1215,7 @@
   }
 
   window.ForgeViews = window.ForgeViews || {};
-  window.ForgeViews.send = { go, mount, handoff };
+  window.ForgeViews.send = { go, mount, handoff, windowChanged };
   // The merge page shows this view as one of its two paths; a raid page mounts it itself (raid-send.js).
   if (document.querySelector('.paths')) mount($('send-view'), { paths: true, merge: true });
 })();

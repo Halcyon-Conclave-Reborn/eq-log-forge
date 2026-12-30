@@ -18,6 +18,7 @@
     history.replaceState(null, '', `#${id}`);
   }
   const state = { raid: null, shown: null, summary: '', poll: 0, sending: false };
+  const watchers = [];
   const token = () => store.editToken(id);
 
   const shift = (seconds) => {
@@ -199,6 +200,7 @@
       $('edit-start').value = r.start ?? '';
       $('edit-end').value = r.end ?? '';
     }
+    for (const watch of watchers) watch();
   }
 
   function statusText(r) {
@@ -415,8 +417,10 @@
   $('copy-summary').addEventListener('click', (e) => copy(state.summary, e.target));
   window.addEventListener('hashchange', () => location.reload());
 
-  // For raid-send.js, which makes the raider's clip on this page and sends it here.
-  window.ForgeRaidPage = { id, raid: () => state.raid, window: raidWindow, upload, reload: load };
+  // For raid-send.js, which makes the raider's clip on this page and sends it here. changed(fn): fn runs each time the
+  // raid is shown again (new uploads, merged results, edits).
+  window.ForgeRaidPage = { id, raid: () => state.raid, window: raidWindow, upload, reload: load,
+    changed: (fn) => watchers.push(fn) };
 
   if (!/^[A-Za-z0-9_-]{22}$/.test(id ?? '')) {
     error('This link is missing its raid. Pick one from the list of shared raids.');

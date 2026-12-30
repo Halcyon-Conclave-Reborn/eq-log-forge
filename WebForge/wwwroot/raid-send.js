@@ -51,7 +51,8 @@
         controller = null;
       }
       page.reload();
-      return { done: `Sent ${clip.name} (${size(clip.size)}) to this raid as ${who}.`, next: [el('p', {}, NEXT)] };
+      return { done: `Sent ${clip.name} (${size(clip.size)}) to this raid as ${who}.`,
+        next: [el('p', {}, NEXT), el('p', {}, "To send another character's log too, press Start over at the top.")] };
     },
     abort() {
       controller?.abort();
@@ -59,6 +60,32 @@
   };
 
   send.mount($('send-view'), { destination: toRaid, title: 'Send it to this raid', about: 'raid', window: page.window });
+  page.changed(send.windowChanged);
+
+  // ---------- A zip dropped on the page ----------
+
+  // A zip dropped by itself is most likely a clip already made, so it goes to "Add a zip I already made" to be sent as it
+  // is, instead of having its logs clipped again. Anything else dropped goes to the view above (send.js, which listens
+  // later in the same drop).
+  document.addEventListener('drop', (event) => {
+    const items = [...(event.dataTransfer?.items ?? [])].filter((item) => item.kind === 'file');
+    if (items.length !== 1 || $('uploads').hidden || $('add-button').disabled) return;
+    if (items[0].webkitGetAsEntry?.()?.isDirectory) return;
+    const file = items[0].getAsFile();
+    if (!file || !/\.zip$/i.test(file.name)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    $('send-drop')?.classList.remove('over');
+    const files = new DataTransfer();
+    files.items.add(file);
+    $('clip').files = files.files;
+    $('add-zip').open = true;
+    $('add-status').textContent = `${file.name} (${size(file.size)}) is ready: press Add my clip to send it as it is. ` +
+      'A zip of whole logs instead? Choose it with Choose log files above, to cut out just the raid.';
+    $('add-zip').scrollIntoView({ block: 'center' });
+    ($('uploader').value.trim() ? $('add-button') : $('uploader')).focus({ preventScroll: true });
+  }, true);
+  $('clip').addEventListener('change', () => { $('add-status').textContent = ''; });
 
   // ---------- A clip handed over from the merge page ----------
 
