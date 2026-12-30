@@ -7,7 +7,7 @@ namespace Forge;
 // Attempts counts its attempts: pulls up to a wipe (RaidFight.Wipe) or a reset, so a boss that left and came back, or a
 // raid that zoned out and back, is still on one attempt; Killed is when it died, if it did. Zone is where the logs that
 // saw the fight were, by the zone lines the clips keep; null when no log says. Raid is the game's raid it was part of
-// (RaidNames), by a raid task the logs were in while it was fought, else its zone, else the boss itself; null when none is.
+// (RaidNames), by its zone being that raid's instance (else a raid task or the boss: Places.RaidOf); null when none is.
 public sealed record RaidEncounter(string Name, string? Zone, DateTime Start, DateTime End, int Attempts, DateTime? Killed,
     int Events)
 {
@@ -29,7 +29,7 @@ public sealed record RaidPull(DateTime Start, DateTime End, int Attempt, DateTim
 public enum RaidOutcome { Killed, Wipe, Reset, Stopped }
 
 // One activity period (Analysis.Periods; Index is its place there) as the raid lived it: where (the zone the logs that saw
-// it were in and the game's raid it was part of, by a raid task or the zone, as for an encounter), how many players took
+// it were in and the game's raid it was part of, by the zone, as for an encounter), how many players took
 // part (dealt, took or healed damage) and how many of them died in it or just after, the named NPCs that died, and
 // whether the raid wiped: at least WipeShare of its players died while its leading target lived (a kill always wins).
 public sealed record RaidFight(int Index, Period Period, string? Zone, string? Raid, int Players, int Died,
@@ -37,6 +37,8 @@ public sealed record RaidFight(int Index, Period Period, string? Zone, string? R
 {
     // Its leading target died in it.
     public bool TargetKilled => Kills.Any(k => string.Equals(k.Name, Period.Target, StringComparison.OrdinalIgnoreCase));
+    // Everyone not the raid's that its players or pets damaged in it.
+    public IReadOnlySet<string> Fought { get; init; } = new HashSet<string>();
 }
 
 // A raid instance the raid fought in (fights RaidFight.Raid places in one of the game's raids): everything fought there,
@@ -191,12 +193,15 @@ public static class RaidEncounters
             var until = period.End + DeathGrace;
             if (i + 1 < periods.Count && periods[i + 1].Start <= until) until = periods[i + 1].Start.AddTicks(-1);
             var players = new HashSet<string>(Names);
+            var fought = new HashSet<string>(Names);
             foreach (var item in view.Range(period.Start, period.End))
             {
                 var e = item.Representative;
                 if (e.Kind is not (EventKind.Damage or EventKind.Heal)) continue;
                 if (side.Players.Contains(e.Actor)) players.Add(e.Actor);
                 if (side.Players.Contains(e.Target)) players.Add(e.Target);
+                if (e.Kind == EventKind.Damage && e.Target.Length > 0 && side.Ours(e.Actor) && !side.Ours(e.Target))
+                    fought.Add(e.Target);
             }
             var died = new HashSet<string>(Names);
             var kills = new List<RaidKill>();
@@ -210,7 +215,7 @@ public static class RaidEncounters
             var wipe = !kills.Any(k => Names.Equals(k.Name, period.Target)) && died.Count >= MinWipe && died.Count >= WipeShare * players.Count;
             var zone = places.ZoneOf([(period, null)]);
             fights[i] = new(i, period, zone, places.RaidOf(period.Start, period.End, zone, null), players.Count, died.Count,
-                kills, wipe);
+                kills, wipe) { Fought = fought };
         }
         return fights;
     }
@@ -276,6 +281,8 @@ public static class RaidEncounters
             // A pull of the boss the fight was led on, and of any other boss that died in it.
             var names = fight.Kills.Select(k => k.Name).Where(bossNames.Contains).ToList();
             if (Led(fight, side) && !names.Contains(pull.Target, Names)) names.Insert(0, pull.Target);
+            // A wipe is a pull of every boss still standing that the raid fought in it too.
+            if (fight.Wipe) names.AddRange(open.Keys.Where(k => fight.Fought.Contains(k) && !names.Contains(k, Names)).ToList());
             foreach (var name in names)
             {
                 var killed = fight.Kills.FirstOrDefault(k => Names.Equals(k.Name, name))?.Time;
@@ -298,9 +305,11 @@ public static class RaidEncounters
                     open.Remove(name);
                 }
             }
-            // A wipe ends the attempt at every boss still standing; pulling one again starts its next.
+            // A wipe ends the attempt at each boss it was a pull of that's still standing; pulling one again starts its next.
+            // A boss the raid didn't fight in it keeps its attempt.
             if (fight.Wipe)
-                foreach (var key in open.Keys.ToList()) open[key] = (open[key].Pulls, true);
+                foreach (var name in names)
+                    if (open.TryGetValue(name, out var standing)) open[name] = (standing.Pulls, true);
         }
         foreach (var (name, (pulls, _)) in open)
         {
@@ -341,11 +350,23 @@ public static class RaidEncounters
         private readonly ILookup<string, Boundary> zones =
             view.Raid.Boundaries.Where(b => b.Kind == EventKind.Zone).ToLookup(b => b.Character, Names);
         private readonly List<(string Raid, DateTime From, DateTime To)> tasks = RaidTasks(view.Raid);
+        // The raids whose own instance the logs entered: zones RaidNames names a raid ("The Force of Eternity", "House of
+        // Thule - First Floor"), unlike the open zones outside them ("Miragul's Nightmare").
+        private readonly HashSet<string> entered = view.Raid.Boundaries.Where(b => b.Kind == EventKind.Zone)
+            .Select(b => CoverageTimeline.ZoneName(b.Text)).OfType<string>().Select(RaidNames.Find).OfType<string>()
+            .ToHashSet(Names);
 
-        // The raid a fight was part of: a raid task the logs were in then, else its zone, else the boss.
-        public string? RaidOf(DateTime start, DateTime end, string? zone, string? name) =>
-            tasks.Where(t => t.From <= end && t.To >= start).GroupBy(t => t.Raid, Names).MaxBy(g => g.Count())?.Key ??
-            (zone == null ? null : RaidNames.Find(zone)) ?? (name == null ? null : RaidNames.Find(name));
+        // The raid a fight was part of: the raid whose instance its zone is. Outside an instance it is trash, even while the
+        // logs were in the raid's task (its giver stands among hostile mobs, so a raid kills some after taking the task,
+        // before going in); only a raid whose instance these logs never named (an old one whose instance has the open zone's
+        // name) takes it by its task, else by the boss's name. With no zone known: a raid task the logs were in, else the boss.
+        public string? RaidOf(DateTime start, DateTime end, string? zone, string? name)
+        {
+            if (zone != null && RaidNames.Find(zone) is { } instance) return instance;
+            bool Counts(string raid) => zone == null || !entered.Contains(raid);
+            return tasks.Where(t => t.From <= end && t.To >= start && Counts(t.Raid)).GroupBy(t => t.Raid, Names)
+                .MaxBy(g => g.Count())?.Key ?? (name != null && RaidNames.Find(name) is { } boss && Counts(boss) ? boss : null);
+        }
 
         // Each log that saw a pull votes for the zone it was last in, by how much of the pull it saw: at the kill, else a
         // little way in, halfway and at the end, so a long fight that began on the run back in counts where most of it was.

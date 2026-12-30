@@ -5,7 +5,7 @@ namespace Forge;
 
 // The segment picker's data (WebForge/wwwroot/segments.js): the merged raid cut into its fights (Analysis.Periods, numbered
 // like FightViews.List) and every fight into the mobs fought in it. Inside a raid instance (a fight RaidEncounters places
-// in one of the game's raids, by a raid task or the zone) everything fought belongs to that raid, in attempts that end at
+// in one of the game's raids, by its zone) everything fought belongs to that raid, in attempts that end at
 // a boss kill, a wipe or a reset (RaidEncounters.Instances); elsewhere a fight is a pull of a boss (RaidEncounters.Find, in
 // its attempts) or trash. Every damage event of a fight goes to exactly one mob, so the mobs are disjoint and the figures
 // of any selection are sums the browser does: on the merge page and on a shared raid page, which only has this JSON. A
@@ -49,7 +49,8 @@ public static class RaidSegments
             groups.Add((boss.Name, false, boss.Raid, boss.Zone, [.. tries.Select(g =>
             {
                 var outcome = g.Last().Ended ?? RaidOutcome.Stopped;
-                DateTime? reset = outcome == RaidOutcome.Reset ? resets.First(t => t > g.Last().Start) : null;
+                var reset = outcome == RaidOutcome.Reset ? resets.Where(t => t > g.Last().Start).Select(t => (DateTime?)t)
+                    .FirstOrDefault() : null;
                 return (g.Select(p => numbers[p.Start]).ToArray(), outcome, reset);
             })]));
         }
@@ -100,7 +101,8 @@ public static class RaidSegments
         if (fought.Length > 0) parts.Add(List(fought));
         else if (killed.Length == 0 && fights.Where(f => f.Period.Target != Analysis.NoTarget).MaxBy(f => f.Period.Events)
             is { } most) parts.Add(most.Period.Target);
-        if (outcome == RaidOutcome.Wipe) parts.Add("wipe " + Clock(fights.Last(f => f.Wipe).Period.End));
+        if (outcome == RaidOutcome.Wipe)
+            parts.Add("wipe " + Clock((fights.LastOrDefault(f => f.Wipe) ?? fights[^1]).Period.End));
         else if (outcome == RaidOutcome.Reset && reset is { } at) parts.Add("reset " + Clock(at));
         return parts.Count > 0 ? string.Join(" · ", parts) : Outcome(outcome);
 

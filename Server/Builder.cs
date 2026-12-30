@@ -14,10 +14,12 @@ public sealed record BuildSettings(string? Reference, DateTime? Start, DateTime?
 public sealed record Manifest(string Reference, string Start, string End, bool ChosenWindow, int Aligned, bool Exportable,
     string? FileName, int[] Timelines, int Fights, string Title, string Fought)
 {
-    // segments.json is stored too; the manifests of raids built before the segment picker don't say so.
-    public bool Segments => true;
-    // And every fight's breakdown-N.json, since the player breakdowns.
-    public bool Breakdown => true;
+    // segments.json is stored too: not for raids built before the segment picker, nor when the picker's data failed (the
+    // rest of the raid is still published; raid.js then leaves the picker hidden).
+    public bool Segments { get; init; }
+    // And every fight's breakdown-N.json, the player breakdowns that add up to the segments: not for raids built before
+    // them, nor when the segments or the breakdowns failed.
+    public bool Breakdown { get; init; }
 }
 
 public static class Builder
@@ -40,8 +42,9 @@ public static class Builder
     private static readonly UTF8Encoding Utf8 = new(false);
 
     // Merges the clips, in this order, exactly as the command-line Forge would (Raid.Build, then Raid.Export for the
-    // master log), and writes the view files into output.
-    public static Manifest Run(IReadOnlyList<string> clips, BuildSettings settings, string output, CancellationToken token = default)
+    // master log), and writes the view files into output. Skipped hears of an optional view that failed and was left out.
+    public static Manifest Run(IReadOnlyList<string> clips, BuildSettings settings, string output, CancellationToken token = default,
+        Action<string, Exception>? skipped = null)
     {
         var sources = LogReader.Discover(clips);
         if (sources.Count == 0) throw new RuleException("No logs to merge yet.");
@@ -86,16 +89,38 @@ public static class Builder
                 ViewJson.Default.FightDetail));
         }
         Write(Loot, JsonSerializer.Serialize(LootLedger.Build(raid).View(LootStored), LootViewJson.Default.LootView));
-        var segments = RaidSegments.Build(view);
-        Write(Segments, JsonSerializer.Serialize(segments, SegmentJson.Default.SegmentView));
-        foreach (var fight in Breakdowns.Build(view, segments))
+        SegmentView? segments = null;
+        try
         {
-            token.ThrowIfCancellationRequested();
-            Write(Breakdown(fight.Number), JsonSerializer.Serialize(fight, ViewJson.Default.BreakdownFight));
+            segments = RaidSegments.Build(view);
+            Write(Segments, JsonSerializer.Serialize(segments, SegmentJson.Default.SegmentView));
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            segments = null;
+            skipped?.Invoke(Segments, e);
+        }
+        var breakdowns = false;
+        if (segments is not null)
+        {
+            try
+            {
+                foreach (var fight in Breakdowns.Build(view, segments))
+                {
+                    token.ThrowIfCancellationRequested();
+                    Write(Breakdown(fight.Number), JsonSerializer.Serialize(fight, ViewJson.Default.BreakdownFight));
+                }
+                breakdowns = true;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                foreach (var file in Directory.EnumerateFiles(output, "breakdown-*.json")) File.Delete(file);
+                skipped?.Invoke("breakdown-N.json", e);
+            }
         }
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
-            encounters.Fought);
+            encounters.Fought) { Segments = segments is not null, Breakdown = breakdowns };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
     }

@@ -106,6 +106,34 @@ public sealed class RaidSegmentsTests
     }
 
     [TestMethod]
+    public void AWipeEndsTheAttemptOnlyAtTheBossesFoughtInIt()
+    {
+        var view = Build([
+            Line(0, "Aria", "Corvin joined the raid."), Line(0, "Aria", "Dorn joined the raid."), Line(0, "Aria", "Eldra joined the raid."),
+            // Pulled and left standing, the raid wipes on trash, then kills it: one attempt.
+            .. Fight("Aria", "Vyskudra", 0, 200),
+            .. Fight("Aria", "a gnoll", 300, 400),
+            Line(398, "Aria", "Corvin was slain by a gnoll!"), Line(399, "Aria", "Dorn was slain by a gnoll!"),
+            Line(400, "Aria", "Eldra was slain by a gnoll!"),
+            .. Fight("Aria", "Vyskudra", 600, 800), Line(800, "Aria", "Vyskudra was slain by Aria!"),
+            // Pulled and left standing, then fought again in a wipe led on trash: that wipe ends its first attempt.
+            .. Fight("Aria", "Daeneryss", 1000, 1200),
+            .. Fight("Aria", "a gnoll", 1300, 1500), .. Fight("Borin", "Daeneryss", 1310, 1400),
+            Line(1498, "Aria", "Corvin was slain by a gnoll!"), Line(1499, "Aria", "Dorn was slain by a gnoll!"),
+            Line(1500, "Aria", "Eldra was slain by a gnoll!"),
+            .. Fight("Aria", "Daeneryss", 1600, 1800), Line(1800, "Aria", "Daeneryss was slain by Aria!")]);
+
+        var found = RaidEncounters.Find(view).ToDictionary(e => e.Name);
+        CollectionAssert.AreEqual(new[] { "1 ", "1 Killed" }, found["Vyskudra"].Pulls.Select(p => $"{p.Attempt} {p.Ended}").ToArray());
+        CollectionAssert.AreEqual(new[] { "1 ", "1 Wipe", "2 Killed" }, found["Daeneryss"].Pulls.Select(p => $"{p.Attempt} {p.Ended}").ToArray());
+        var segments = RaidSegments.Build(view);
+        CollectionAssert.AreEqual(new[] { "Vyskudra: 1 3 killed Vyskudra killed", "Daeneryss: 4 5 wipe Daeneryss · wipe 16:25",
+            "Daeneryss: 6 killed Daeneryss killed" }, segments.Encounters.SelectMany(e => e.Attempts.Select(a =>
+            $"{e.Name}: {string.Join(" ", a.Fights)} {a.Outcome} {a.Label}")).ToArray());
+        Assert.AreEqual(-1, segments.Fights[1].Encounter);
+    }
+
+    [TestMethod]
     public void InARaidEverythingIsInAttemptsEndedByAResetAfterAKillAWipeOrAKillAndNamedByTheirBosses()
     {
         var view = Build([
