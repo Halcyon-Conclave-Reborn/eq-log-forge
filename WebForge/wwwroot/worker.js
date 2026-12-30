@@ -73,6 +73,8 @@ const commands = {
   fight: ({ start, end }) => JSON.parse(bridge.Fight(start, end)),
   whatDiffered: ({ query }) => JSON.parse(bridge.WhatDiffered(JSON.stringify(query))),
   whatDifferedEvent: ({ query, index }) => JSON.parse(bridge.WhatDifferedEvent(JSON.stringify(query), index)),
+  // The segment picker (segments.js) at the top of the Fights view.
+  segments: () => JSON.parse(bridge.Segments()),
   // The Loot view (loot.js).
   loot: ({ settings }) => JSON.parse(bridge.Loot(settings)),
   lootHolders: ({ query }) => JSON.parse(bridge.LootHolders(query)),

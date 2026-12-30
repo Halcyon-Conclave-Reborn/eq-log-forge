@@ -12,7 +12,11 @@ public sealed record BuildSettings(string? Reference, DateTime? Start, DateTime?
 // Title is the raid page name the bosses fought suggest and Fought what it lists (RaidEncounterView); the creator's own
 // title is never changed.
 public sealed record Manifest(string Reference, string Start, string End, bool ChosenWindow, int Aligned, bool Exportable,
-    string? FileName, int[] Timelines, int Fights, string Title, string Fought);
+    string? FileName, int[] Timelines, int Fights, string Title, string Fought)
+{
+    // segments.json is stored too; the manifests of raids built before the segment picker don't say so.
+    public bool Segments => true;
+}
 
 public static class Builder
 {
@@ -26,6 +30,8 @@ public static class Builder
     public static string Timeline(int bins) => $"timeline-{bins}.json";
     // Fight 0 is the whole raid.
     public static string Fight(int number) => $"fight-{number}.json";
+    // The segment picker's bosses, pulls, trash and mobs (RaidSegments).
+    public const string Segments = "segments.json";
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -76,6 +82,7 @@ public static class Builder
                 ViewJson.Default.FightDetail));
         }
         Write(Loot, JsonSerializer.Serialize(LootLedger.Build(raid).View(LootStored), LootViewJson.Default.LootView));
+        Write(Segments, JsonSerializer.Serialize(RaidSegments.Build(view), SegmentJson.Default.SegmentView));
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
             encounters.Fought);

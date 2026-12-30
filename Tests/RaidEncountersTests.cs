@@ -51,12 +51,21 @@ public sealed class RaidEncountersTests
     }
 
     [TestMethod]
-    public void WipesBeforeTheKillAreAttemptsAtOneBossAndARaiderReleasingDoesNotMoveIt()
+    public void OnlyAWipeEndsAnAttemptAtABossNotAFewDeathsALeaveOrARaiderZoning()
     {
         var view = Build([
+            Line(0, "Aria", "Corvin joined the raid."), Line(0, "Aria", "Dorn joined the raid."), Line(0, "Aria", "Eldra joined the raid."),
+            // Three of the four in it died: a wipe.
             .. Fight("Aria", "Lilth", 0, 200),
+            Line(198, "Aria", "Corvin was slain by Lilth!"), Line(199, "Aria", "Dorn was slain by Lilth!"),
+            Line(200, "Aria", "Eldra was slain by Lilth!"),
+            // Two of four died and the raid fought on, she left and came back, a raider zoned out and back: one attempt.
             .. Fight("Aria", "Lilth", 300, 1100), .. Fight("Borin", "Lilth", 300, 580),
+            Line(500, "Aria", "Corvin was slain by Lilth!"), Line(510, "Aria", "Dorn was slain by Lilth!"),
+            // Three of five died, but so did she: a kill always wins.
             .. Fight("Aria", "Lilth", 1300, 1800), .. Fight("Borin", "Lilth", 1300, 1800),
+            Line(1790, "Aria", "Corvin was slain by Lilth!"), Line(1795, "Aria", "Dorn was slain by Lilth!"),
+            Line(1797, "Aria", "Eldra was slain by Lilth!"),
             Line(1800, "Aria", "Lilth was slain by Borin!"),
             // Fought for three minutes and never killed: an encounter, though the title names only kills.
             .. Fight("Aria", "Vyskudra", 2000, 2180),
@@ -65,14 +74,36 @@ public sealed class RaidEncountersTests
             Zone("Aria", 0, "House of Thule - Second Floor"), Zone("Borin", 0, "House of Thule - Second Floor"),
             Zone("Borin", 600, "The Grounds"), Zone("Borin", 1250, "House of Thule - Second Floor"));
 
+        var fights = RaidEncounters.Fights(view);
+        CollectionAssert.AreEqual(new[] { "4 3 True", "4 2 False", "5 3 False" },
+            fights.Take(3).Select(f => $"{f.Players} {f.Died} {f.Wipe}").ToArray());
         var found = RaidEncounters.Find(view);
         CollectionAssert.AreEqual(new[] { "Lilth", "Vyskudra", "Lilth" }, found.Select(e => e.Name).ToArray());
         var lilth = found[0];
-        Assert.AreEqual((3, Start.AddSeconds(1800), "House of Thule - Second Floor"), (lilth.Attempts, lilth.Killed, lilth.Zone));
+        Assert.AreEqual((2, Start.AddSeconds(1800), "House of Thule - Second Floor"), (lilth.Attempts, lilth.Killed, lilth.Zone));
         Assert.AreEqual((Start, Start.AddSeconds(1800)), (lilth.Start, lilth.End));
+        CollectionAssert.AreEqual(new[] { "1 Wipe", "2 ", "2 Killed" }, lilth.Pulls.Select(p => $"{p.Attempt} {p.Ended}").ToArray());
+        // In the raid instance everything is in attempts: the wipe, then each kill (the boss never killed ends none).
+        var instance = RaidEncounters.Instances(view).Single();
+        Assert.AreEqual("Guardian of the House", instance.Raid);
+        CollectionAssert.AreEqual(new[] { "0: Wipe", "1 2: Killed Lilth", "3 4: Killed Lilth" },
+            instance.Attempts.Select(a => $"{string.Join(" ", a.Fights)}: {a.Outcome} {string.Join(",", a.Killed)}".Trim()).ToArray());
         Assert.IsNull(found[1].Killed);
         Assert.AreEqual(1, found[2].Attempts);
         Assert.AreEqual("Thu Dec 17 · Guardian of the House", RaidEncounters.Title(Start, found));
+    }
+
+    [TestMethod]
+    public void AFightThatBeganOnTheRunBackInIsWhereMostOfItWas()
+    {
+        // Ported out and running back: the first hits land outside, the rest of the fight in the raid's instance.
+        var view = Build([.. Fight("Aria", "a moss snake", 0, 60), .. Fight("Aria", "Lilth", 70, 600)],
+            Zone("Aria", 0, "The Grounds"), Zone("Borin", 0, "The Grounds"),
+            Zone("Aria", 40, "House of Thule - Second Floor"), Zone("Borin", 45, "House of Thule - Second Floor"));
+
+        var fight = RaidEncounters.Fights(view).Single();
+        Assert.AreEqual(("House of Thule - Second Floor", "Guardian of the House"), (fight.Zone, fight.Raid));
+        Assert.AreEqual("Guardian of the House", RaidEncounters.Instances(view).Single().Raid);
     }
 
     [TestMethod]
@@ -108,13 +139,19 @@ public sealed class RaidEncountersTests
     public void ARaidWithNoBossFoundIsOneEncounterNamedAfterIt()
     {
         var view = Build([
-            // Waves in a raid instance the raid wiped on, and trash outside one.
+            // Waves in a raid instance the raid wiped on, then gave up on, and trash outside one.
+            Line(100, "Aria", "Corvin joined the raid."), Line(100, "Aria", "Dorn joined the raid."),
             .. Fight("Aria", "a voracious tentacle terror", 100, 400), .. Fight("Borin", "a voracious tentacle terror", 600, 800),
+            Line(398, "Aria", "Corvin was slain by a voracious tentacle terror!"),
+            Line(399, "Aria", "Dorn was slain by a voracious tentacle terror!"),
+            Line(400, "Aria", "Aria was slain by a voracious tentacle terror!"),
             .. Fight("Aria", "a rotdog pup", 1000, 1300)],
             Zone("Aria", 0, "The Well: Terror in the Dark"), Zone("Borin", 0, "The Well: Terror in the Dark"),
             Zone("Aria", 900, "The Grounds"), Zone("Borin", 900, "The Grounds"));
 
         var terror = RaidEncounters.Find(view).Single();
+        CollectionAssert.AreEqual(new[] { RaidOutcome.Wipe, RaidOutcome.Stopped },
+            RaidEncounters.Instances(view).Single().Attempts.Select(a => a.Outcome).ToArray());
         Assert.AreEqual(("Terror in the Dark", "Terror in the Dark", "The Well: Terror in the Dark", 2, (DateTime?)null),
             (terror.Name, terror.Raid, terror.Zone, terror.Attempts, terror.Killed));
         Assert.AreEqual((Start.AddSeconds(100), Start.AddSeconds(800)), (terror.Start, terror.End));
@@ -137,7 +174,7 @@ public sealed class RaidEncountersTests
         Assert.AreEqual("Guardian of the House, The Roots of Evil", encounters.Fought);
         var lilth = encounters.Encounters[0];
         Assert.AreEqual(new RaidEncounterRow("Lilth", "Guardian of the House", "House of Thule - Second Floor", "2026-12-17 16:00:00",
-            "2026-12-17 16:10:00", 2, "2026-12-17 16:10:00", lilth.Events), lilth);
+            "2026-12-17 16:10:00", 1, "2026-12-17 16:10:00", lilth.Events), lilth);
         CollectionAssert.AreEqual(new[] { "Lilth", "Vyskudra", "Thornbustle" }, encounters.Encounters.Select(e => e.Name).ToArray());
         Assert.IsNull(encounters.Encounters[1].Killed);
 
@@ -149,6 +186,27 @@ public sealed class RaidEncountersTests
         Assert.AreEqual("Raids: Guardian of the House, The Roots of Evil. Killed: Lilth, Thornbustle. Not killed: Vyskudra.", note[1]);
         // Nothing fought, no line.
         Assert.IsFalse(CoverageNote.Create(Build(Fight("Aria", "a rotdog pup", 100, 190))).Contains("Killed"));
+    }
+
+    [TestMethod]
+    public void ARaiderTheRaidHealedIsNoBossAndANamedNpcWithABacktickIsNoPet()
+    {
+        var view = Build([
+            Line(0, "Aria", "Corvin joined the raid."),
+            // A raider a boss charmed: the raid fought him for minutes, but a player healed him.
+            .. Fight("Aria", "Grelk", 0, 200), Line(100, "Borin", "Borin healed Grelk for 500 hit points by Remedy."),
+            // A nuke "healing" its target for a few hit points proves nothing.
+            .. Fight("Aria", "Vyskudra", 400, 600), Line(450, "Aria", "Aria healed Vyskudra for 3 hit points by Wildmana Barrage."),
+            Line(600, "Aria", "Vyskudra was slain by Aria!"),
+            // Named after someone who isn't a player and not called a pet: a boss's part. After a player: a pet.
+            .. Fight("Aria", "Vexmora`s Broken Echo", 800, 1000), Line(1000, "Aria", "Vexmora`s Broken Echo was slain by Aria!"),
+            .. Fight("Borin", "Corvin`s Flame", 1200, 1400), Line(1400, "Borin", "Corvin`s Flame was slain by Borin!")]);
+
+        CollectionAssert.AreEqual(new[] { "Vyskudra", "Vexmora`s Broken Echo" }, RaidEncounters.Find(view).Select(e => e.Name).ToArray());
+        var side = RaidSide.Of(view.Raid);
+        Assert.IsTrue(side.Players.Contains("Grelk"));
+        Assert.IsFalse(side.Ours("Vyskudra"));
+        Assert.AreEqual((false, true, true), (side.Pet("Vexmora`s Broken Echo"), side.Pet("Corvin`s Flame"), side.Pet("Ossilith`s warder")));
     }
 
     [TestMethod]
