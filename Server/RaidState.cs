@@ -19,7 +19,7 @@ public static class RaidState
         if (signature != raid.Building) return ("queued", null);
         // A merge that ran out of retries leaves Building set; after the job's time limit it has certainly stopped.
         return raid.BuildingSince is { } since && DateTimeOffset.UtcNow - since > TimeSpan.FromMinutes(35)
-            ? ("failed", "The merge stopped before it finished. The raid's creator can try again with Rebuild.")
+            ? ("failed", "The merge stopped before it finished. The raid's creator can press Merge again.")
             : ("building", null);
     }
 

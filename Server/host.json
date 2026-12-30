@@ -5,7 +5,8 @@
     "logLevel": {
       "default": "Information",
       "Host.Results": "Error",
-      "Function": "Information"
+      "Function": "Information",
+      "Azure.Core": "Warning"
     }
   },
   "extensions": {

@@ -269,6 +269,8 @@
     $('summary-text').value = state.summary;
     $('step-result').hidden = false;
     const call = engine(base, manifest);
+    // Tools/web-e2e/raidpages.cjs checks these answers against the engine's.
+    window.ForgeRaidResults = call;
     window.ForgeViews?.timeline?.show(call);
     window.ForgeViews?.fights?.show(call, r, { differ: false });
     window.ForgeViews?.loot?.show(call);
