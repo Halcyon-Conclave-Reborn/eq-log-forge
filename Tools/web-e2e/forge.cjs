@@ -31,6 +31,7 @@ const { checkEvents } = require('./events.cjs');
 const { checkTabs } = require('./tabs.cjs');
 const { showView } = require('./views.cjs');
 const { checkDeaths } = require('./deaths.cjs');
+const { checkGraphs } = require('./graphs.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -351,6 +352,9 @@ function native(c, start, end, folder) {
     const segments = await checkSegments(page, folder);
     r.segments = segments.r;
     problems.push(...segments.problems.map((p) => `${c.name}: segments: ${p}`));
+    const graphs = await checkGraphs(page, folder);
+    r.graphs = graphs.r;
+    problems.push(...graphs.problems.map((p) => `${c.name}: graphs: ${p}`));
 
     const tabs = await checkTabs(page, folder);
     r.tabs = tabs.r;

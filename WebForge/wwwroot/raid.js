@@ -81,6 +81,9 @@
         case 'deaths':
           // Raids built before the Deaths tab have no deaths-N.json; their Summary opens the breakdowns' recap instead.
           return manifest.deaths ? get(`deaths-${args.number}.json`) : null;
+        case 'graphs':
+          // Raids built before the graphs have no graphs-N.json; graphs.js says so.
+          return manifest.graphs ? get(`graphs-${args.number}.json`) : null;
         default:
           // timelineDetail and whatDiffered need the engine; the views manage without them.
           throw new Error('Not available on a shared raid page.');
@@ -266,6 +269,7 @@
     window.ForgeViews?.encounters?.clear();
     window.ForgeViews?.meters?.clear();
     window.ForgeViews?.tabs?.clear();
+    window.ForgeViews?.graphs?.clear();
     $('step-result').hidden = true;
     if (!base) return;
     const read = async (name, json = true) => {
@@ -311,6 +315,7 @@
     window.ForgeViews?.loot?.show(call);
     window.ForgeViews?.events?.show(call, r);
     window.ForgeViews?.meters?.show(call, r);
+    window.ForgeViews?.graphs?.show(call, r);
   }
 
   // ---------- Sending a clip ----------

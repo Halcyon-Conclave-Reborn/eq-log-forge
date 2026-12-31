@@ -80,6 +80,8 @@ const commands = {
   events: ({ number }) => JSON.parse(bridge.Events(number)),
   // One fight's death timelines, for the Deaths tab (deaths.js).
   deaths: ({ number }) => JSON.parse(bridge.Deaths(number)),
+  // One fight's graphs over time (graphs.js).
+  graphs: ({ number }) => JSON.parse(bridge.Graphs(number)),
   // The Loot view (loot.js).
   loot: ({ settings }) => JSON.parse(bridge.Loot(settings)),
   lootHolders: ({ query }) => JSON.parse(bridge.LootHolders(query)),
