@@ -18,7 +18,8 @@
 //   card lists the same bosses with no suggested name; clicking a boss whose span covers several stored fights picks
 //   one (its kill, else its last pull) and Fights shows it without an error; the segment picker's sums must add up from
 //   the stored segments.json, everything picked to the whole raid's (segments.cjs), and every pick's player breakdowns,
-//   from the stored breakdown-N.json (which must equal the engine's), to the picker's rows (breakdown.cjs);
+//   from the stored breakdown-N.json (which must equal the engine's), to the picker's rows (breakdown.cjs); the stored
+//   events-N.json must equal the engine's, and the Events tab's rows the stored master log's lines (events.cjs);
 // - re-filtered clips must hold no chat; a broken upload must be turned away and can be removed with the edit link;
 //   unlisted raids stay off the list;
 // - starting a raid takes the guild code (Server/local.settings.json's hash is of CODE); a wrong one is refused;
@@ -43,7 +44,7 @@
 // send the clip to the offered page, leave its master log as it was and make no page. Then the same from the merge
 // page (Save zip, Start a raid page with it), which must make no request off its own site, and raids.html's offer of
 // it, which must not load the engine, is offered the raid's pages (declined) and is forgotten once started.
-// Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, add-my-log/*.png, start-from-log/*.png.
+// Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, events-*.png, add-my-log/*.png, start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -58,6 +59,7 @@ const { cases } = config.webForge;
 const sendConfig = config.send;
 const { clipper, unzip, raidLine } = require('./clipper.cjs');
 const { checkSegments } = require('./segments.cjs');
+const { checkEvents } = require('./events.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
@@ -304,9 +306,10 @@ function native(reference, start, end, clips, folder) {
     const clean = helper('fetch', CONNECTION, id, path.join(clipRoot, String(index)), ...ready.map((u) => u.id));
     r.chat = Object.fromEntries(clean.map((zip) => [path.basename(zip), chatIn(zip, path.join(folder, 'unzipped', path.basename(zip))).length]));
     for (const [zip, n] of Object.entries(r.chat)) if (n) problem(`${zip} still holds ${n} chat lines`);
+    let master = null;
     if (manifest.exportable) {
       const expected = native(manifest.reference, manifest.start, manifest.end, clean, path.join(folder, 'native'));
-      const master = await read(manifest.fileName, false);
+      master = await read(manifest.fileName, false);
       r.master = { name: manifest.fileName, bytes: master.length, identical: master.equals(expected.bytes), sameName: expected.name === manifest.fileName };
       if (!r.master.identical || !r.master.sameName) problem(`the stored master log differs from the command-line Forge's (${expected.name})`);
     } else problem('the raid has no master log');
@@ -341,6 +344,7 @@ function native(reference, start, end, clips, folder) {
       got['fight-0'] = await call('fight', { start: got.fights.start, end: got.fights.end });
       for (const f of got.fights.fights) got[`fight-${f.number}`] = await call('fight', { start: f.start, end: f.end });
       for (const f of got.fights.fights) got[`breakdown-${f.number}`] = await call('breakdown', { number: f.number });
+      for (const f of got.fights.fights) got[`events-${f.number}`] = await call('events', { number: f.number });
       got.loot = await call('loot', { settings: JSON.stringify({ everything: true }) });
       got.lootSettings = [];
       for (const s of lootSettings) got.lootSettings.push(await call('loot', { settings: JSON.stringify(s) }));
@@ -370,6 +374,14 @@ function native(reference, start, end, clips, folder) {
       const raw = await read(`breakdown-${f.number}.json`, false);
       if (!same(JSON.parse(raw.toString('utf8')), engine[`breakdown-${f.number}`])) problem(`breakdown-${f.number}.json differs from the engine's answer`);
       Object.assign(r.breakdowns, { files: r.breakdowns.files + 1, bytes: r.breakdowns.bytes + raw.length, largest: Math.max(r.breakdowns.largest, raw.length) });
+    }
+    // Each fight's events, and how big they are.
+    if (!manifest.events) problem('the manifest doesn\'t say the events are stored');
+    r.events = { files: 0, bytes: 0, largest: 0 };
+    for (const f of engine.fights.fights) {
+      const raw = await read(`events-${f.number}.json`, false);
+      if (!same(JSON.parse(raw.toString('utf8')), engine[`events-${f.number}`])) problem(`events-${f.number}.json differs from the engine's answer`);
+      Object.assign(r.events, { files: r.events.files + 1, bytes: r.events.bytes + raw.length, largest: Math.max(r.events.largest, raw.length) });
     }
     if (manifest.fights !== engine.fights.fights.length) problem(`the manifest lists ${manifest.fights} fights, the engine ${engine.fights.fights.length}`);
     // What the raid fought: the case's bosses, and the name they suggest kept beside the creator's title, never over it.
@@ -486,6 +498,12 @@ function native(reference, start, end, clips, folder) {
     const segments = await checkSegments(page, folder);
     r.page.segments = segments.r;
     for (const p of segments.problems) problem(`raid.html's segments: ${p}`);
+    // The Events tab, from the stored events-N.json.
+    if (master) {
+      const events = await checkEvents(page, folder, master, { race: `${base}raid.html#${id}` });
+      r.page.events = events.r;
+      for (const p of events.problems) problem(`raid.html's events: ${p}`);
+    }
     if (r.page.download !== stored + manifest.fileName) problem(`the download link is ${r.page.download}`);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(folder, 'raid.png'), fullPage: true });
