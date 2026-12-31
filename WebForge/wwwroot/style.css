@@ -1569,6 +1569,14 @@ button.gr-sum[aria-pressed="false"] .gr-sum-amount { color: var(--muted); }
 .bd-oh.none { color: var(--muted); }
 .bd .notice.bd-overheal-old { margin: 0 0 10px; }
 
+/* The overheal columns make the healing breakdown wider: below the width where it fits, long spell names wrap
+   (and the amount bar gives up its fixed share) rather than pushing the meter into a sideways scroll. */
+@media (max-width: 1199px) {
+  .bd-table[data-id^="healing"] td.name { white-space: normal; }
+  .bd-table[data-id^="healing"] td.name .bd-kind { white-space: nowrap; }
+  .bd-table[data-id^="healing"] td.amount { width: auto; }
+}
+
 @media (max-width: 700px) {
   .meter-table th.overheal, .meter-table td.overheal { display: none; }
 }
