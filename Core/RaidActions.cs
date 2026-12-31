@@ -80,6 +80,7 @@ public static class RaidActions
         var effects = new List<int[]>();
         var fades = new List<int[]>();
         var deaths = new List<int[]>();
+        var fought = new SortedSet<int>();
         int[] Effect(Landing l) => [At(l.Time), table.Name(l.Target), table.Spell(l.Spell), l.Caster.Length > 0 ? table.Name(l.Caster) : -1,
             l.End is { } end ? Math.Min(At(end), seconds) : -1];
         // Landings before the fight still running at its start, at a negative time.
@@ -99,6 +100,10 @@ public static class RaidActions
                     break;
                 case EventKind.Interrupt:
                     interrupts.Add([At(item.Time), table.Name(e.Actor), Spell(e.Spell)]);
+                    break;
+                case EventKind.Damage or EventKind.Heal or EventKind.Defense:
+                    if (e.Actor.Length > 0) fought.Add(table.Name(e.Actor));
+                    if (e.Target.Length > 0) fought.Add(table.Name(e.Target));
                     break;
                 case EventKind.Death:
                     deaths.Add([At(item.Time), table.Name(e.Target)]);
@@ -120,7 +125,7 @@ public static class RaidActions
         }
         var raid = table.Actors.Where(i => side.Ours(table.Text(i))).Order().ToArray();
         return new(number, period.Start.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), seconds, table.ToArray(),
-            raid, [.. spells], [.. uses], [.. interrupts], [.. effects], [.. fades], [.. deaths]);
+            raid, [.. spells], [.. uses], [.. interrupts], [.. effects], [.. fades], [.. deaths], [.. fought]);
     }
 
     // The fight's strings, each once: names (a lower-case first letter wins, as in RaidSegments: the game capitalizes a mob
@@ -202,9 +207,10 @@ public static class RaidActions
 // Interrupts: [at, actor, spell or -1]. Deaths: [at, who].
 // Effects: [at, target, spell, caster or -1, until or -1]: landings, oldest first. Until is when the estimate ends (at most
 // Seconds), -1 when the duration is unknown. Landings before the fight still running at its start come first, with a
-// negative At. Fades: [at, target, spell]: wear-off messages.
+// negative At. Fades: [at, target, spell]: wear-off messages. Fought: everyone who dealt, took or avoided damage or healing in
+// the fight (the Buffs & Debuffs tab measures a target's uptime and gaps only over fights it took part in).
 public sealed record ActionFight(int Number, string Start, int Seconds, string[] Names, int[] Raid, int[][] Spells, int[][] Uses,
-    int[][] Interrupts, int[][] Effects, int[][] Fades, int[][] Deaths);
+    int[][] Interrupts, int[][] Effects, int[][] Fades, int[][] Deaths, int[] Fought);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(ActionFight))]

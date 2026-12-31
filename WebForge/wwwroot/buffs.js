@@ -2,8 +2,10 @@
 // landed on each target: on raiders their buffs and debuffs, on mobs the debuffs on them. Each effect has how often it
 // landed, first and last, and, when the game's spell files say how long it lasts (SpellBook), an estimated uptime and the
 // gaps when it was down (a buff missing 40 seconds on the main tank, say): a landing lasts until the earliest of its
-// duration, the next landing, a wear-off message or the target's death (Core/RaidActions.cs). Otherwise only the landings
-// are known. EverQuest shows a landing only to players nearby, so uptime is an estimate. Ranks count as one effect.
+// duration, the next landing, a wear-off message or the target's death (Core/RaidActions.cs). Uptime and gaps are measured
+// only over the picked fights the target took part in, and not after its death until it acts or something lands on it
+// again. Without a known duration only the landings are known. EverQuest shows a landing only to players nearby, so uptime
+// is an estimate. Spells the spell catalog doesn't mark as a buff or a debuff count as "other". Ranks count as one effect.
 //
 //   ForgeViews.buffs.show(call, result) / clear()
 //   'forge:open' with { tab: 'buffs', target, effect } selects that target (and highlights the effect).
@@ -25,6 +27,7 @@
   // Everything that landed in the pick, by target and effect (family); intervals in ms, cut to the picked stretches.
   function sum(got) {
     const targets = new Map();
+    const present = new Map();
     let landed = 0;
     for (const f of got.fights) {
       const d = f.data;
@@ -33,7 +36,7 @@
       const info = new Map(d.spells.map(([s, family, seconds, beneficial]) => [s, { family, seconds, beneficial }]));
       const ms = (at) => f.start + at * 1000;
       const target = (t) => entry(targets, lower(names[t]), () => ({
-        name: names[t], ours: ours.has(t), effects: new Map(), deaths: [], landed: 0, buffs: 0, debuffs: 0
+        name: names[t], ours: ours.has(t), effects: new Map(), deaths: [], landed: 0, buffs: 0, debuffs: 0, other: 0
       }));
       const effect = (who, s) => {
         const spell = info.get(s);
@@ -56,7 +59,9 @@
         if (!inside) continue;
         landed++;
         who.landed++;
-        if (e.beneficial === 1) who.buffs++; else who.debuffs++;
+        if (e.beneficial === 1) who.buffs++;
+        else if (e.beneficial === 0) who.debuffs++;
+        else who.other++;
         e.landed++;
         e.first = Math.min(e.first, ms(at));
         e.last = Math.max(e.last, ms(at));
@@ -75,41 +80,72 @@
       for (const [at, t] of d.deaths) {
         if (f.inside(at) && targets.has(lower(names[t]))) targets.get(lower(names[t])).deaths.push(ms(at));
       }
+      for (const [name, spans] of there(f)) entry(present, name, () => []).push(...spans.map((s) => ({ ...s, from: ms(s.from), to: ms(s.to) })));
     }
-    for (const who of targets.values()) for (const e of who.effects.values()) measure(e, who, got);
+    for (const who of targets.values()) {
+      who.windows = present.get(lower(who.name)) ?? [];
+      who.seconds = who.windows.reduce((n, w) => n + (w.to - w.from) / 1000, 0);
+      for (const e of who.effects.values()) measure(e, who);
+    }
     return { targets, landed };
   }
 
-  // Uptime (the union of the landings' estimates) and the gaps of GAP seconds or more after it was first up, each cut short
-  // by the target's death.
-  function measure(e, who, got) {
-    e.known = e.intervals.length > 0;
-    if (!e.known) return;
+  // When each name was there in a fight's picked stretches (seconds after its start), by lower-case name: only in a fight it
+  // took part in (fought, used, was interrupted, had something land or wear off, or died), and not from a death until the
+  // next time it acts or something lands on it (or the fight's end).
+  function there(f) {
+    const d = f.data;
+    const life = new Map();
+    const died = new Map();
+    const seen = (t) => entry(life, t, () => []);
+    for (const t of d.fought ?? []) seen(t);
+    for (const [at, a] of d.uses) seen(a).push(at);
+    for (const [at, a] of d.interrupts) seen(a).push(at);
+    for (const [at, t] of d.effects) seen(t).push(Math.max(at, 0));
+    for (const [, t] of d.fades) seen(t);
+    for (const [at, t] of d.deaths) {
+      seen(t);
+      entry(died, t, () => []).push(at);
+    }
+    const out = new Map();
+    for (const [t, times] of life) {
+      let spans = f.ranges.map(([from, to]) => ({ from, to, died: false }));
+      for (const at of died.get(t) ?? []) {
+        const back = times.filter((x) => x > at).reduce((m, x) => Math.min(m, x), Infinity);
+        spans = spans.flatMap((s) => s.to <= at || s.from >= back ? [s] : [
+          ...(s.from < at ? [{ from: s.from, to: at, died: true }] : []),
+          ...(s.to > back ? [{ from: back, to: s.to, died: s.died }] : [])]);
+      }
+      entry(out, lower(d.names[t]), () => []).push(...spans);
+    }
+    return out;
+  }
+
+  // Uptime (the union of the landings' estimates, over the time the target was there) and the gaps of GAP seconds or more
+  // after it was first up, inside that time: so a gap ends at the target's death and never spans a fight it wasn't in.
+  function measure(e, who) {
+    const windows = who.windows;
     const spans = e.intervals.sort((a, b) => a[0] - b[0]).reduce((list, [a, b]) => {
       const last = list[list.length - 1];
       if (last && a <= last[1]) last[1] = Math.max(last[1], b);
       else list.push([a, b]);
       return list;
-    }, []);
+    }, []).flatMap(([a, b]) => windows.map((w) => [Math.max(a, w.from), Math.min(b, w.to)]).filter(([x, y]) => y > x));
+    e.known = spans.length > 0 && who.seconds > 0;
+    if (!e.known) return;
     e.up = spans.reduce((n, [a, b]) => n + (b - a) / 1000, 0);
     e.spans = spans;
     e.gaps = [];
     const firstUp = spans[0][0];
-    for (const p of got.pieces) {
-      let cursor = Math.max(p.from, firstUp);
-      if (cursor >= p.to) continue;
-      const holes = [];
+    for (const w of windows) {
+      let cursor = Math.max(w.from, firstUp);
+      if (cursor >= w.to) continue;
       for (const [a, b] of spans) {
-        if (b <= cursor || a >= p.to) continue;
-        if (a > cursor) holes.push([cursor, a]);
+        if (b <= cursor || a >= w.to) continue;
+        if (a - cursor >= GAP * 1000) e.gaps.push({ from: cursor, to: a, died: false });
         cursor = Math.max(cursor, b);
       }
-      if (cursor < p.to) holes.push([cursor, p.to]);
-      for (let [a, b] of holes) {
-        const died = who.deaths.find((d) => d >= a && d < b);
-        if (died !== undefined) b = died;
-        if (b - a >= GAP * 1000) e.gaps.push({ from: a, to: b, died: died !== undefined });
-      }
+      if (w.to - cursor >= GAP * 1000) e.gaps.push({ from: cursor, to: w.to, died: w.died });
     }
     e.longest = e.gaps.reduce((m, g) => Math.max(m, (g.to - g.from) / 1000), 0);
   }
@@ -130,7 +166,9 @@
     const caveat = el('p', { class: 'caveat ac-caveat' }, el('b', {}, 'Uptime is an estimate. '),
       'EverQuest shows a spell landing only to players near enough to see it, and no log says when an effect is still ' +
       'running. Forge counts a landing as up until the spell\'s full duration, the next landing, a "wore off" message or ' +
-      'the target\'s death, whichever comes first. When a spell\'s duration isn\'t known, only its landings are shown.');
+      'the target\'s death, whichever comes first. Uptime and gaps count only the picked fights the target took part in, ' +
+      'and not the time after it died until it acts or something lands on it again. When a spell\'s duration isn\'t known, ' +
+      'only its landings are shown.');
     if (!s.targets.size) {
       root.replaceChildren(top,
         el('p', { class: 'notice' }, 'No buff or debuff landings were seen in the picked time. Messages such as ' +
@@ -166,12 +204,14 @@
       const group = (title, rows, mobs) => rows.length ? [
         el('h3', {}, title),
         el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table' },
-          el('thead', {}, el('tr', {}, el('th', {}, 'Target'), mobs ? null : el('th', { class: 'num' }, 'Buffs landed'),
-            el('th', { class: 'num' }, 'Debuffs landed'), el('th', { class: 'num' }, 'Effects'),
-            el('th', { class: 'num' }, 'Gaps'))),
-          el('tbody', {}, rows.slice(0, state[`all${title}`] ? rows.length : ROWS).map((t) => el('tr', { 'data-target': t.name, 'data-landed': t.landed },
+          el('thead', {}, el('tr', {}, el('th', {}, 'Target'), el('th', { class: 'num' }, 'Buffs landed'),
+            el('th', { class: 'num' }, 'Debuffs landed'),
+            el('th', { class: 'num', title: 'Landings of spells the spell catalog doesn\'t mark as a buff or a debuff' }, 'Other landed'),
+            el('th', { class: 'num' }, 'Effects'), el('th', { class: 'num' }, 'Gaps'))),
+          el('tbody', {}, rows.slice(0, state[`all${title}`] ? rows.length : ROWS).map((t) => el('tr', { 'data-target': t.name, 'data-landed': t.landed,
+            'data-kinds': `${t.buffs}/${t.debuffs}/${t.other}` },
             el('td', { class: 'name' }, link(t.name, () => pick(t.name), mobs ? 'mob' : '')),
-            mobs ? null : num(count(t.buffs)), num(count(t.debuffs)), num(count(t.effects.size)),
+            num(count(t.buffs)), num(count(t.debuffs)), num(count(t.other), t.other ? '' : 'muted'), num(count(t.effects.size)),
             num(count([...t.effects.values()].reduce((n, e) => n + (e.gaps?.length ?? 0), 0)))))))),
         more(rows, ROWS, `all${title}`, title.toLowerCase())
       ] : [];
@@ -184,10 +224,9 @@
 
     function detail(t) {
       const effects = [...t.effects.values()].sort(byLanded);
-      const sections = t.ours
-        ? [['Buffs', effects.filter((e) => e.beneficial === 1)], ['Debuffs', effects.filter((e) => e.beneficial === 0)],
-          ['Other effects', effects.filter((e) => e.beneficial === -1)]]
-        : [['Debuffs', effects.filter((e) => e.beneficial !== 1)], ['Buffs', effects.filter((e) => e.beneficial === 1)]];
+      const kinds = [['Buffs', 1], ['Debuffs', 0], ['Other effects', -1]];
+      if (!t.ours) kinds.unshift(kinds.splice(1, 1)[0]);
+      const sections = kinds.map(([title, kind]) => [title, effects.filter((e) => e.beneficial === kind)]);
       const gaps = effects.flatMap((e) => (e.gaps ?? []).map((g) => ({ ...g, effect: e.name }))).sort((a, b) => (b.to - b.from) - (a.to - a.from));
       const deaths = t.deaths.map((d) => ({ at: d, tip: `${t.name} died\n${clock(d)}`, cls: 'death' }));
       return [
@@ -195,7 +234,8 @@
           el('button', { type: 'button', class: 'ac-back', onclick: () => { state.target = null; redraw(); } }, '← All targets'),
           el('h3', {}, t.name), t.ours ? null : el('span', { class: 'ac-tag' }, 'Mob'),
           el('span', { class: 'ac-sum' }, `${plural(t.landed, 'landing')} · ${plural(effects.length, 'effect')}` +
-            (t.deaths.length ? ` · died ${t.deaths.map(clock).join(', ')}` : '')),
+            (t.deaths.length ? ` · died ${t.deaths.map(clock).join(', ')}` : '') +
+            ` · there for ${duration(t.seconds)} of the ${duration(got.seconds)} picked`),
           link('Their abilities →', () => document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: 'abilities', actor: t.name } })), 'ac-cross')),
         el('h3', {}, 'Over the picked time'),
         el('p', { class: 'hint' }, 'A bar while the effect was probably up, a mark where it landed, red where it wore off' +
@@ -214,7 +254,7 @@
                 e.casters.size ? el('span', { class: 'ac-ranks' }, `from ${[...e.casters].slice(0, 2).join(', ')}${e.casters.size > 2 ? '…' : ''}`) : null),
               num(e.landed ? count(e.landed) : '0', 'strong'), num(when(e.first)), num(when(e.last)),
               num(e.seconds > 0 ? duration(e.seconds) : '—', e.seconds > 0 ? '' : 'muted'),
-              uptime(e),
+              uptime(e, t),
               num(e.known ? (e.longest ? duration(e.longest) : 'none') : '—', e.longest ? 'bad' : 'muted'))))))
         ]),
         gaps.length ? el('h3', {}, `Gaps of ${GAP} seconds or more`) : null,
@@ -224,9 +264,9 @@
       ];
     }
 
-    function uptime(e) {
+    function uptime(e, t) {
       if (!e.known) return el('td', { class: 'num muted', title: 'How long this lasts isn\'t known, so only its landings are counted.' }, '—');
-      const share = Math.min(1, e.up / got.seconds);
+      const share = Math.min(1, e.up / t.seconds);
       const bar = el('span', { class: 'ac-up', 'aria-hidden': 'true' }, el('i'));
       bar.style.setProperty('--w', `${share * 100}%`);
       return el('td', { class: 'num up', 'data-uptime': share.toFixed(3) }, bar, el('span', {}, `${(share * 100).toFixed(0)}%`));

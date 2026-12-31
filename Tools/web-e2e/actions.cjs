@@ -1,7 +1,7 @@
 // The Abilities and Buffs & Debuffs tabs' end-to-end checks (WebForge/wwwroot/abilities.js, buffs.js and actions.js), run by
 // forge.cjs (the merge page) and raidpages.cjs (a shared raid page, from the stored actions-N.json):
 // - every fight's actions (Core/RaidActions.cs) must be well formed: names, spells, uses, interrupts, effects, fades and
-//   deaths pointing at real names, times inside the fight (a landing carried in from before it at a negative time);
+//   deaths and fighters pointing at real names, times inside the fight (a landing carried in from before it at a negative time);
 // - each fight's spells begun must be, exactly, the master log's "begins casting" and "begins singing" lines in it
 //   (countLog, given the downloaded or stored master log);
 // - with everything picked and mobs included, the Abilities table's uses must add up to every use in the data; clicking
@@ -41,6 +41,8 @@ async function checkData(page) {
         }
       }
       if (d.raid.some((a) => !name(a))) bad('a raider isn\'t a name');
+      if (!Array.isArray(d.fought) || d.fought.some((a) => !name(a))) bad('a fighter isn\'t a name');
+      if (d.seconds > 60 && !d.fought.length) bad('nobody fought');
       const sorted = (rows) => rows.every((r, i) => !i || rows[i - 1][0] <= r[0]);
       for (const [label, rows, ok] of [
         ['use', d.uses, ([at, a, s, k]) => time(at) && name(a) && known(s) && (k === 0 || k === 1)],
@@ -57,7 +59,7 @@ async function checkData(page) {
       fights.push({ number: f.number, start: d.start, seconds: d.seconds, casts: d.uses.filter((u) => u[3] === 0).length,
         abilities: d.uses.filter((u) => u[3] === 1).length, interrupts: d.interrupts.length,
         landings: d.effects.filter((e) => e[0] >= 0).length, carried: d.effects.filter((e) => e[0] < 0).length,
-        timed: d.effects.filter((e) => e[4] >= 0).length, fades: d.fades.length, deaths: d.deaths.length });
+        timed: d.effects.filter((e) => e[4] >= 0).length, fades: d.fades.length, deaths: d.deaths.length, fought: d.fought.length });
       if (out.length > 20) break;
     }
     return { problems: out, fights, bytes, largest };
@@ -254,13 +256,28 @@ async function checkSample(context, base, folder) {
       interrupts: [[150, 1, 6]],
       effects: [[-20, 0, 3, 1, 40], [0, 0, 4, 1, 60], [30, 2, 5, 1, 150], [100, 0, 4, 1, 160], [120, 0, 6, 1, -1], [200, 0, 4, 1, 250]],
       fades: [[150, 2, 5]],
-      deaths: [[250, 0]]
+      deaths: [[250, 0]],
+      fought: [0, 2]
     };
-    const call = async (command, { number }) => command === 'actions' && number === 1 ? data : null;
+    // Ten minutes on: Tankard and the stone golem aren't in it (their uptime and gaps stay fight 1's); a mud golem dies at
+    // 40 and another lands Malosini at 70 (not there from 40 to 70); Brell's Stone Balm is a spell the catalog doesn't know.
+    const second = {
+      number: 2, start: '2025-01-01 20:10:00', seconds: 100,
+      names: ['Clerica', 'Brell\'s Stone Balm', 'a mud golem', 'Malosini'],
+      raid: [0],
+      spells: [[1, 1, -1, -1], [3, 3, 120, 0]],
+      uses: [], interrupts: [],
+      effects: [[10, 0, 1, -1, -1], [10, 2, 3, 0, 30], [70, 2, 3, 0, 100]],
+      fades: [],
+      deaths: [[40, 2]],
+      fought: [0, 2]
+    };
+    const fights = { 1: data, 2: second };
+    const call = async (command, { number }) => command === 'actions' ? fights[number] ?? null : null;
     const key = {};
     window.ForgeViews = { segments: {
-      breakdown: () => ({ call, key, seconds: 300, labels: { 1: 'Fight 1' }, fights: [{ number: 1, mobs: null }] }),
-      data: () => ({ fights: [{ number: 1, start: data.start, mobs: [] }] })
+      breakdown: () => ({ call, key, seconds: 400, labels: { 1: 'Fight 1', 2: 'Fight 2' }, fights: [{ number: 1, mobs: null }, { number: 2, mobs: null }] }),
+      data: () => ({ fights: [{ number: 1, start: data.start, mobs: [] }, { number: 2, start: second.start, mobs: [] }] })
     } };
   });
   // As text: the static server sends no charset, and the scripts' dashes and arrows are UTF-8.
@@ -294,19 +311,30 @@ async function checkSample(context, base, folder) {
   await showView(page, 'buffs', {});
   const bf = page.locator('[data-view="buffs"]');
   await bf.locator('tr[data-target]').first().waitFor({ timeout: 10000 }).catch(() => problems.push('sample: Buffs & Debuffs didn\'t draw'));
-  const targets = await bf.locator('tr[data-target]').evaluateAll((rows) => rows.map((r) => `${r.dataset.target}:${r.dataset.landed}`).join());
-  if (targets !== 'Tankard:4,a stone golem:1') problems.push(`sample: Buffs & Debuffs lists ${targets}`);
+  // Buffs/debuffs/other landed: a spell the catalog doesn't know is neither a buff nor a debuff.
+  const targets = await bf.locator('tr[data-target]').evaluateAll((rows) => rows.map((r) => `${r.dataset.target}:${r.dataset.landed}:${r.dataset.kinds}`).join());
+  if (targets !== 'Tankard:4:4/0/0,Clerica:1:0/0/1,a mud golem:2:0/2/0,a stone golem:1:0/1/0') problems.push(`sample: Buffs & Debuffs lists ${targets}`);
   await shoot(page, 'buffs', 'buffs-sample-list', folder);
   await bf.locator('tr[data-target="Tankard"] button.ac-link').click();
   const effects = await bf.locator('tr[data-effect]').evaluateAll((rows) => rows.map((r) =>
     `${r.dataset.effect}:${r.dataset.landed}:${r.querySelector('[data-uptime]')?.dataset.uptime ?? '-'}`).join());
-  if (effects !== 'Shield of Words:3:0.567,Complete Heal:1:-') problems.push(`sample: Tankard's effects are ${effects}`);
+  // Over the 250 seconds Tankard was there (fight 1 until he died), not the 400 picked.
+  if (effects !== 'Shield of Words:3:0.680,Complete Heal:1:-') problems.push(`sample: Tankard's effects are ${effects}`);
   const gaps = await bf.locator('.ac-gaps li').allInnerTexts();
   if (gaps.length !== 2 || !gaps.every((g) => g.includes('down 40s'))) problems.push(`sample: Tankard's gaps are ${JSON.stringify(gaps)}`);
   await showView(page, 'buffs', { target: 'a stone golem' });
   const mob = await bf.locator('tr[data-effect]').evaluateAll((rows) => rows.map((r) =>
     `${r.dataset.effect}:${r.querySelector('[data-uptime]')?.dataset.uptime ?? '-'}`).join());
   if (mob !== 'Malosini:0.400') problems.push(`sample: the golem's effects are ${mob}`);
+  // Down from its wear-off at 150 to fight 1's end, and nothing for fight 2, which it wasn't in.
+  const golemGaps = await bf.locator('.ac-gaps li').allInnerTexts();
+  if (golemGaps.length !== 1 || !golemGaps[0].includes('down 2m 30s')) problems.push(`sample: the stone golem's gaps are ${JSON.stringify(golemGaps)}`);
+  await showView(page, 'buffs', { target: 'a mud golem' });
+  const mud = await bf.locator('tr[data-effect]').evaluateAll((rows) => rows.map((r) =>
+    `${r.dataset.effect}:${r.querySelector('[data-uptime]')?.dataset.uptime ?? '-'}`).join());
+  if (mud !== 'Malosini:0.714') problems.push(`sample: the mud golem's effects are ${mud}`);
+  const mudGaps = await bf.locator('.ac-gaps li').allInnerTexts();
+  if (mudGaps.length !== 1 || !mudGaps[0].includes('down 10s') || !mudGaps[0].includes('died')) problems.push(`sample: the mud golem's gaps are ${JSON.stringify(mudGaps)}`);
   await showView(page, 'buffs', { target: 'Tankard', effect: 'Shield of Words' });
   await page.evaluate(() => window.scrollTo(0, 0));
   await shoot(page, 'buffs', 'buffs-sample', folder);

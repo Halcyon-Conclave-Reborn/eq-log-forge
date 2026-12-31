@@ -64,6 +64,8 @@ public sealed class RaidActionsTests
         Assert.AreEqual("Light of Life -1 -1", spells["Light of Life"]);
         // The raid's players; the gnoll is a mob.
         CollectionAssert.AreEquivalent(new[] { "Aria", "Borin", "Corvin" }, fight.Raid.Select(i => fight.Names[i]).ToArray());
+        // Who fought: the slash's two sides; casting alone isn't fighting.
+        CollectionAssert.AreEquivalent(new[] { "Aria", "a gnoll" }, fight.Fought.Select(i => fight.Names[i]).ToArray());
     }
 
     [TestMethod]
