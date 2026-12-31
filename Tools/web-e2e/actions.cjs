@@ -163,7 +163,8 @@ async function checkCompare(page, folder, label, suffix, problems, r) {
   await page.evaluate(() => window.scrollTo(0, 0));
   await shoot(page, 'abilities', `abilities-compare${suffix}`, folder);
 
-  // Each one's uses per minute add up to their uses; Used by says who; the shared abilities head every group of lanes.
+  // Each one's uses per minute add up to their uses; Used by says who; each group of lanes is, in the table's order, the
+  // abilities that player used and those at least half of them used.
   // Show all (both the lanes and the table); the lanes are drawn on the next frame.
   for (let i = 0; i < 3; i++) {
     await showAll(page, 'abilities');
@@ -192,11 +193,12 @@ async function checkCompare(page, folder, label, suffix, problems, r) {
       }
     }
     const cut = (n) => n.length > 24 ? `${n.slice(0, 23)}…` : n;
-    const shared = rows.filter((row) => Number(row.dataset.users) > 1).map((row) => cut(row.dataset.ability));
-    return { counts, everything, wrongUsers, groups, shared, abilities: rows.length };
+    const table = rows.map((row) => ({ name: cut(row.dataset.ability), users: Number(row.dataset.users),
+      used: [...row.querySelectorAll('td[data-player]')].map((td) => Number(td.dataset.count) > 0) }));
+    return { counts, everything, wrongUsers, groups, table };
   });
-  out.abilities = seen.abilities;
-  out.shared = seen.shared.length;
+  out.abilities = seen.table.length;
+  out.shared = seen.table.filter((t) => t.users > 1).length;
   for (const [i, name] of names.entries()) {
     if (seen.counts[name] !== uses[name] || seen.everything[name] !== uses[name]) {
       problems.push(`${label}: Compare's table has ${name} at ${seen.counts[name]} uses (Everything ${seen.everything[name]}), not ${uses[name]}`);
@@ -204,8 +206,10 @@ async function checkCompare(page, folder, label, suffix, problems, r) {
     const group = seen.groups[i];
     if (!group) continue;
     if (group.marks !== uses[name]) problems.push(`${label}: ${name}'s lanes in Compare have ${group.marks} marks, not ${uses[name]}`);
-    if (group.labels.slice(0, seen.shared.length).join('|') !== seen.shared.join('|')) {
-      problems.push(`${label}: ${name}'s lanes in Compare start ${group.labels.slice(0, 4).join(', ')}, not the shared ${seen.shared.slice(0, 4).join(', ')}`);
+    const want = seen.table.filter((t) => t.used[i] || t.users > 1 && t.users >= names.length / 2).map((t) => t.name);
+    if (group.labels.join('|') !== want.join('|')) {
+      const at = want.findIndex((w, k) => group.labels[k] !== w);
+      problems.push(`${label}: ${name}'s lanes in Compare are ${group.labels.length} from ${group.labels[at]}, not ${want.length} from ${want[at]}`);
     }
   }
   if (seen.groups.length !== names.length) problems.push(`${label}: Compare draws ${seen.groups.length} groups of lanes for ${names.length} players`);

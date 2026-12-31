@@ -448,16 +448,17 @@
       const order = [...rows.values()].sort((a, b) => b.by.size - a.by.size || b.total - a.total || a.name.localeCompare(b.name));
       const common = order.filter((f) => f.by.size === players.length).length;
 
-      // A group of lanes each: everything they used, then the abilities two or more of them used (in every group, in the
-      // same order, so they line up), then their own.
+      // A group of lanes each: everything they used, then a lane per ability in the same order in every group (those more
+      // of them used first, so they line up), with an empty lane where at least half of them used one and this one didn't.
       const laneRows = [];
       let cut = false;
+      const most = (f) => f.by.size > 1 && f.by.size >= players.length / 2;
       for (const p of players) {
         const c = classOf(p);
         laneRows.push({ label: c ? `${p.name} · ${c.name}` : p.name, lane: 'group', cls: p.ours ? '' : 'mob', ticks: p.ticks,
           title: `${p.name}: ${plural(p.count, 'use')}, ${each(p.count)} a minute${c ? `\n${inferredText(c)}` : ''}`,
           onclick: () => open({ actor: p.name }) });
-        const mine = order.filter((f) => f.by.size > 1 || f.by.has(p));
+        const mine = order.filter((f) => f.by.has(p) || most(f));
         if (!state.allCompared && mine.length > EACH) cut = true;
         for (const f of state.allCompared ? mine : mine.slice(0, EACH)) {
           const u = f.by.get(p);
@@ -489,9 +490,9 @@
       ];
       parts.push(
         el('h3', {}, 'Casts timeline'),
-        el('p', { class: 'hint' }, 'A group per player: first everything they used, then a lane per ability. The abilities two or more ' +
-          'of them used come first, in the same order in every group (an empty lane where one didn\'t use it), then each one\'s own. ' +
-          'Click a name for their abilities.'),
+        el('p', { class: 'hint' }, 'A group per player: first everything they used, then a lane per ability, in the same order in ' +
+          'every group: the abilities more of them used first, then each one\'s own. An empty lane is an ability at least half of ' +
+          'them used that this one didn\'t. Click a name for their abilities.'),
         lanes({ pieces: got.pieces, rows: laneRows }),
         cut ? el('button', { type: 'button', class: 'more', onclick: () => { state.allCompared = true; redraw(); } }, 'Show all their abilities') : null,
         el('h3', {}, 'Uses per minute'),
