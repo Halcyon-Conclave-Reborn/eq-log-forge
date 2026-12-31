@@ -38,6 +38,9 @@ export default function sendCommands(engine, { mount, unmount, folders }) {
     sendBoxed: () => JSON.parse(bridge().SendBoxed()),
     // The zip's bytes travel to the page without a copy (worker.js transfers result.bytes).
     sendSave: ({ characters }) => ({ ...JSON.parse(bridge().SendSave(characters)), bytes: bridge().SendZip() }),
+    // Another raider's log of the chosen raid on their own clock ({ other } to send as its own log, or { leftOut }).
+    sendOther: ({ log }) => JSON.parse(bridge().SendOther(log)),
+    sendSaveOther: ({ log }) => ({ ...JSON.parse(bridge().SendSaveOther(log)), bytes: bridge().SendZip() }),
     // A new raid page's settings from a clip just made (Bridge.Start.cs): its raid, and a name from what it fought.
     startView: ({ zip, reference, start, end }) => JSON.parse(bridge().StartView(zip, reference, start, end)),
     // Whether a clip is of a raid page's raid, by its times and people (Bridge.Start.cs).

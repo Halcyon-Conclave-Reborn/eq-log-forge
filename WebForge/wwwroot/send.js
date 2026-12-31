@@ -27,10 +27,15 @@
     smaller: new Map(), // other log id -> why it isn't in the zip although it's boxed (another copy has more)
     boxed: [],          // boxed characters' parts, one per character
     unticked: new Set(),
-    clip: null,         // the zip: { name, size, parts, bytes, characters, lastModified }
+    clip: null,         // the zip: { name, size, parts, bytes, characters, lastModified, own }
     download: null,
     delivering: false,  // the destination has the zip (an upload can be cancelled on its own)
-    noWindow: false     // the raids were listed while the raid page had no times yet
+    noWindow: false,    // the raids were listed while the raid page had no times yet
+    others: new Map(),  // other raiders' logs of the raid, to send as their own (Bridge OtherRaider), by log id
+    asks: new Map(),    // renamed logs to send as other raiders' once named: log id -> who probably recorded it, or null
+    unpicked: new Set(), // other raiders' logs unticked
+    sent: null,         // what the destination said once the chosen character's zip was delivered (once-only destinations)
+    othersSent: new Map() // other raiders' logs delivered: log id -> their zip
   };
 
   // How the view was mounted (see mount below).
@@ -102,7 +107,9 @@
 
     <section class="card" id="send-character" hidden>
       <h2><span class="badge">2</span> Pick your character</h2>
-      <p class="hint">The character you raided on. Logs of characters you boxed are found by themselves in step 4.</p>
+      <p class="hint" id="send-character-hint">The character you raided on. Logs of characters you boxed are found by
+        themselves in step 4${o.others ? ', and so are logs other raiders sent you: each of those is sent as its own log'
+          : ''}.</p>
       <ul id="send-list" class="choices"></ul>
       <button type="button" id="send-more-logs" class="link" hidden></button>
       <form id="send-identity" class="identity" hidden>
@@ -128,6 +135,11 @@
         <p>These characters were fighting in this raid too, so they're probably ones you boxed. Their logs go in the
           same zip. Untick any that someone else played: that player should send their own log.</p>
         <ul id="send-boxed-list" class="checks"></ul>
+      </div>
+      <div id="send-others" hidden>
+        <p>Other raiders' logs of this raid, each written on its own computer's clock. Each ticked one is sent as its
+          own log, under its character's name, after yours. Untick any you'd rather not send.</p>
+        <ul id="send-others-list" class="checks others"></ul>
       </div>
       <details id="send-left-out" hidden>
         <summary></summary>
@@ -271,7 +283,7 @@
     const extra = $('send-extra');
     view.classList.toggle('busy', on);
     view.querySelectorAll('button, input').forEach((control) => {
-      if (control.id !== 'send-cancel' && !(own && extra?.contains(control))) control.disabled = on;
+      if (control.id !== 'send-cancel' && !(own && extra?.contains(control))) control.disabled = on || control.dataset.done === '1';
     });
     own?.(on);
   }
@@ -762,11 +774,13 @@
 
   async function clipRaid(raid) {
     show(4);
-    for (const id of ['send-boxed', 'send-left-out', 'send-deliver', 'send-result']) $(id).hidden = true;
+    for (const id of ['send-boxed', 'send-others', 'send-left-out', 'send-deliver', 'send-result']) $(id).hidden = true;
+    $('send-deliver').textContent = options.destination.button;
     $('send-extra').hidden = false;
     $('send-summary').textContent = '';
     status(null);
-    Object.assign(state, { raid, part: null, checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null });
+    Object.assign(state, { raid, part: null, checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null,
+      others: new Map(), asks: new Map(), unpicked: new Set(), sent: null, othersSent: new Map() });
     const main = state.main;
     working('Copying the raid…');
     const part = await fresh(() => call('sendClip', { log: main.id, start: raid.start, end: raid.end }));
@@ -782,6 +796,7 @@
       state.checks.set(id, await check(id));
     }
     await boxedChanged();
+    await findOthers();
     await preview();
     $('send-deliver').hidden = false;
   }
@@ -831,14 +846,25 @@
   }
 
   // Every chosen log or file that isn't in the zip and why: first what the raider did or should look at, then the rest by
-  // reason. Files that aren't logs at all come last.
-  const ORDER = ['unticked', 'changed', 'unreadable', 'renamed', 'smallercopy', 'littlecombat', 'nolines', 'samecharacter',
-    'notwrittensince', 'otherserver'];
-  const NOTICE = ['unticked', 'changed', 'unreadable'];
+  // reason. Files that aren't logs at all come last. Other raiders' logs a raid page sends on their own aren't listed,
+  // unless unticked; elsewhere they're explained as other raiders' logs.
+  const ORDER = ['unticked', 'notsent', 'changed', 'unreadable', 'otherraider', 'renamed', 'nomatch', 'smallercopy',
+    'littlecombat', 'nolines', 'samecharacter', 'notwrittensince', 'otherserver'];
+  const NOTICE = ['unticked', 'notsent', 'changed', 'unreadable', 'otherraider'];
   function leftOut() {
     const list = [];
     for (const log of state.logs) {
       if (log.id === state.main.id) continue;
+      const other = state.others.get(log.id);
+      if (other) {
+        if (!takesOthers()) list.push(otherRaider(other));
+        else if (state.unpicked.has(log.id)) {
+          list.push({ id: log.id, label: other.label, character: other.character, code: 'notsent',
+            text: `You unticked ${other.character} above, so their log isn't sent.` });
+        }
+        continue;
+      }
+      if (takesOthers() && state.asks.has(log.id)) continue;
       const out = state.smaller.get(log.id) ?? state.checks.get(log.id);
       if (!out) continue;
       if (out.code !== 'boxed') list.push(out);
@@ -851,6 +877,19 @@
     list.sort((a, b) => rank(a) - rank(b));
     return [...list, ...state.refused];
   }
+
+  // Where another raider's clock is from the chosen character's (Bridge OtherRaider.hours: what to add to theirs).
+  const offset = (other) => {
+    const hours = Math.abs(other.hours);
+    return other.hours === 0 ? `on ${state.main.character}'s clock`
+      : `on a clock ${hours} ${hours === 1 ? 'hour' : 'hours'} ${other.hours < 0 ? 'ahead of' : 'behind'} ` +
+        `${state.main.character}'s`;
+  };
+
+  const otherRaider = (other) => ({ id: other.id, label: other.label, character: other.character, code: 'otherraider',
+    text: `${other.character}'s log has this raid too, ${offset(other)}: it's another raider's log, so it doesn't go in ` +
+      "your zip. Add it on your guild's raid page, where Add my log sends each raider's log as its own, or merge all " +
+      'the logs on Merge logs.' });
 
   function renderLeftOut() {
     const entries = leftOut();
@@ -870,6 +909,120 @@
     if (entries.length <= 3 || entries.some((out) => NOTICE.includes(out.code))) box.open = true;
   }
 
+  // ---------- Other raiders' logs ----------
+
+  // Logs other raiders sent: chosen as files or from another EverQuest folder than the character's, not boxed, and
+  // holding this raid on their own computer's clock (a whole number of hours apart, as a raid page lines logs up). A
+  // destination that takes them (deliverOther, on a raid page) sends each as its own log under its character's name;
+  // elsewhere they're explained. A renamed one is asked for its character first. One last written before the raid
+  // began, by the raider's clock, can still hold it on a clock up to 12 hours behind (RaidWindowMatch's furthest).
+  const takesOthers = () => typeof options.destination.deliverOther === 'function';
+  const foreign = (log) => !log.install || log.install !== state.main.install;
+  const MAYBE = ['nolines', 'littlecombat', 'renamed'];
+  const CLOCKS_APART = 12 * 3600000;
+  const maybe = (log) => {
+    const code = state.checks.get(log.id)?.code;
+    return MAYBE.includes(code) || (code === 'notwrittensince' && wall(log.written) >= wall(state.raid.start) - CLOCKS_APART);
+  };
+
+  async function findOthers() {
+    const candidates = state.logs.filter((log) => log.id !== state.main.id && !log.needsIdentity && foreign(log) && maybe(log));
+    for (const [i, log] of candidates.entries()) {
+      working(`Looking for this raid in ${log.character}'s log, on its own clock…`, i, candidates.length);
+      await other(log.id);
+    }
+    if (takesOthers()) {
+      for (const log of state.logs.filter((l) => l.needsIdentity && l.id !== state.main.id)) {
+        working(`Looking at who recorded ${log.label}…`);
+        let hints = [];
+        try {
+          hints = await fresh(() => call('sendSuggest', { log: log.id }));
+        } catch (error) {
+          if (!error.stale) throw error;
+        }
+        state.asks.set(log.id, hints[0] ?? null);
+      }
+    }
+    renderOthers();
+    renderLeftOut();
+  }
+
+  async function other(id) {
+    let found;
+    try {
+      found = await fresh(() => call('sendOther', { log: id }));
+    } catch (error) {
+      if (!error.stale) throw error;
+      const log = logOf(id);
+      found = { leftOut: { id, label: log.label, character: log.character, code: 'changed', text: `It ${CHANGED}` } };
+    }
+    state.others.delete(id);
+    if (found.other) state.others.set(id, found.other);
+    else if (found.leftOut) state.checks.set(id, found.leftOut);
+  }
+
+  const othersTicked = () => [...state.others.values()].filter((o) => !state.unpicked.has(o.id));
+
+  function renderOthers() {
+    const rows = [];
+    if (takesOthers()) {
+      for (const log of state.logs) {
+        const found = state.others.get(log.id);
+        if (found) rows.push(otherRow(found));
+        else if (state.asks.has(log.id) && log.needsIdentity) rows.push(askRow(log));
+      }
+    }
+    $('send-others-list').replaceChildren(...rows);
+    $('send-others').hidden = rows.length === 0;
+  }
+
+  function otherRow(o) {
+    const sent = state.othersSent.has(o.id);
+    const box = el('input', { type: 'checkbox', 'data-id': o.id, 'data-character': o.character });
+    box.checked = sent || !state.unpicked.has(o.id);
+    if (sent) box.dataset.done = '1';
+    box.disabled = sent || depth > 0;
+    box.addEventListener('change', () => {
+      if (box.checked) state.unpicked.delete(o.id);
+      else state.unpicked.add(o.id);
+      renderLeftOut();
+    });
+    const s = o.session;
+    return el('li', { 'data-id': o.id }, el('label', {}, box, el('span', {}, el('strong', {}, o.character),
+      el('span', { class: 'detail' }, `  ${day(s.start)}, ${clock(s.start)} – ${clock(s.end)} ${offset(o)} · ` +
+        `${count(o.part.kept)} lines · ${o.label}`),
+      sent ? el('span', { class: 'tag sent' }, '  Sent') : null)));
+  }
+
+  // A renamed log can go as another raider's once it's known whose it is.
+  function askRow(log) {
+    const hint = state.asks.get(log.id);
+    const name = el('input', { autocomplete: 'off', spellcheck: 'false', required: '', maxlength: '24',
+      'data-ask': 'character', value: hint?.character ?? '' });
+    const server = el('input', { autocomplete: 'off', spellcheck: 'false', required: '', maxlength: '32',
+      'data-ask': 'server', value: defaultServer() });
+    const form = el('form', { class: 'identity ask', 'data-id': log.id },
+      el('label', {}, 'Character ', name), el('label', {}, 'Server ', server),
+      el('button', { type: 'submit' }, 'Use it'));
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      busy(async () => {
+        await identify(log.id, name.value, server.value);
+        state.asks.delete(log.id);
+        working(`Looking for this raid in ${name.value.trim()}'s log, on its own clock…`);
+        await other(log.id);
+        renderOthers();
+        renderLeftOut();
+      });
+    });
+    return el('li', { class: 'ask', 'data-id': log.id },
+      el('p', {}, el('strong', {}, log.label), ': whose log is it? ', hint
+        ? `It looks like ${hint.character}'s: ${count(hint.matches)} of its own actions ("You hit…") match what other ` +
+          'logs saw.'
+        : 'Type the character who recorded it to send it as their log.'),
+      form);
+  }
+
   // ---------- Where the zip goes ----------
 
   // The zip is made the same way whatever happens to it next, and a destination takes it from there. The merge page's
@@ -879,7 +1032,9 @@
   //     total) updates the progress line. Throwing an error with `aborted` set says so without alarm;
   //   optional: extra (an element shown above the button), ready(characters) (called with the characters whose logs go
   //     in the zip whenever they change), abort() (Cancel while it delivers), once (hide the button once delivered),
-  //     preview(made, working) (the zip as soon as it can be made, see preview below), reset() (Start over).
+  //     preview(made, working) (the zip as soon as it can be made, see preview below), reset() (Start over),
+  //     deliverOther(clip, other, working) (another raider's log as its own zip, after the chosen character's was
+  //     delivered: a once-only destination that takes them, see Other raiders' logs above).
   const saveToComputer = {
     button: 'Save zip',
     doing: 'Saving the zip…',
@@ -905,7 +1060,8 @@
   };
 
   // The zip, made exactly as the Windows clipper makes it: the chosen character, then the boxed characters still ticked.
-  // raidStart: when its raid began, on this computer's clock (a raid page asks for the time zone it was in then).
+  // raidStart: when its raid began, on this computer's clock (a raid page asks for the time zone it was in then). own:
+  // the chosen character's log was written on this computer, so that time zone is its clock's.
   async function makeClip() {
     const clip = await call('sendSave', { characters: boxedTicked().join(',') });
     return { ...clip, characters: characters(), lastModified: Date.now(), raidStart: state.raid?.start ?? null };
@@ -921,38 +1077,83 @@
       working);
   }
 
+  // The chosen character's zip goes first, then each ticked other raider's log as its own. A once-only destination
+  // that got the first one keeps it, so pressing the button again after one of the others didn't get through sends only
+  // what's left; what was sent isn't sent twice.
   async function deliver() {
     const destination = options.destination;
     status(null);
-    working(destination.doing);
     $('send-result').hidden = true;
     $('send-handoff-form')?.setAttribute('hidden', '');
-    const clip = await makeClip();
-    state.clip = clip;
-    let told;
-    state.delivering = true;
-    try {
-      told = await destination.deliver(clip, working);
-    } catch (error) {
-      if (!error.aborted) throw error;
-      status(error.message);
-      return;
-    } finally {
-      state.delivering = false;
+    if (!state.sent || !destination.once) {
+      working(destination.doing);
+      const clip = await makeClip();
+      state.clip = clip;
+      state.delivering = true;
+      try {
+        state.sent = await destination.deliver(clip, working);
+      } catch (error) {
+        if (!error.aborted) throw error;
+        status(error.message);
+        return;
+      } finally {
+        state.delivering = false;
+      }
     }
-    const parts = clip.parts;
+    const missed = destination.once && takesOthers() ? await deliverOthers() : [];
+    showSent(missed);
+  }
+
+  // Returns the ones that didn't get through, with why.
+  async function deliverOthers() {
+    const missed = [];
+    for (const o of othersTicked()) {
+      if (state.othersSent.has(o.id)) continue;
+      working(`Making ${o.character}'s clip…`);
+      const zip = await call('sendSaveOther', { log: o.id });
+      const clip = { ...zip, characters: [o.character], lastModified: Date.now(), raidStart: o.session.start };
+      state.delivering = true;
+      try {
+        await options.destination.deliverOther(clip, o, working);
+        state.othersSent.set(o.id, clip);
+      } catch (error) {
+        missed.push({ other: o, message: error.message });
+        if (error.aborted) break;
+      } finally {
+        state.delivering = false;
+      }
+    }
+    return missed;
+  }
+
+  function showSent(missed) {
+    const destination = options.destination;
+    const told = state.sent;
+    const parts = state.clip.parts;
+    const others = [...state.othersSent.entries()].map(([id, clip]) => ({ other: state.others.get(id), clip }));
     $('send-result-file').textContent = told.done +
-      (parts.length > 1 ? ` It holds a separate log for each character: ${parts.map((p) => p.character).join(', ')}.` : '');
-    $('send-result-parts').replaceChildren(...parts.map((part) => el('li', {},
-      `${part.character}: kept ${count(part.kept)} of ${count(part.scanned)} lines between ` +
-      `${clock(part.first)} and ${clock(part.last)}. Everything else was left out.`)));
+      (parts.length > 1 ? ` It holds a separate log for each character: ${parts.map((p) => p.character).join(', ')}.` : '') +
+      (others.length ? ` Also sent as their own logs: ${others.map(({ other, clip }) =>
+        `${other.character} (${size(clip.size)})`).join(', ')}.` : '');
+    const kept = (part, suffix = '') => el('li', {}, `${part.character}: kept ${count(part.kept)} of ` +
+      `${count(part.scanned)} lines between ${clock(part.first)} and ${clock(part.last)}${suffix}. Everything else was ` +
+      'left out.');
+    $('send-result-parts').replaceChildren(...parts.map((part) => kept(part)),
+      ...others.map(({ other, clip }) => kept(clip.parts[0], other.hours === 0 ? '' : ` on ${other.character}'s clock`)));
     $('send-result-next').replaceChildren(...told.next);
     $('send-result').hidden = false;
-    if (destination.once) {
-      // Sent: the choices that made it fold away, and Start over sends another.
-      for (const id of ['send-deliver', 'send-character', 'send-raid', 'send-boxed', 'send-left-out', 'send-extra']) {
-        $(id).hidden = true;
-      }
+    if (!destination.once) return;
+    // Sent: the choices that made it fold away, and Start over sends another. Other raiders' logs that didn't get
+    // through stay, to send again.
+    for (const id of ['send-character', 'send-raid', 'send-boxed', 'send-left-out', 'send-extra']) $(id).hidden = true;
+    renderOthers();
+    $('send-others').hidden = missed.length === 0;
+    $('send-deliver').hidden = missed.length === 0;
+    if (missed.length) {
+      $('send-deliver').textContent = 'Send the rest';
+      status(missed.map(({ other, message }) => `${other.character}'s log didn't get through: ${message}`).join(' ') +
+        ` Press Send the rest to try ${missed.length === 1 ? 'it' : 'them'} again; the logs already sent aren't sent twice.`,
+        true);
     }
   }
 
@@ -1031,7 +1232,7 @@
     }
     const clip = state.clip;
     await handoff.put({ raid, name: clip.name, size: clip.size, characters: clip.characters, raidStart: clip.raidStart,
-      bytes: new Blob([clip.bytes], { type: 'application/zip' }) });
+      own: clip.own, bytes: new Blob([clip.bytes], { type: 'application/zip' }) });
     location.href = `raid.html#${raid}`;
   }
 
@@ -1043,7 +1244,7 @@
     const start = await call('startView', { zip: clip.bytes, reference: state.main.character, start: state.raid.start,
       end: state.raid.end });
     await handoff.put({ raid: handoff.NEW, name: clip.name, size: clip.size, characters: clip.characters, start,
-      raidStart: clip.raidStart, bytes: new Blob([clip.bytes], { type: 'application/zip' }) });
+      raidStart: clip.raidStart, own: clip.own, bytes: new Blob([clip.bytes], { type: 'application/zip' }) });
     location.href = 'raids.html#start';
   }
 
@@ -1052,13 +1253,15 @@
   function reset() {
     if (state.download) URL.revokeObjectURL(state.download);
     Object.assign(state, { items: [], logs: [], refused: [], identities: {}, main: null, raids: [], raid: null, part: null,
-      checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null, download: null, noWindow: false });
+      checks: new Map(), smaller: new Map(), boxed: [], unticked: new Set(), clip: null, download: null, noWindow: false,
+      others: new Map(), asks: new Map(), unpicked: new Set(), sent: null, othersSent: new Map() });
   }
 
   function startOver() {
     stopEngine();
     startEngine();
     reset();
+    $('send-deliver').textContent = options.destination.button;
     options.destination.reset?.();
     $('send-list').replaceChildren();
     $('send-identity').hidden = true;
@@ -1167,6 +1370,7 @@
   function mount(container, o = {}) {
     options = { destination: saveToComputer, title: 'Save and send', about: 'local', merge: false, paths: false,
       window: null, ...o };
+    options.others = typeof options.destination.deliverOther === 'function';
     container.innerHTML = view(options);
 
     const picker = typeof window.showDirectoryPicker === 'function';

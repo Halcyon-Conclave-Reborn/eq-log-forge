@@ -74,7 +74,8 @@
       try {
         const sending = `Sending ${clip.name} (${size(clip.size)}) to this raid…`;
         working(sending, 0, 100);
-        await page.upload(blob(clip.bytes), { name: who, fileName: clip.name, at: clip.raidStart, signal: controller.signal,
+        await page.upload(blob(clip.bytes), { name: who, fileName: clip.name, at: clip.raidStart, own: clip.own,
+          signal: controller.signal,
           progress: (part) => working(sending, Math.round(part * 100), 100),
           checking: () => working('The server is checking the clip…') });
       } finally {
@@ -83,6 +84,21 @@
       page.reload();
       return { done: `Sent ${clip.name} (${size(clip.size)}) to this raid as ${who}.`,
         next: [el('p', {}, NEXT), el('p', {}, "To send another character's log too, press Start over at the top.")] };
+    },
+    // Another raider's log, sent as its own under their character's name.
+    async deliverOther(clip, other, working) {
+      controller = new AbortController();
+      try {
+        const sending = `Sending ${other.character}'s log, ${clip.name} (${size(clip.size)}), to this raid…`;
+        working(sending, 0, 100);
+        await page.upload(blob(clip.bytes), { name: other.character, fileName: clip.name, at: clip.raidStart,
+          own: clip.own, signal: controller.signal,
+          progress: (part) => working(sending, Math.round(part * 100), 100),
+          checking: () => working(`The server is checking ${other.character}'s clip…`) });
+      } finally {
+        controller = null;
+      }
+      page.reload();
     },
     abort() {
       controller?.abort();
@@ -138,7 +154,7 @@
       for (const control of $('handoff').querySelectorAll('button, input')) control.disabled = true;
       try {
         say('Sending…');
-        await page.upload(entry.bytes, { name: who, fileName: entry.name, at: entry.raidStart,
+        await page.upload(entry.bytes, { name: who, fileName: entry.name, at: entry.raidStart, own: entry.own ?? true,
           progress: (part) => say(`Sending… ${Math.round(part * 100)}%`), checking: () => say('Checking…') });
         await send.handoff.clear();
         $('handoff-question').hidden = true;

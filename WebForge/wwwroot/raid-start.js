@@ -182,7 +182,7 @@
   function starter() {
     let pending = null;  // { made, key }: created for the clip `key`, which hasn't got through yet
     const forget = () => { pending = null; };
-    async function start(values, file, fileName, { progress, checking, creating, signal, at = null }) {
+    async function start(values, file, fileName, { progress, checking, creating, signal, at = null, own = true }) {
       const key = `${fileName}|${file.size ?? file.byteLength}`;
       if (pending && pending.key !== key) pending = null;
       if (!pending) {
@@ -196,7 +196,7 @@
       }
       const { made } = pending;
       try {
-        await upload(made.id, file, { name: values.name, fileName, at, progress, checking, signal });
+        await upload(made.id, file, { name: values.name, fileName, at, own, progress, checking, signal });
       } catch (error) {
         const again = ' The raid page is made: press the button again to send your clip to it.';
         error.message = error.aborted ? `Cancelled.${again}` : error.message + again;
@@ -249,6 +249,7 @@
   const startRaid = starter();
   let controller = null;
   let shown = null;  // the raid the form was filled for
+  let sentTo = null;  // the raid page the raider's clip went to: other raiders' logs follow it there
 
   // A clip that isn't the one a page was just made for: the next Create makes a new page.
   function another() {
@@ -289,12 +290,14 @@
         try {
           const sending = `Sending ${clip.name} (${size(clip.size)}) to “${target.title}”…`;
           working(sending, 0, 100);
-          await upload(target.id, asBlob(clip.bytes), { name, fileName: clip.name, at: clip.raidStart, signal: controller.signal,
+          await upload(target.id, asBlob(clip.bytes), { name, fileName: clip.name, at: clip.raidStart, own: clip.own,
+            signal: controller.signal,
             progress: (part) => working(sending, Math.round(part * 100), 100),
             checking: () => working('The server is checking the clip…') });
         } finally {
           controller = null;
         }
+        sentTo = target;
         return { done: `Sent ${clip.name} (${size(clip.size)}) to the raid page “${target.title}” as ${name}.`,
           next: joined(target, 'start') };
       }
@@ -304,6 +307,7 @@
         made = await startRaid.start(values, new Blob([clip.bytes], { type: 'application/zip' }), clip.name, {
           signal: controller.signal,
           at: clip.raidStart,
+          own: clip.own,
           creating: () => working('Creating the raid page…'),
           progress: (part) => working(sending, Math.round(part * 100), 100),
           checking: () => working('The server is checking the clip…')
@@ -312,8 +316,24 @@
         controller = null;
         form.hold(startRaid.pending());
       }
+      sentTo = made;
       return { done: `Started the raid page “${values.title}” and sent ${clip.name} (${size(clip.size)}) to it as ` +
         `${values.name}.`, next: links(made, 'start') };
+    },
+    // Another raider's log, sent as its own under their character's name to the page the raider's clip went to.
+    async deliverOther(clip, other, working) {
+      controller = new AbortController();
+      try {
+        const sending = `Sending ${other.character}'s log, ${clip.name} (${size(clip.size)}), to the raid page…`;
+        working(sending, 0, 100);
+        await upload(sentTo.id, asBlob(clip.bytes), { name: other.character, fileName: clip.name, at: clip.raidStart,
+          own: clip.own, signal: controller.signal,
+          progress: (part) => working(sending, Math.round(part * 100), 100),
+          checking: () => working(`The server is checking ${other.character}'s clip…`) });
+      } finally {
+        controller = null;
+      }
+      window.ForgeRaidsPage?.list();
     },
     abort() {
       controller?.abort();
@@ -371,10 +391,12 @@
         if (target) {
           say('Sending…');
           await upload(target.id, asBlob(entry.bytes), { name: values.name, fileName: entry.name, at: entry.raidStart,
+            own: entry.own ?? true,
             progress: (part) => say(`Sending… ${Math.round(part * 100)}%`), checking: () => say('Checking…') });
         }
         const made = target ? null : await startHanded.start(values, entry.bytes, entry.name, {
           at: entry.raidStart,
+          own: entry.own ?? true,
           creating: () => say('Creating the raid page…'),
           progress: (part) => say(`Sending… ${Math.round(part * 100)}%`),
           checking: () => say('Checking…')

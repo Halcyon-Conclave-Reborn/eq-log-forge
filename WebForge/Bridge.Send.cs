@@ -20,8 +20,14 @@ public static partial class Bridge
     private static List<ClipPart> sendBoxed = [];
     private static ClipPart? sendMain;
     private static string sendMainId = "";
+    private static DateTime sendStart;
     private static DateTime sendEnd;
     private static byte[]? sendZip;
+    // Other raiders' logs of the chosen raid, each clipped over its own session (SendOther), and whether it was written
+    // on this computer.
+    private static readonly Dictionary<string, (ClipPart Part, bool Own)> sendOthers = [];
+    // Whether the chosen character's log was written on this computer, worked out when it's clipped (SendClip).
+    private static bool sendMainOwn;
 
     // Adds the logs in one mounted file. named: from a folder, where only EverQuest's own file names count, as in the
     // Windows clipper's own search. The same log chosen twice (by folder-relative path) keeps the copy written last.
@@ -138,12 +144,14 @@ public static partial class Bridge
     {
         sendMain = null;
         sendChecked.Clear();
+        sendOthers.Clear();
         sendBoxed = [];
         var log = SendIdentified(id);
         var part = RaidClip.Collect(log.Source, Parse(start), Parse(end));
         if (part.Kept == 0)
             throw new InvalidDataException($"No combat or raid lines for {log.Source.Character} around that raid.");
-        (sendMain, sendMainId, sendEnd) = (part, id, Parse(end));
+        (sendMain, sendMainId, sendStart, sendEnd) = (part, id, Parse(start), Parse(end));
+        sendMainOwn = Own(log);
         return Send(Part(part));
     }
 
@@ -212,7 +220,7 @@ public static partial class Bridge
         var clip = RaidClip.Save(parts, folder);
         try { sendZip = File.ReadAllBytes(clip.Path); }
         finally { Directory.Delete(folder, true); }
-        return Send(new SendSaved(Path.GetFileName(clip.Path), sendZip.Length, [.. parts.Select(Part)]));
+        return Send(new SendSaved(Path.GetFileName(clip.Path), sendZip.Length, [.. parts.Select(Part)], sendMainOwn));
     }
 
     [JSExport]
@@ -221,6 +229,83 @@ public static partial class Bridge
         var bytes = sendZip ?? throw new InvalidOperationException("Save the zip first.");
         sendZip = null;
         return bytes;
+    }
+
+    // Another raider's log of the chosen raid, written on their own computer's clock: the session in it that lines up
+    // with the raid at a whole number of hours (RaidWindowMatch, as a raid page finds a raider's raid), clipped to go to a
+    // raid page as its own log. Or why it can't be one: it's the chosen character's, from another server, or has no raid
+    // that lines up. When it and the chosen character's log were both written on this computer they're on one clock, so
+    // it's another of the raider's characters: one named by EverQuest was checked as a boxed character already, so what
+    // that found stands (neither an other nor a left-out is returned); a renamed one, never boxed, can go as its own log
+    // only at the raid's own time.
+    [JSExport]
+    public static string SendOther(string id)
+    {
+        var main = sendMain ?? throw new InvalidOperationException("Pick the raid first.");
+        var log = SendIdentified(id);
+        sendOthers.Remove(id);
+        if (log.Source.Character.Equals(main.Source.Character, StringComparison.OrdinalIgnoreCase))
+            return Send(new SendOtherLog(null, Explain(log, BoxedVerdict.SameCharacter, null)));
+        if (!log.Source.Server.Equals(main.Source.Server, StringComparison.OrdinalIgnoreCase))
+            return Send(new SendOtherLog(null, Explain(log, BoxedVerdict.OtherServer, null)));
+        var own = Own(log);
+        var sameClock = own && sendMainOwn;
+        if (sameClock && !log.Renamed) return Send(new SendOtherLog(null, null));
+        WindowMatch? match;
+        ClipPart? part = null;
+        try
+        {
+            match = RaidWindowMatch.Find(SendSessions(id), sendStart, sendEnd, sameClock ? 0 : RaidWindowMatch.MaxHours);
+            if (match != null) part = RaidClip.Collect(log.Source, match.Session.Start, match.Session.End);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return Send(new SendOtherLog(null, new LeftOut(id, log.Source.Label, log.Source.Character, "unreadable",
+                $"It couldn't be read ({ex.Message.TrimEnd('.')}). Choose it again to try once more.")));
+        }
+        if (match == null || part is not { Kept: > 0 })
+        {
+            var raid = $"{Day(sendStart, sendStart)}, {At(sendStart, "HH:mm")} – {At(sendEnd, "HH:mm")}";
+            return Send(new SendOtherLog(null, new LeftOut(id, log.Source.Label, log.Source.Character, "nomatch", sameClock
+                ? $"{log.Source.Character}'s log was written on this computer, on {main.Source.Character}'s clock, and " +
+                  $"has nothing from this raid ({raid})."
+                : $"{log.Source.Character}'s log has no raid that lines up with this one ({raid} on " +
+                  $"{main.Source.Character}'s clock), even on a clock set to another time zone.")));
+        }
+        sendOthers[id] = (part, own);
+        var s = match.Session;
+        return Send(new SendOtherLog(new OtherRaider(id, log.Source.Label, log.Source.Character, log.Source.Server,
+            new(Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence), match.Hours,
+            match.Fit.ToString().ToLowerInvariant(), Part(part), own), null));
+    }
+
+    // Another raider's clip (SendOther) as its own zip, named as the clipper names one. The bytes come from SendZip.
+    [JSExport]
+    public static string SendSaveOther(string id)
+    {
+        if (!sendOthers.TryGetValue(id, out var other))
+            throw new InvalidOperationException("That log isn't ready to send any more. Pick the raid again.");
+        const string folder = "/out/send-other";
+        if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        var clip = RaidClip.Save([other.Part], folder);
+        try { sendZip = File.ReadAllBytes(clip.Path); }
+        finally { Directory.Delete(folder, true); }
+        return Send(new SendSaved(Path.GetFileName(clip.Path), sendZip.Length, [Part(other.Part)], other.Own));
+    }
+
+    // Whether EverQuest wrote the log on this computer (LogReader.WrittenHere). A log someone sent (downloaded, unzipped,
+    // or cut down since) wasn't, so a raid page isn't told this computer's time zone for it. Read while the log is read
+    // anyway (SendClip, SendOther), where the page mounts a fresh copy if EverQuest has written to it since.
+    private static bool Own(SendLog log)
+    {
+        try
+        {
+            return LogReader.WrittenHere(log.Source, log.Written);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static BoxedVerdict? Screened(SendLog log, ClipPart main) => log.Renamed ? BoxedVerdict.Renamed
@@ -273,7 +358,8 @@ public static partial class Bridge
         var text = verdict switch
         {
             BoxedVerdict.Renamed => $"Its file name doesn't say whose log it is, so it can't go in beside {main.Character}'s. " +
-                "If it's yours, pick it in step 2 to save it on its own. If someone else recorded it, they should send it.",
+                "If it's yours, pick it in step 2 to save it on its own. If someone sent it to you, add it on your guild's " +
+                "raid page instead: there you can say whose it is, and it's sent as their own log.",
             BoxedVerdict.SameCharacter => $"It's another log of {main.Character}. The zip holds one log per character: " +
                 "the one you picked in step 2.",
             BoxedVerdict.OtherServer => $"It was recorded on {log.Source.Server}, and this raid was on {main.Server}.",
@@ -302,9 +388,14 @@ public sealed record SendPart(string Character, string Server, string Label, str
     int Combat, string First, string Last);
 public sealed record SendScreened(string[] Check, LeftOut[] LeftOut);
 public sealed record SendBoxedLogs(SendPart[] Boxed, LeftOut[] LeftOut);
-public sealed record SendSaved(string Name, int Size, SendPart[] Parts);
+// Own: the (chosen character's) log was written on this computer, so its time zone is this computer's.
+public sealed record SendSaved(string Name, int Size, SendPart[] Parts, bool Own);
 // Hours: what to add to the log's clock to read the raid page's. Fit: whole, start, end or part (Forge.WindowFit).
 public sealed record SendMatched(RaidSession Session, int Hours, string Fit, int Overlap);
+// Another raider's log of the chosen raid. Hours: what to add to its clock to read the chosen character's.
+public sealed record OtherRaider(string Id, string Label, string Character, string Server, RaidSession Session, int Hours,
+    string Fit, SendPart Part, bool Own);
+public sealed record SendOtherLog(OtherRaider? Other, LeftOut? LeftOut);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(SendEntry[]))]
@@ -317,4 +408,5 @@ public sealed record SendMatched(RaidSession Session, int Hours, string Fit, int
 [JsonSerializable(typeof(SendBoxedLogs))]
 [JsonSerializable(typeof(SendSaved))]
 [JsonSerializable(typeof(SendMatched))]
+[JsonSerializable(typeof(SendOtherLog))]
 internal sealed partial class SendJson : JsonSerializerContext;

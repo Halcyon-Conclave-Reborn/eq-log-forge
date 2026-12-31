@@ -22,7 +22,7 @@
   "send": {
     "folder": "C:\\path\\to\\EverQuest",
     "raid": { "character": "Orlen", "day": "Dec 17", "time": "20:00", "boxed": ["Maelis"] },
-    "renamed": { "file": "C:\\path\\to\\renamed-raid.txt", "character": "Quillon", "server": "teek",
+    "renamed": { "file": "C:\\path\\to\\renamed-raid.txt", "character": "Quillon", "server": "teek", "day": "Dec 27",
       "peers": ["C:\\path\\to\\EverQuest\\Logs\\eqlog_Orlen_teek.txt", "C:\\path\\to\\eqlog_Durn_teek-selected.txt"] },
     "picker": [["eqlog_Brenna_teek.txt", "eqlog_Osric_teek.txt", "eqlog_Tamsin_teek.txt"], ["eqlog_Vaultkin_teek.txt"]],
     "live": { "log": "eqlog_Brenna_teek.txt", "day": "Jun 17", "time": "20:00" }

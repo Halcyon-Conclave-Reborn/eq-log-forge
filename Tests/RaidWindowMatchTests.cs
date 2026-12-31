@@ -40,6 +40,10 @@ public sealed class RaidWindowMatchTests
         var europe = RaidWindowMatch.Find([Raid(13, "01:59", "04:50")], Start, End);
         Assert.AreEqual(-6, europe?.Hours);
         Assert.AreEqual(WindowFit.Whole, europe!.Fit);
+        // A log known to be on the window's own clock lines up only as it is.
+        Assert.IsNull(RaidWindowMatch.Find([Raid(12, "17:05", "19:58")], Start, End, maxHours: 0));
+        Assert.AreEqual(0, RaidWindowMatch.Find([Raid(12, "17:05", "19:58"), Raid(12, "20:30", "22:40")], Start, End,
+            maxHours: 0)?.Hours);
     }
 
     [TestMethod]

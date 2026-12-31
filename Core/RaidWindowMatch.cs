@@ -36,18 +36,21 @@ public static class RaidWindowMatch
         return HourCost * Math.Min(size, ZoneHours) + FarHourCost * Math.Max(0, size - ZoneHours);
     }
 
-    public static WindowMatch? Find(IReadOnlyCollection<LogSession> sessions, DateTime start, DateTime end)
+    // maxHours: the furthest shift tried (0 for a log known to be on the window's own clock).
+    public static WindowMatch? Find(IReadOnlyCollection<LogSession> sessions, DateTime start, DateTime end,
+        int maxHours = MaxHours)
     {
         if (end < start) throw new ArgumentException("The raid ends before it starts.");
-        return Best(sessions.Where(s => s.LikelyRaid), start, end) ?? Best(sessions.Where(s => !s.LikelyRaid), start, end);
+        return Best(sessions.Where(s => s.LikelyRaid), start, end, maxHours)
+            ?? Best(sessions.Where(s => !s.LikelyRaid), start, end, maxHours);
     }
 
     // How one stretch of time (from, to on one clock) lines up with a window (start, end on another), by the rule above:
     // the closest whole-hour shift, or null when none overlaps enough. The raid server matches raid pages with it too.
-    public static WindowShift? Line(DateTime from, DateTime to, DateTime start, DateTime end)
+    public static WindowShift? Line(DateTime from, DateTime to, DateTime start, DateTime end, int maxHours = MaxHours)
     {
         WindowShift? best = null;
-        for (var hours = -MaxHours; hours <= MaxHours; hours++)
+        for (var hours = -maxHours; hours <= maxHours; hours++)
         {
             var (a, b) = (from.AddHours(hours), to.AddHours(hours));
             var overlap = (b < end ? b : end) - (a > start ? a : start);
@@ -69,13 +72,13 @@ public static class RaidWindowMatch
         return best;
     }
 
-    private static WindowMatch? Best(IEnumerable<LogSession> sessions, DateTime start, DateTime end)
+    private static WindowMatch? Best(IEnumerable<LogSession> sessions, DateTime start, DateTime end, int maxHours)
     {
         WindowMatch? best = null;
         var bestRank = (Cost: TimeSpan.MaxValue, Hours: int.MaxValue);
         foreach (var session in sessions)
         {
-            if (Line(session.Start, session.End, start, end) is not { } line) continue;
+            if (Line(session.Start, session.End, start, end, maxHours) is not { } line) continue;
             var rank = (line.Cost, Hours: Math.Abs(line.Hours));
             if (rank.CompareTo(bestRank) >= 0) continue;
             (best, bestRank) = (new(session, line.Hours, line.Fit, line.Overlap), rank);

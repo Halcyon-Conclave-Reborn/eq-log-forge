@@ -173,15 +173,18 @@
   // progress(part) gets 0..1 while the zip goes up, checking() once it's there. Aborting the signal stops it before the
   // server is told it's there. The ticket asks with this computer's time zone (the server works out the raid clock's from
   // the senders'), as it was when the clip's raid began if `at` gives that ('yyyy-MM-dd HH:mm:ss' on this computer's
-  // clock), so a raid sent after a daylight saving change still gets its own.
-  async function upload(raid, file, { name, fileName, at = null, progress = () => {}, checking = () => {}, signal = null }) {
+  // clock), so a raid sent after a daylight saving change still gets its own. A log someone else sent (own false: not
+  // written on this computer, send.js) was on their computer's clock, whose zone isn't known, so none is given for it.
+  async function upload(raid, file, { name, fileName, at = null, own = true, progress = () => {}, checking = () => {},
+    signal = null }) {
     if (file.size > MAX_BYTES) throw new Error('That clip is over 25 MB, more than a raid page takes.');
     const uploads = `raids/${encodeURIComponent(raid)}/uploads`;
     const local = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(at ?? '')
       ? new Date(Number(at.slice(0, 4)), Number(at.slice(5, 7)) - 1, Number(at.slice(8, 10)), Number(at.slice(11, 13)),
         Number(at.slice(14, 16)))
       : new Date();
-    const ticket = await api('POST', uploads, { name, fileName, size: file.size, utcOffset: -local.getTimezoneOffset() });
+    const ticket = await api('POST', uploads, { name, fileName, size: file.size,
+      utcOffset: own === false ? null : -local.getTimezoneOffset() });
     if (signal?.aborted) throw aborted();
     await put(ticket.url, file, progress, signal);
     if (signal?.aborted) throw aborted();

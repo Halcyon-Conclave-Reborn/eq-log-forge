@@ -142,4 +142,35 @@ public class LogReaderTests
         File.WriteAllText(path, "no stamps");
         Assert.IsNull(LogReader.Span(source));
     }
+
+    [TestMethod]
+    public void LastStampReadsOnlyTheTailOfAPlainLog()
+    {
+        var path = Path.Combine(folder, "eqlog_Ada_teek.txt");
+        var early = "[Mon Jan 05 23:59:59 2026] " + Hit + "\r\n";
+        var filler = string.Concat(Enumerable.Repeat(Stamp + Hit + "\r\n", 3000));
+        File.WriteAllText(path, early + filler + "[Mon Jan 05 12:00:09 2026] " + Hit + "\r\n[Mon Jan 05 12:00", Encoding.Latin1);
+        Assert.IsTrue(new FileInfo(path).Length > 65536);
+        Assert.AreEqual(Start.AddSeconds(9), LogReader.LastStamp(new LogSource(path, null, "Ada", "teek")));
+
+        File.WriteAllText(path, "no stamps");
+        Assert.IsNull(LogReader.LastStamp(new LogSource(path, null, "Ada", "teek")));
+        Assert.IsNull(LogReader.LastStamp(new LogSource(Path.Combine(folder, "raid.zip"), "eqlog_Ada_teek.txt", "Ada", "teek")));
+        Assert.IsNull(LogReader.LastStamp(new LogSource(Path.Combine(folder, "eqlog_Ada_teek.txt.gz"), null, "Ada", "teek")));
+    }
+
+    [TestMethod]
+    [DataRow(437, true)]
+    [DataRow(4 * 60_000 + 250, true)]
+    [DataRow(6 * 60_000 + 250, false)]
+    [DataRow(-563, false)]
+    [DataRow(0, false)]
+    [DataRow(2000, false)]
+    public void WrittenHereWhenLastWrittenJustAfterTheLastLine(int milliseconds, bool expected)
+    {
+        var path = Path.Combine(folder, "eqlog_Ada_teek.txt");
+        File.WriteAllText(path, Stamp + Hit + "\r\n[Mon Jan 05 12:00:09 2026] " + Hit + "\r\n");
+        var source = new LogSource(path, null, "Ada", "teek");
+        Assert.AreEqual(expected, LogReader.WrittenHere(source, Start.AddSeconds(9).AddMilliseconds(milliseconds)));
+    }
 }
