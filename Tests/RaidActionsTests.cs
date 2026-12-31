@@ -23,13 +23,20 @@ public sealed class RaidActionsTests
     private static UnionEvent Lands(int second, string target, string spell, string caster = "") =>
         Made(second, EventKind.Effect, caster, target, spell, 1);
 
-    private static Analysis Build(params UnionEvent[] events) =>
+    private static Analysis Build(params UnionEvent[] events) => Build([], events);
+
+    // own: what only a log's owner saw (Raid.OwnEffects), never in the master log.
+    private static Analysis Build(OwnEffect[] own, params UnionEvent[] events) =>
         new(new Raid("teek", "Aria", Start, Start.AddHours(2), [],
             new([new("Aria", 0, 9, ""), new("Borin", 0, 9, "")], [.. events.OrderBy(e => e.Time)]),
-            [new("Aria", Start, "You have entered The Grounds.", EventKind.Zone)]));
+            [new("Aria", Start, "You have entered The Grounds.", EventKind.Zone)]) { OwnEffects = [.. own.OrderBy(e => e.Time)] });
+
+    private static OwnEffect Own(int second, string character, string? spell, bool landed) =>
+        new(character, Start.AddSeconds(second), spell, landed ? 1 : 0, landed ? "You feel it." : "It wears off.");
 
     private static readonly SpellBook Book = new([
-        new("Brell's Stone Balm", 60, true), new("Shield Topple", 24, false), new("Venom Bite", 30, false)
+        new("Brell's Stone Balm", 60, true), new("Shield Topple", 24, false), new("Venom Bite", 30, false),
+        new("Spirit Ward", 30, true)
     ]);
 
     private static string[] Show(ActionFight fight, int[][] rows, params int[] names) =>
@@ -113,5 +120,63 @@ public sealed class RaidActionsTests
             Lands(1, "Borin", "Mystery Ward"),
             Line(40, "Aria", "You slash a gnoll for 100 points of damage.")), Book).Single();
         Assert.AreEqual(0, fight.Effects.Length);
+    }
+
+    [TestMethod]
+    public void AnOwnersWearOffEndsALandingAndTheirOwnLandingsCountButNeverAsMasterLogLines()
+    {
+        var fight = RaidActions.Build(Build([
+                // Borin's own log: Brell's Stone Balm wears off 20 seconds in; then a landing only he saw, which lasts.
+                Own(70, "Borin", "Brell's Stone Balm", false),
+                Own(80, "Borin", "Brell's Stone Balm", true),
+                // A wear-off at the same second as the next landing comes first: the new landing runs on.
+                Own(100, "Aria", "Venom Bite", false),
+                // Too many spells share the message: no spell, nothing to show.
+                Own(105, "Aria", null, true)
+            ],
+            Line(50, "Aria", "You slash a gnoll for 100 points of damage."),
+            Lands(50, "Borin", "Brell's Stone Balm", "Corvin"),
+            Line(51, "Borin", "Corvin begins casting Light of Life."),
+            Lands(90, "Aria", "Venom Bite"),
+            Lands(100, "Aria", "Venom Bite"),
+            Line(75, "Aria", "You slash a gnoll for 100 points of damage."),
+            Line(100, "Aria", "You slash a gnoll for 100 points of damage."),
+            Line(120, "Aria", "You slash a gnoll for 100 points of damage.")), Book).Single();
+        CollectionAssert.AreEqual(new[]
+        {
+            "0 Borin Brell's Stone Balm Corvin 20",
+            "30 Borin Brell's Stone Balm -1 71",
+            "40 Aria Venom Bite -1 50",
+            "50 Aria Venom Bite -1 71"
+        }, Show(fight, fight.Effects, 1, 2, 3));
+        CollectionAssert.AreEqual(new[] { "20 Borin Brell's Stone Balm", "50 Aria Venom Bite" }, Show(fight, fight.Fades, 1, 2));
+        // Spells begun are still exactly the master log's cast lines: owners' effects add none.
+        CollectionAssert.AreEqual(new[] { "1 Corvin Light of Life 0" }, Show(fight, fight.Uses, 1, 2));
+    }
+
+    [TestMethod]
+    public void AMessageSeveralSpellsShareMatchesEitherAndIsKnownByWhatTheyAgreeOn()
+    {
+        var fight = RaidActions.Build(Build([
+                // Aria's log: Venom Bite wears off; the landing could have been either spell, so it ends.
+                Own(70, "Aria", "Venom Bite", false)
+            ],
+            Line(50, "Aria", "You slash a gnoll for 100 points of damage."),
+            Lands(60, "Aria", "Venom Bite / Spirit Ward"),
+            // Both last 24 or 30 seconds and both harm: a debuff of unknown length.
+            Lands(65, "a gnoll", "Shield Topple / Venom Bite"),
+            Made(66, EventKind.Ability, "Borin", "", "Shield Topple / Venom Bite"),
+            Made(67, EventKind.Interrupt, "Borin", "", null),
+            Line(75, "Aria", "You slash a gnoll for 100 points of damage."),
+            Line(100, "Aria", "You slash a gnoll for 100 points of damage."),
+            Line(120, "Aria", "You slash a gnoll for 100 points of damage.")), Book).Single();
+        CollectionAssert.AreEqual(new[] { "10 Aria Venom Bite / Spirit Ward -1 20", "15 a gnoll Shield Topple / Venom Bite -1 -1" },
+            Show(fight, fight.Effects, 1, 2, 3));
+        var spells = fight.Spells.ToDictionary(s => fight.Names[s[0]], s => $"{fight.Names[s[1]]} {s[2]} {s[3]}");
+        // The same length, one a buff and one a debuff: 30 seconds, side unknown.
+        Assert.AreEqual("Venom Bite / Spirit Ward 30 -1", spells["Venom Bite / Spirit Ward"]);
+        Assert.AreEqual("Shield Topple / Venom Bite -1 0", spells["Shield Topple / Venom Bite"]);
+        CollectionAssert.AreEqual(new[] { "16 Borin Shield Topple / Venom Bite 1" }, Show(fight, fight.Uses, 1, 2));
+        CollectionAssert.AreEqual(new[] { "17 Borin -1" }, Show(fight, fight.Interrupts, 1, 2));
     }
 }

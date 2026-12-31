@@ -103,13 +103,19 @@
 
   // ---------- What a spell does (wwwroot/spells.js, the game's spell catalog) ----------
 
-  // A spell or ability's description as tooltip text, or '' when there's no catalog or it doesn't know the name.
+  // A spell or ability's description as tooltip text, or '' when there's no catalog or it doesn't know the name. "A / B"
+  // (a message several spells share) describes each of them.
   const described = new Map();
   function describe(name) {
     if (!name) return Promise.resolve('');
     if (!described.has(name)) {
       const ask = window.ForgeSpells?.describe;
-      described.set(name, ask ? Promise.resolve().then(() => ask(name)).then(spellText, () => '') : Promise.resolve(''));
+      const one = (n) => ask ? Promise.resolve().then(() => ask(n)).then(spellText, () => '') : Promise.resolve('');
+      const parts = name.split(' / ').map((n) => n.trim()).filter(Boolean);
+      described.set(name, parts.length < 2 ? one(name) : Promise.all(parts.map(one)).then((texts) => {
+        const told = parts.map((n, i) => texts[i] && `${n}:\n${texts[i]}`).filter(Boolean);
+        return told.length ? [`One of ${parts.length} spells with the same message.`, ...told].join('\n\n') : '';
+      }));
     }
     return described.get(name);
   }
