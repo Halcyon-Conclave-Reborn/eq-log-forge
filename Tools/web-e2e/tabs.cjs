@@ -3,6 +3,7 @@
 // - every tab opens on a click: it's the selected tab (role=tab), its panel alone is shown and the address says ?tab=;
 //   Home, the arrow keys and Enter move between the tabs; a tab no script fills yet says "coming soon", any other shows
 //   a view; the Deaths tab counts the pick's deaths (ForgeViews.segments.stats());
+// - checkDeathBadge: right after a fresh load, the Deaths tab's badge already counts what its list shows;
 // - each table lists the players and pets with the Summary's amounts (ForgeViews.segments.current()); clicking the top
 //   row opens that actor's breakdown under it, with the row's amount as its total and ?actor= in the address; Damage
 //   Taken by source lists rows that open onto who they hit, and by ability adds up to the same total as by player;
@@ -227,4 +228,26 @@ async function checkAddress(page, context, base, id, folder) {
   return { r, problems };
 }
 
-module.exports = { checkTabs, checkAddress };
+// Right after a fresh load, before anything is picked or the Deaths tab opened: the Deaths tab's badge must already count
+// the deaths its list shows (the whole raid's).
+async function checkDeathBadge(page) {
+  const problems = [];
+  await page.waitForFunction(() => window.ForgeViews?.segments?.ready?.() === true, null, { timeout: 120000 }).catch(() => {});
+  const badge = await page.evaluate(() => {
+    const node = document.querySelector('#tab-deaths .report-count');
+    return node && !node.hidden ? node.textContent : null;
+  });
+  await showView(page, 'deaths');
+  const listed = await page.waitForFunction(() => {
+    const text = document.querySelector('#deaths-view .dt-count')?.textContent;
+    if (text) return text.match(/([\d,]+)(?: deaths?)? in the pick/)?.[1] ?? null;
+    return document.querySelector('#deaths-view .dt-empty') ? '0' : false;
+  }, null, { timeout: 120000 }).then((h) => h.jsonValue(), () => null);
+  const r = { badge, listed };
+  if (listed === null) problems.push('the Deaths tab listed nothing after a fresh load');
+  else if (badge !== listed) problems.push(`after a fresh load the Deaths tab's badge says ${badge}, its list ${listed} deaths`);
+  await showView(page, 'summary');
+  return { r, problems };
+}
+
+module.exports = { checkTabs, checkAddress, checkDeathBadge };

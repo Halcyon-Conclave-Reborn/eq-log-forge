@@ -66,7 +66,7 @@ const sendConfig = config.send;
 const { clipper, unzip, raidLine } = require('./clipper.cjs');
 const { checkSegments } = require('./segments.cjs');
 const { checkEvents } = require('./events.cjs');
-const { checkTabs, checkAddress } = require('./tabs.cjs');
+const { checkTabs, checkAddress, checkDeathBadge } = require('./tabs.cjs');
 const { showView } = require('./views.cjs');
 const { checkDeaths } = require('./deaths.cjs');
 const { checkGraphs } = require('./graphs.cjs');
@@ -620,6 +620,10 @@ function native(reference, start, end, clips, folder) {
     await reader.waitForSelector('#uploads', { state: 'visible' });
     r.readerEditor = await reader.locator('#editor').isVisible();
     if (r.readerEditor) problem('a reader without the edit link sees the editor');
+    await reader.waitForSelector('#report', { state: 'visible', timeout: 120000 }).catch(() => {});
+    const badge = await checkDeathBadge(reader);
+    r.page.deathBadge = badge.r;
+    for (const p of badge.problems) problem(`raid.html, freshly loaded: ${p}`);
     await reader.close();
 
     // Rename through the editor.
