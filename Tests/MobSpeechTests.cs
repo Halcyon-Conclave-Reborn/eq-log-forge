@@ -161,7 +161,13 @@ public sealed class MobSpeechTests
         var text = Text(clip.Path);
         foreach (var line in Kept) StringAssert.Contains(text, line);
         Assert.IsFalse(text.Contains("secret", StringComparison.Ordinal), text);
-        Assert.IsFalse(text.Contains("quivers", StringComparison.Ordinal), text);
+        // The game's own spell message (Core/SpellMessages.cs): kept as a landing on each, never read as an emote.
+        StringAssert.Contains(text, "Vorak quivers as a bolt of energy surges through them.");
+        StringAssert.Contains(text, "Sorna quivers as a bolt of energy surges through them.");
+        var quivers = LogReader.Read(Raid("Aria"), Start, Start.AddMinutes(1), default).Events
+            .Where(e => e.Text.Contains("quivers", StringComparison.Ordinal)).ToList();
+        Assert.AreEqual(2, quivers.Count);
+        Assert.IsTrue(quivers.All(e => e.Kind == EventKind.Effect), string.Join(", ", quivers.Select(e => e.Kind)));
 
         var shared = LogReader.Discover([clip.Path]).Single();
         var again = RaidClip.Save([RaidClip.Filter(shared, shared.Entry!)], Path.Combine(folder, "again"));
