@@ -1,13 +1,15 @@
 // EQ Log Forge page: the Deaths tab, in the manner of a Warcraft Logs death recap. It lists the raid's deaths in the
-// fights and mobs picked in the segment picker (segments.js): when, how far into the fight, who, the killing blow and the
-// killer. A death opens onto what happened to them in its last 10, 20, 30 or 60 seconds, a second at a time with the
-// newest at the bottom: hits taken and avoided, heals and who cast them, their own casts and abilities, spells landing on
-// them, interrupts, taunts, being knocked out, mob speech and other raiders dying, with running totals of damage taken
-// and healing received. EQ logs don't record hit points, so it's what the logs saw and nothing more. Rows marked "own log"
-// are spells landing on them that only their own log had a message for, and spells wearing off them (only the target's
-// log says so): they're never in the master log, so they're here only when the raider who died sent their log, and other
-// raiders' deaths show none. Every fight's timelines come from the engine once (Core/DeathTimelines.cs through
-// Bridge.Deaths.cs, or a shared raid's deaths-N.json).
+// fights and mobs picked in the segment picker (segments.js): when, how far into the fight, who, the killing blow, the
+// killer, the last three hits (newest first, a repeated one counted: "Flame Nova, Crushing Waters ×2"), and the damage
+// taken and healing received over its last 10, 20, 30 or 60 seconds (the "Totals over" pick, which is also the open
+// death's window; blank for a death without totals). A death opens onto what happened to them in its last 10, 20, 30 or
+// 60 seconds, a second at a time with the newest at the bottom: hits taken and avoided, heals and who cast them, their
+// own casts and abilities, spells landing on them, interrupts, taunts, being knocked out, mob speech and other raiders
+// dying, with running totals of damage taken and healing received. EQ logs don't record hit points, so it's what the logs
+// saw and nothing more. Rows marked "own log" are spells landing on them that only their own log had a message for, and
+// spells wearing off them (only the target's log says so): they're never in the master log, so they're here only when
+// the raider who died sent their log, and other raiders' deaths show none. Every fight's timelines come from the engine
+// once (Core/DeathTimelines.cs through Bridge.Deaths.cs, or a shared raid's deaths-N.json).
 // A spell or ability name says what it does on hover when the spell catalog knows it (window.ForgeSpells, spells.js).
 //
 //   ForgeViews.deaths.show(call) / clear()
@@ -257,16 +259,25 @@
         onchange: (e) => { view.player = e.target.value; view.more = false; draw(); } },
       el('option', { value: '', selected: !view.player }, 'Everyone'),
       players.map((p) => el('option', { value: p, selected: view.player === p }, p)))),
+      el('label', {}, 'Totals over ', el('select', { class: 'dt-totals', 'aria-label': 'Damage taken and healing received over how many seconds before each death',
+        onchange: (e) => { view.window = +e.target.value; draw(); } },
+      WINDOWS.map((w) => el('option', { value: w, selected: view.window === w }, `the last ${w} s`)))),
       el('span', { class: 'dt-count' }, `${plural(shown.length, 'death')}${shown.length < list.length ? ` of ${count(list.length)}` : ''} in the pick`));
     const table = rows.length === 0 ? el('p', { class: 'dt-empty' }, list.length ? 'No death matches the filters.' : 'Nobody died in the pick.') :
       el('div', { class: 'dt-scroll' }, el('table', { class: 'dt-list' },
         el('thead', {}, el('tr', {},
           el('th', { scope: 'col' }, 'Time'), el('th', { scope: 'col', class: 'num' }, 'Into fight'),
           el('th', { scope: 'col' }, 'Name'), el('th', { scope: 'col' }, 'Killing blow'), el('th', { scope: 'col' }, 'Killed by'),
+          el('th', { scope: 'col', title: 'The last three hits before the death, newest first' }, 'Last hits'),
+          el('th', { scope: 'col', class: 'num', title: `All the damage taken in the last ${view.window} seconds before the death` },
+            'Damage taken', el('span', { class: 'dt-over' }, `last ${view.window} s`)),
+          el('th', { scope: 'col', class: 'num', title: `All the healing received in the last ${view.window} seconds before the death` },
+            'Healing received', el('span', { class: 'dt-over' }, `last ${view.window} s`)),
           el('th', { scope: 'col' }, 'Fight'))),
         el('tbody', {}, rows.slice(0, limit).map((d) => {
           const names = d.fight.names;
           const blow = d.blow;
+          const last3 = lastHits(d);
           return el('tr', { class: `dt-row${isSelected(d) ? ' on' : ''}${d.outside ? ' outside' : ''}`,
             'data-death': `${d.fight.number}/${d.index}`, 'aria-selected': isSelected(d) ? 'true' : 'false',
             onclick: () => { view.selected = { fight: d.fight.number, index: d.index }; draw(); } },
@@ -276,21 +287,50 @@
           el('td', { class: 'blow' }, blow ? [blow[4] >= 0 ? spell(names[blow[4]]) : 'A hit', ' ',
             el('span', { class: 'amount' }, `${count(blow[5])}${blow[6] % 2 ? ' ✦' : ''}`)] : el('span', { class: 'muted' }, 'Not seen in any log')),
           el('td', { class: 'killer', title: d.killer ?? null }, d.killer ?? '—'),
+          el('td', { class: 'hits', title: last3.hits.map((r) => `${r[0] ? `−${r[0]}s` : '0s'}  ${r[4] >= 0 ? names[r[4]] : 'A hit'} ` +
+            `${count(r[5])}${r[6] % 2 ? ' (critical)' : ''}${r[2] >= 0 ? ` from ${names[r[2]]}` : ''}`).join('\n') || null },
+          last3.groups.length ? last3.groups.map((g, i) => [i ? ', ' : '', g.named ? spell(g.label) : g.label, g.n > 1 ? ` ×${g.n}` : '']) :
+            el('span', { class: 'muted' }, 'None seen')),
+          total(d.death.taken, 'taken'),
+          total(d.death.healed, 'healed'),
           el('td', { class: 'fight', title: `Fight ${d.fight.number}${d.label ? `: ${d.label}` : ''}` },
             d.outside ? 'Outside the pick' : d.label ?? `Fight ${d.fight.number}`));
         }))));
     const more = rows.length > limit ? el('button', { type: 'button', class: 'more',
       onclick: () => { view.more = true; draw(); } }, `Show all ${count(rows.length)}`) : null;
-    root.replaceChildren(header(), filters, table, more, selected ? detail(selected) :
-      rows.length ? el('p', { class: 'hint dt-pick' }, 'Pick a death to see its last seconds.') : null);
+    root.replaceChildren(...[header(), filters, table, more, selected ? detail(selected) :
+      rows.length ? el('p', { class: 'hint dt-pick' }, 'Pick a death to see its last seconds.') : null].filter(Boolean));
     last = {
       old: false,
       first: view.first,
       player: view.player,
-      listed: shown.map((d) => ({ fight: d.fight.number, index: d.index, who: d.who, time: clock(d.at) })),
+      window: view.window,
+      listed: shown.map((d) => ({ fight: d.fight.number, index: d.index, who: d.who, time: clock(d.at), hits: lastHits(d).text,
+        taken: totalOf(d.death.taken), healed: totalOf(d.death.healed) })),
       selected: selected && { fight: selected.fight.number, index: selected.index, who: selected.who, window: view.window,
         rows: rowsIn(selected.death, view.window).map((r) => [...r]) }
     };
+  }
+
+  // The last three hits before a death, newest first, an ability hitting more than once counted once with how often.
+  function lastHits(d) {
+    const names = d.fight.names;
+    const hits = d.death.rows.filter((r) => r[1] === HIT).slice(-3).reverse();
+    const groups = [];
+    for (const r of hits) {
+      const label = r[4] >= 0 ? names[r[4]] : 'A hit';
+      const g = groups.find((x) => x.label === label);
+      if (g) g.n++;
+      else groups.push({ label, n: 1, named: r[4] >= 0 });
+    }
+    return { hits, groups, text: groups.map((g) => g.n > 1 ? `${g.label} ×${g.n}` : g.label).join(', ') };
+  }
+
+  // Damage taken or healing received over the list's window (null, a blank cell, for a death without totals).
+  const totalOf = (values) => Array.isArray(values) ? sum(values, view.window) : null;
+  function total(values, cls) {
+    const n = totalOf(values);
+    return el('td', { class: `num ${cls}`, 'data-total': n }, n === null ? '' : n ? count(n) : el('span', { class: 'muted' }, 'None'));
   }
 
   // ---------- One death ----------
