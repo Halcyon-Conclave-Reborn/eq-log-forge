@@ -3,15 +3,16 @@ using System.Text.RegularExpressions;
 namespace Forge;
 
 // Which speakers in one log's window are mobs, so their says, shouts and emotes can be kept as Speech. A player's /say,
-// /shout and /em look exactly like a mob's, so a line is kept only when its speaker is a name no player can have (several
-// words, a backtick, an apostrophe or a digit) that fought a raider, or a one-word name the window shows as a mob: it
-// targets it as an NPC, announces it "defeated by a group of hardy adventurers", shows it rending, mauling, goring or
-// stinging a raider, or shows it fighting raiders. Even then any sign of a player by that name anywhere in the log drops
-// it: in the raid or group, invited, targeted as a player, in /who, looting, rolling or winning loot, named as a pet's
-// leader or owner, in player-only chat or a tell either way, or healed by a player. A raider charmed by a mob fights the
-// raid like one, so their says could slip in from a log that never shows them as a player. Feed every line of the window
-// to See and every other line of the file to SeeElsewhere, call Finish, then pass this to EqParser.Parse for the lines
-// it found nothing in. Tells and chat channels are never kept, and a speaker naming a player is never kept.
+// /shout and /em look exactly like a mob's. A say or shout is kept from a name no player can have (several words, a
+// backtick, an apostrophe or a digit) when none of its words is a player's name ("Bob the Great" is Bob's crafted emote);
+// an emote from such a name only once it fought a raider. A one-word name must be shown as a mob by the window: it targets
+// it as an NPC, announces it "defeated by a group of hardy adventurers", shows it rending, mauling, goring or stinging a
+// raider, or shows it fighting raiders. Even then any sign of a player by that name anywhere in the log drops it: in the
+// raid or group, invited, targeted as a player, in /who, looting, rolling or winning loot, named as a pet's leader or
+// owner, in player-only chat or a tell either way, or healed by a player for at least RaidSide.MinHeal. A raider charmed
+// by a mob fights the raid like one, so their says could slip in from a log that never shows them as a player. Feed every
+// line of the window to See and every other line of the file to SeeElsewhere, call Finish, then pass this to
+// EqParser.Parse for the lines it found nothing in. Tells and chat channels are never kept.
 public sealed partial class MobSpeech
 {
     private const int MaxEmoteSpeakers = 2;
@@ -142,7 +143,8 @@ public sealed partial class MobSpeech
             if (subjects[rest] is not null) emotes[line] = subject;
     }
 
-    // A one-word name only with proof from the window and no sign of a player; a longer one if it fought a raider.
+    // A one-word name with proof from the window (fighting raiders counts) and no sign of a player; a longer one once it
+    // fought a raider. Emotes need this; says and shouts from longer names don't (SurelyMob).
     public bool IsMob(string name) => finished ? mobs.Contains(name) : throw new InvalidOperationException("Call Finish first.");
 
     // A line worth holding until Finish: a say or shout, or a sentence that may be an emote.
