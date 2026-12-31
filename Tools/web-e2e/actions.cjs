@@ -162,6 +162,8 @@ async function checkViews(page, folder) {
     const players = await root.locator('tr[data-actor]').count();
     const total = await rowSum(page, '[data-view="abilities"] tr[data-actor]', 'data-count');
     if (total !== want.uses) problems.push(`${label}: Abilities' players add up to ${total} uses, the data has ${want.uses}`);
+    // The chart draws on the next animation frame after the table.
+    if (want.uses) await root.locator('.ac-chart .ac-tick').first().waitFor({ state: 'attached', timeout: 10000 }).catch(() => {});
     const lanes = await root.locator('.ac-lane').count();
     if (want.uses && !lanes) problems.push(`${label}: Abilities draws no lanes`);
     const ticks = await root.locator('.ac-chart').first().locator('.ac-tick').count();
