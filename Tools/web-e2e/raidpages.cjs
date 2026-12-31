@@ -49,6 +49,9 @@
 // send the clip to the offered page, leave its master log as it was and make no page. Then the same from the merge
 // page (Save zip, Start a raid page with it), which must make no request off its own site, and raids.html's offer of
 // it, which must not load the engine, is offered the raid's pages (declined) and is forgotten once started.
+// On raids.html the empty-page form must start folded (under "No log yet?"), the "Start a raid page from my log" button
+// must show without scrolling with its steps hidden until it is pressed (and again after Close), and clicking a row of
+// the raid list must open its raid.
 // Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, events-*.png, graphs-*.png,
 // tab-*.png, meter-*.png, address-fresh.png, add-my-log/*.png, start-from-log/*.png.
 const { chromium } = require('playwright-core');
@@ -240,6 +243,9 @@ function native(reference, start, end, clips, folder) {
     const unlisted = index % 2 === 1;
     await page.goto(base + 'raids.html');
     await page.waitForFunction(() => !document.getElementById('list-status').textContent.startsWith('Loading'));
+    // The empty-page form is folded away under "No log yet?".
+    if (await page.locator('#create-form').isVisible()) problem('the empty-page form is not folded away');
+    await page.click('#create > summary');
     await page.fill('#title', `${c.name} (test)`);
     if (unlisted) await page.check('#unlisted');
     if (index === 0) {
@@ -987,7 +993,8 @@ function native(reference, start, end, clips, folder) {
           target: offered && await page.locator(`#${prefix}-match-link`).count()
             ? (await page.locator(`#${prefix}-match-link`).getAttribute('href')).replace(/^raid\.html#/, '') : null };
       };
-      const asked = (page) => page.waitForResponse((res) => res.url().endsWith('/raids/match'), { timeout: 120000 }).catch(() => null);
+      // Picking the raid clips it and checks every other log first (minutes for a big folder on a busy machine).
+      const asked = (page) => page.waitForResponse((res) => res.url().endsWith('/raids/match'), { timeout: 600000 }).catch(() => null);
 
       try {
         // 1. On raids.html: the folder dropped, the character and raid picked; the settings come from the clip.
@@ -1000,6 +1007,15 @@ function native(reference, start, end, clips, folder) {
         await wait(500);
         s.engineBeforeStart = engineLoaded(page, requests);
         if (s.engineBeforeStart) problem('raids.html loaded the engine before the raider started');
+        // The start card stays folded away until the raider starts; its button shows without scrolling.
+        s.atLoad = { card: await page.locator('#start').isVisible(),
+          button: await page.locator('#start-open').evaluate((b) => b.getBoundingClientRect().bottom <= innerHeight) };
+        if (s.atLoad.card) problem('the start card shows before the raider starts');
+        if (!s.atLoad.button) problem('Start a raid page from my log is out of sight');
+        await page.click('#start-open');
+        await page.waitForSelector('#send-folder', { state: 'visible', timeout: 30000 }).catch(() => problem('the button showed no steps'));
+        await page.click('#start-close');
+        if (await page.locator('#start').isVisible()) problem('Close left the start card open');
         await start(page);
         let answer = asked(page);
         await pickRaid(page);
@@ -1212,6 +1228,14 @@ function native(reference, start, end, clips, folder) {
   await page.waitForSelector('#raids:not([hidden])', { timeout: 30000 }).catch(() => problems.push('raids.html shows no list'));
   results.list = await page.locator('#raids tbody tr').evaluateAll((rows) => rows.map((row) => row.innerText.replace(/\s+/g, ' ').trim()));
   await page.screenshot({ path: path.join(out, 'raids.png'), fullPage: true });
+  // A click anywhere on a row opens its raid.
+  const firstRow = page.locator('#raids tbody tr').first();
+  const rowLink = await firstRow.getAttribute('data-href').catch(() => null);
+  if (rowLink) {
+    await firstRow.locator('td.logs').click();
+    await page.waitForURL((url) => url.href.endsWith(rowLink), { timeout: 30000 })
+      .catch(() => problems.push('clicking a row of the raid list did not open its raid'));
+  }
 
   // Time zones: every upload came from this machine's browser, so each merged raid's clock is this machine's time zone
   // at the raid (RaidTimeZone), and a reader in New York sees the list and a raid page in their own time.
