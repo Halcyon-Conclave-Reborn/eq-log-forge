@@ -160,12 +160,13 @@ public static partial class EqParser
         if (amount >= 1L << 48) return null;
         var tags = Field("tags");
 
-        Observation Emit(EventKind kind, string type, string text)
+        Observation Emit(EventKind kind, string type, string text, long? asked = null)
         {
             var signature = FormattableString.Invariant($"{kind}|{actor}|{target}|{type}|{amount}|{spell}").ToUpperInvariant();
             return new(time, line, kind, actor, target, amount, signature, tags.Length == 0 ? text : $"{text} ({tags})")
             {
                 Spell = spell.Length > 0 ? spell : null,
+                Asked = asked,
                 // Ticks and damage shields can keep crediting a dead player.
                 ActiveCombat = rule == Melee || rule == Direct || rule == Defense ||
                     rule == Heal && type == "heal" && match.Groups["actor"].Index == 0
@@ -205,10 +206,15 @@ public static partial class EqParser
         {
             var hot = Field("hot").Length != 0;
             if (!hot && Field("negative").Length != 0) return null;
-            var asked = Field("asked") is { Length: > 0 } ask ? $" ({ask})" : "";
+            var ask = Field("asked");
             var source = spell.Length == 0 ? "" : $" by {spell}";
+            // The game writes the number only when part of the heal was wasted, so it's more than the amount. A tick logged
+            // with a negative amount has an unknown overheal; the master log writes it without its minus, and a number not
+            // above the amount gives it away there.
+            var asked = ask.Length > 0 && Field("negative").Length == 0 ? long.Parse(ask, CultureInfo.InvariantCulture) : 0;
             return Emit(EventKind.Heal, hot ? "hot" : "heal",
-                $"{actor} healed {target}{(hot ? " over time" : "")} for {amount}{asked} hit points{source}.");
+                $"{actor} healed {target}{(hot ? " over time" : "")} for {amount}{(ask.Length > 0 ? $" ({ask})" : "")} hit points{source}.",
+                asked > amount ? asked : null);
         }
         if (rule == Defense)
         {

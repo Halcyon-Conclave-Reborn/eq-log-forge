@@ -13,6 +13,8 @@
 // or 'deaths'; call: the engine (the last one given is kept); key: an object that changes with the merge (the segment
 // data), so a new merge isn't answered from the old one's rows; seconds: the picked time for per-second rates (the whole
 // fights' otherwise); labels: { number: what the fight was }; death: { fight, index } opens that death's recap.
+// Healing shows each spell's overheal: what the heals could have healed beyond what they did, from the log's bracketed
+// number ("for 0 (4359) hit points"). A heal whose line has none has an unknown overheal and isn't counted in it.
 (function () {
   'use strict';
 
@@ -103,7 +105,8 @@
   };
 
   // Everyone's sums over the pick, from the fights' rows: by lower-case name, each actor's damage done by ability and by
-  // target, damage taken by source and ability, healing by spell; the pets' owners; the deaths that go with the pick.
+  // target, damage taken by source and ability, healing by spell (with its overheal); the pets' owners; the deaths that go
+  // with the pick. Kept is false for a raid page built before overheal was kept: its healing rows lack it.
   function sum(fights, pick) {
     const actors = new Map();
     const owners = new Map();
@@ -112,6 +115,7 @@
       name, dealt: new Map(), targets: new Map(), taken: new Map(), healing: new Map()
     }));
     let seconds = 0;
+    let kept = true;
     fights.forEach((fight, f) => {
       if (!fight) return;
       const mobs = pick[f].mobs;
@@ -129,10 +133,15 @@
         add(from, amount, hits, crits, max);
         add(entry(from.abilities, key, () => ({ kind, name, ...blank() })), amount, hits, crits, max);
       }
-      for (const [healer, kind, spell, amount, hits, crits, max] of fight.healing) {
+      for (const row of fight.healing) {
+        const [healer, kind, spell, amount, hits, crits, max, overheal = 0, known = 0] = row;
+        if (row.length < 9) kept = false;
         const name = spell < 0 ? null : names[spell];
-        add(entry(actor(names[healer]).healing, `${kind}|${name === null ? '' : lower(name)}`, () => ({ kind, name, ...blank() })),
-          amount, hits, crits, max);
+        const a = entry(actor(names[healer]).healing, `${kind}|${name === null ? '' : lower(name)}`,
+          () => ({ kind, name, ...blank(), overheal: 0, known: 0 }));
+        add(a, amount, hits, crits, max);
+        a.overheal += overheal;
+        a.known += known;
       }
       fight.deaths.forEach((d, index) => {
         if (d.mob >= 0 && mobs && !mobs.has(d.mob)) return;
@@ -140,10 +149,20 @@
           killer: d.killer >= 0 ? names[d.killer] : null, blow: d.blow, events: d.events });
       });
     });
-    return { actors, owners, deaths, seconds };
+    return { actors, owners, deaths, seconds, kept };
   }
 
   const total = (map) => { const a = blank(); for (const x of map.values()) add(a, x.amount, x.hits, x.crits, x.max); return a; };
+  // Heals' overheal: { overheal, known (the heals with a bracketed number), hits }.
+  const overheals = (list) => {
+    const o = { overheal: 0, known: 0, hits: 0 };
+    for (const x of list) {
+      o.overheal += x.overheal ?? 0;
+      o.known += x.known ?? 0;
+      o.hits += x.hits;
+    }
+    return o;
+  };
 
   async function gather(options) {
     const call = options.call ?? lastCall;
@@ -156,16 +175,17 @@
   }
 
   // Each actor's totals as the breakdown adds them up from its ability rows (for the end-to-end checks): damage done,
-  // damage taken and healing, by lower-case name, and the deaths of the pick.
+  // damage taken and healing (with its overheal and the heals that gave one), by lower-case name, and the deaths of the pick.
   async function sums(options) {
     const got = await gather(options);
     if (!got) return null;
     const out = {};
     for (const [key, a] of got.sums.actors) {
+      const o = overheals(a.healing.values());
       out[key] = { name: a.name, dealt: total(a.dealt).amount, taken: [...a.taken.values()].reduce((n, s) => n + total(s.abilities).amount, 0),
-        healing: total(a.healing).amount };
+        healing: total(a.healing).amount, overheal: o.overheal, known: o.known, heals: o.hits };
     }
-    return { actors: out, owners: Object.fromEntries(got.sums.owners),
+    return { actors: out, owners: Object.fromEntries(got.sums.owners), kept: got.sums.kept,
       deaths: got.sums.deaths.map((d) => ({ fight: d.fight.number, index: d.index, who: d.who })), seconds: got.sums.seconds };
   }
 
@@ -298,6 +318,26 @@
     ];
   }
 
+  // Overheal and its share of what the heals could have healed, after the share in the healing tables. A heal whose line
+  // has no bracketed number has an unknown overheal: it isn't counted, and the cell's tooltip says how many there were.
+  function overheal() {
+    const note = (r) => r.known === r.hits ? `Known for all ${plural(r.hits, 'heal')}.`
+      : `${count(r.hits - r.known)} of ${plural(r.hits, 'heal')} had no bracketed number in the log: their overheal is ` +
+        'unknown and not counted, so it may be higher.';
+    const cell = (r, text) => r.known ? el('span', { class: `bd-oh${r.known < r.hits ? ' partial' : ''}`, title: note(r) }, text)
+      : el('span', { class: 'bd-oh none', title: 'None of these heals had a bracketed number in the log, so their overheal is unknown.' }, '—');
+    return [
+      { key: 'overheal', label: 'Overheal', num: true, className: 'overheal',
+        title: 'What the heals could have healed beyond what they did: the log\'s bracketed number less the amount, as in ' +
+          '"for 0 (4359) hit points". Heals without the number have an unknown overheal and aren\'t counted.',
+        value: (r) => r.known ? r.overheal : -1, cell: (r) => cell(r, count(r.overheal)) },
+      { key: 'overhealShare', label: 'Overheal %', num: true, className: 'overheal-share',
+        title: 'Overheal\'s share of what the heals could have healed: overheal ÷ (amount + overheal)',
+        value: (r) => r.known ? r.overheal / Math.max(1, r.amount + r.overheal) : -1,
+        cell: (r) => cell(r, percent(r.overheal, r.amount + r.overheal)) }
+    ];
+  }
+
   const abilityName = (a, healing) => a.name ?? (a.kind === 1 ? 'Heals over time, no spell named' : 'Heals, no spell named');
   const kindTag = (a, healing) => el('span', { class: `bd-kind k${healing ? `h${a.kind}` : a.kind}` },
     healing ? HEALS[a.kind] : KINDS[a.kind]);
@@ -323,8 +363,18 @@
       ? { key: 'name', label: 'Target', className: 'name', value: (r) => r.label.toLowerCase(), cell: (r) => r.label }
       : { key: 'name', label: healing ? 'Spell' : 'Ability', className: 'name', value: (r) => r.label.toLowerCase(),
         cell: (r) => [el('span', { class: 'bd-label', title: r.label }, r.label), kindTag(r, healing)] };
+    const kept = state.got.sums.kept;
+    const columns = (whole) => {
+      const list = figures(state, whole, rate, healing ? 'Heals' : 'Hits');
+      if (healing && kept) list.splice(2, 0, ...overheal());
+      return [name, ...list];
+    };
+    if (healing && !kept) {
+      out.push(el('p', { class: 'notice bd-overheal-old' }, 'This raid page was built before overhealing was kept, so it ' +
+        'isn\'t shown. It appears once the raid is merged again, for example when someone adds a log.'));
+    }
     const mine = me ? list(me) : [];
-    out.push(mine.length ? table(state, metric, [name, ...figures(state, whole, rate, healing ? 'Heals' : 'Hits')], mine, { redraw })
+    out.push(mine.length ? table(state, metric, columns(whole), mine, { redraw })
       : el('p', { class: 'bd-empty' }, healing ? 'No healing in the pick.' : 'No damage done in the pick.'));
     const theirs = pets.map((pet) => ({ pet, rows: list(pet) })).filter((p) => p.rows.length);
     if (theirs.length && mode === 'ability') {
@@ -335,8 +385,7 @@
         out.push(el('div', { class: 'bd-pet', 'data-pet': pet.name },
           el('span', { class: 'bd-pet-name' }, shown(pet.name)), el('span', { class: 'bd-pet-of' }, `Pet of ${shown(state.actor)}`),
           el('span', { class: 'bd-pet-sum' }, `${count(sum)} · ${count(sum / state.seconds)} ${rate}`)),
-        table(state, `${metric}/pet/${lower(pet.name)}`, [name, ...figures(state, sum, rate, healing ? 'Heals' : 'Hits')],
-          list.map((r) => ({ ...r, className: 'pet' })), { redraw }));
+        table(state, `${metric}/pet/${lower(pet.name)}`, columns(sum), list.map((r) => ({ ...r, className: 'pet' })), { redraw }));
       }
     }
     return out;
@@ -467,11 +516,13 @@
   const close = () => { if (dialog?.open) dialog.close(); };
 
   // Everyone's sums over the pick as the breakdown keeps them (meters.js): { actors: Map(lower-case name -> { name,
-  // dealt, targets, taken: Map(source -> { abilities }), healing }), owners, deaths, seconds }, or null for a raid
-  // page built before breakdowns.
+  // dealt, targets, taken: Map(source -> { abilities }), healing: Map(spell -> { amount, hits, overheal, known, ... }) }),
+  // owners, deaths, seconds, kept }, or null for a raid page built before breakdowns.
   const totals = async (options) => (await gather(options))?.sums ?? null;
   // Stops a container's breakdown that is still loading.
   const forget = (container) => { bump(container); };
 
-  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { breakdown: { show, open, close, sums, totals, forget } });
+  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, {
+    breakdown: { show, open, close, sums, totals, forget, overheals }
+  });
 })();

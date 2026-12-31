@@ -1634,3 +1634,23 @@ button.ac-same.add { border-color: rgba(232, 184, 90, 0.55); color: var(--gold-2
 .ac-table tr.ac-cmp-all td { background: rgba(255, 255, 255, 0.025); border-bottom: 1px solid var(--line); }
 .ac-table td.some { color: var(--gold-2); }
 .ac-table tr.some td.name { font-style: italic; }
+
+/* overheal: the Healing meter's Overheal and Overheal % columns (meters.js) and the breakdown's (breakdown.js). A dotted
+   figure leaves out heals whose overheal is unknown. */
+.meter-table td.overheal, .meter-table td.overhealShare, .bd-table td.overheal, .bd-table td.overheal-share { color: #a9c8c3; }
+.meter-late { color: var(--muted); }
+.meter-table .partial, .bd-oh.partial { text-decoration: underline dotted rgba(213, 220, 234, 0.45); text-underline-offset: 3px; cursor: help; }
+.bd-oh.none { color: var(--muted); }
+.bd .notice.bd-overheal-old { margin: 0 0 10px; }
+
+/* The overheal columns make the healing breakdown wider: below the width where it fits, long spell names wrap
+   (and the amount bar gives up its fixed share) rather than pushing the meter into a sideways scroll. */
+@media (max-width: 1199px) {
+  .bd-table[data-id^="healing"] td.name { white-space: normal; }
+  .bd-table[data-id^="healing"] td.name .bd-kind { white-space: nowrap; }
+  .bd-table[data-id^="healing"] td.amount { width: auto; }
+}
+
+@media (max-width: 700px) {
+  .meter-table th.overheal, .meter-table td.overheal { display: none; }
+}

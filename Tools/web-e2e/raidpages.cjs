@@ -25,6 +25,8 @@
 // - each part is read in its tab of the report; every tab opens, the Damage Done, Healing and Damage Taken tables match
 //   the Summary, Back/Forward step through tabs and open rows, a copied address (tab, open row, pick) opens the same in
 //   a fresh page, the old raid.html#<id> still opens the report, and only another raid's address reloads (tabs.cjs);
+//   Healing's Overheal and Overheal % are the stored breakdowns' and the master log's, and a raid page built before
+//   overheal was kept (or before breakdowns) shows "—" and says why (overheal.cjs);
 // - re-filtered clips must hold no chat; a broken upload must be turned away and can be removed with the edit link;
 //   unlisted raids stay off the list;
 // - starting a raid takes the guild code (Server/local.settings.json's hash is of CODE); a wrong one is refused;
@@ -53,7 +55,7 @@
 // must show without scrolling with its steps hidden until it is pressed (and again after Close), and clicking a row of
 // the raid list must open its raid.
 // Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, events-*.png, graphs-*.png,
-// tab-*.png, meter-*.png, address-fresh.png, add-my-log/*.png, start-from-log/*.png.
+// tab-*.png, meter-*.png, overheal-*.png, address-fresh.png, add-my-log/*.png, start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -72,6 +74,7 @@ const { checkEvents } = require('./events.cjs');
 const { checkTabs, checkAddress, checkDeathBadge } = require('./tabs.cjs');
 const { showView } = require('./views.cjs');
 const { checkDeaths } = require('./deaths.cjs');
+const { checkOverheal, checkOldOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
 const actions = require('./actions.cjs');
 const root = path.join(__dirname, '..', '..');
@@ -577,6 +580,14 @@ function native(reference, start, end, clips, folder) {
     const address = await checkAddress(page, context, base, id, folder);
     r.page.address = address.r;
     for (const p of address.problems) problem(`raid.html's address: ${p}`);
+    // Overheal from the stored breakdowns, against the stored master log; then as a raid page built before it was kept,
+    // or before breakdowns, shows it (overheal.cjs).
+    const overheal = await checkOverheal(page, folder, master);
+    r.page.overheal = overheal.r;
+    for (const p of overheal.problems) problem(`raid.html's overheal: ${p}`);
+    const oldOverheal = await checkOldOverheal(browser, `${base}raid.html#${id}`, stored, folder);
+    r.page.oldOverheal = oldOverheal.r;
+    for (const p of oldOverheal.problems) problem(`raid.html's old overheal: ${p}`);
 
     // The Deaths tab from the stored deaths-N.json, against the stored master log (deaths.cjs).
     if (master) {
