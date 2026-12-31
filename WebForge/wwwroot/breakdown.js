@@ -171,10 +171,18 @@
 
   // ---------- The view ----------
 
-  let token = 0;
+  // Each container's latest show: an older answer for the same container is dropped (the dialog and the report's inline
+  // breakdowns each have their own).
+  const tokens = new WeakMap();
+  const bump = (container) => {
+    const mine = (tokens.get(container) ?? 0) + 1;
+    tokens.set(container, mine);
+    return mine;
+  };
 
   async function show(container, options = {}) {
-    const mine = ++token;
+    const mine = bump(container);
+    const stale = () => tokens.get(container) !== mine;
     const state = { ...options, tab: options.tab === 'damage' ? 'dealt' : options.tab ?? 'dealt', modes: {}, open: new Set(), more: {} };
     if (options.death) state.open.add(`${options.death.fight}/${options.death.index}`);
     container.classList.add('bd');
@@ -183,11 +191,11 @@
     try {
       got = await gather(options);
     } catch (error) {
-      if (mine !== token) return;
+      if (stale()) return;
       container.replaceChildren(el('p', { class: 'notice error' }, `The breakdown couldn't be loaded: ${error.message || error}`));
       return;
     }
-    if (mine !== token) return;
+    if (stale()) return;
     if (!got) {
       container.replaceChildren(el('p', { class: 'notice' }, 'This raid page was built before player breakdowns. They ' +
         'appear here once the raid is merged again, for example when someone adds a log.'));
@@ -438,7 +446,7 @@
         el('span', { class: 'bd-dialog-title' }, 'Breakdown'),
         el('button', { type: 'button', class: 'close', onclick: () => dialog.close() }, 'Close')), body);
       dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
-      dialog.addEventListener('close', () => { token++; });
+      dialog.addEventListener('close', () => { bump(body); });
       document.body.append(dialog);
     }
     const body = dialog.querySelector('.bd-dialog-body');
@@ -448,5 +456,12 @@
 
   const close = () => { if (dialog?.open) dialog.close(); };
 
-  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { breakdown: { show, open, close, sums } });
+  // Everyone's sums over the pick as the breakdown keeps them (meters.js): { actors: Map(lower-case name -> { name,
+  // dealt, targets, taken: Map(source -> { abilities }), healing }), owners, deaths, seconds }, or null for a raid
+  // page built before breakdowns.
+  const totals = async (options) => (await gather(options))?.sums ?? null;
+  // Stops a container's breakdown that is still loading.
+  const forget = (container) => { bump(container); };
+
+  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { breakdown: { show, open, close, sums, totals, forget } });
 })();

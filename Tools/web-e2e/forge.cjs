@@ -14,7 +14,9 @@
 // in the same order, killed: null for "Not killed"); clicking the first must pick its fight on the timeline and in Fights
 // (encounters.png), and the copied summary note must name each expected kill. The segment picker's sums must add up
 // (segments.cjs; segments.png, segments-kills.png), and so must every pick's player breakdowns, which must also match each
-// fight's detail in Fights (breakdown.cjs; breakdown-*.png).
+// fight's detail in Fights (breakdown.cjs; breakdown-*.png). Each view is read in its tab of the report, every tab must
+// open, the Damage Done, Healing and Damage Taken tables must match the Summary, and Back/Forward must step through the
+// tabs and open rows (tabs.cjs; tab-*.png, meter-*.png). Choosing a boss must also pick its fights in the fight picker.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -22,6 +24,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { checkSegments } = require('./segments.cjs');
+const { checkTabs } = require('./tabs.cjs');
+const { showView } = require('./views.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -161,8 +165,9 @@ function native(c, start, end, folder) {
 
     t = Date.now();
     await page.click('#build');
-    await page.waitForSelector('#step-result', { state: 'visible', timeout: 600000 });
+    await page.waitForSelector('#report', { state: 'visible', timeout: 600000 });
     await idle();
+    await showView(page, 'logs');
     r.mergeSeconds = (Date.now() - t) / 1000;
     r.cards = await page.locator('#cards .metric').evaluateAll((cards) => cards.map((card) => card.innerText.replace(/\s+/g, ' ')));
     r.clocks = await page.locator('#clocks tbody tr').evaluateAll((rows) => rows.map((row) => row.innerText.replace(/\s+/g, ' ').trim()));
@@ -211,7 +216,7 @@ function native(c, start, end, folder) {
       }, from);
       problems.push(`${c.name}: dragging across the timeline picked ${JSON.stringify(r.timelinePick)}; the drag began on ${under}`);
     }
-    // Fights follows a range picked on the timeline.
+    // Fights (in the same tab) follows a range picked on the timeline.
     r.fightsFollowPick = await page.locator(`#fights .fight-detail[data-start="${r.timelinePick.start}"][data-end="${r.timelinePick.end}"]`)
       .waitFor({ timeout: 120000 }).then(() => true, () => false);
     if (!r.fightsFollowPick) problems.push(`${c.name}: Fights didn't show the range picked on the timeline`);
@@ -228,6 +233,7 @@ function native(c, start, end, folder) {
     await page.screenshot({ path: path.join(folder, 'timeline.png'), clip: shot });
     await page.mouse.move(0, 0);
     // The Loot view draws itself after the merge; it must not show an error.
+    await showView(page, 'loot');
     await page.waitForFunction(() => {
       const intro = document.getElementById('loot-intro');
       return intro && intro.textContent !== 'Reading the loot…' || document.querySelector('#loot .notice.error');
@@ -242,6 +248,7 @@ function native(c, start, end, folder) {
     for (const [label, value] of Object.entries(c.loot ?? {})) {
       if (r.loot.cards[label] !== value) problems.push(`${c.name}: Loot view shows ${label} ${r.loot.cards[label] ?? 'nothing'}, expected ${value}`);
     }
+    await showView(page, 'logs');
     await page.screenshot({ path: path.join(folder, 'result.png'), fullPage: true });
 
     // Fights: listed after the merge, and choosing the one with the most combat shows its damage by actor.
@@ -271,6 +278,7 @@ function native(c, start, end, folder) {
     // Clicking a chest in the Loot view picks its stretch, and the timeline and Fights follow (loot.png).
     const chest = page.locator('#loot .loot-group').first();
     if (await chest.count()) {
+      await showView(page, 'loot');
       const range = await chest.evaluate((g) => ({ start: g.dataset.start, end: g.dataset.end }));
       const sent = page.evaluate(() => new Promise((resolve) =>
         document.addEventListener('forge:select-range', (e) => resolve(e.detail), { once: true })));
@@ -283,17 +291,20 @@ function native(c, start, end, folder) {
       r.timelineFollowsLoot = await page.waitForFunction((s) => document.querySelector('#timeline .tl-selected')?.textContent.includes(s),
         span, { timeout: 10000 }).then(() => true, () => false);
       if (!r.timelineFollowsLoot) problems.push(`${c.name}: the timeline didn't mark the chest's stretch ${span}`);
+      await showView(page, 'logs');
       r.fightsFollowLoot = await page.locator(`#fights .fight-detail[data-start="${range.start}"][data-end="${range.end}"]`)
         .waitFor({ timeout: 120000 }).then(() => true, () => false);
       if (!r.fightsFollowLoot) problems.push(`${c.name}: Fights didn't show the chest's stretch`);
       if (!await chest.evaluate((g) => g.classList.contains('picked'))) problems.push(`${c.name}: the clicked chest isn't marked`);
       const rolls = chest.locator('details.rolls').first();
       if (await rolls.count()) await rolls.evaluate((d) => { d.open = true; });
+      await showView(page, 'loot');
       await page.locator('#loot').screenshot({ path: path.join(folder, 'loot.png') });
     }
 
     // Encounters: the bosses the raid fought must match the case's "encounters", and choosing one picks its fight on the
     // timeline and in Fights (encounters.png).
+    await showView(page, 'summary');
     await page.waitForSelector('#encounters .enc-row, #encounters .notice', { timeout: 120000 }).catch(() => {});
     r.encounters = await page.locator('#encounters .enc-row').evaluateAll((rows) => rows.map((row) => ({
       name: row.dataset.name, zone: row.dataset.zone, raid: row.dataset.raid, attempts: Number(row.dataset.attempts),
@@ -316,10 +327,19 @@ function native(c, start, end, folder) {
       r.timelineFollowsEncounter = await page.waitForFunction((s) => document.querySelector('#timeline .tl-selected')?.textContent.includes(s),
         span, { timeout: 10000 }).then(() => true, () => false);
       if (!r.timelineFollowsEncounter) problems.push(`${c.name}: the timeline didn't mark the boss's fight ${span}`);
+      // ...and the fight picker picks the fights it touches.
+      r.pickFollowsEncounter = await page.evaluate(({ start, end }) => {
+        const segments = window.ForgeViews.segments;
+        const want = segments.data().fights.filter((f) => f.start <= end && f.end >= start).map((f) => f.number);
+        return segments.current().fights.join() === want.join();
+      }, range);
+      if (!r.pickFollowsEncounter) problems.push(`${c.name}: the fight picker didn't pick the boss's fights`);
+      await showView(page, 'logs');
       r.fightsFollowEncounter = await page.locator(`#fights .fight-detail[data-start="${range.start}"][data-end="${range.end}"]`)
         .waitFor({ timeout: 120000 }).then(() => true, () => false);
       if (!r.fightsFollowEncounter) problems.push(`${c.name}: Fights didn't show the boss's fight`);
       if (!await boss.evaluate((b) => b.classList.contains('picked'))) problems.push(`${c.name}: the clicked boss isn't marked`);
+      await showView(page, 'summary');
       await page.locator('#encounters').screenshot({ path: path.join(folder, 'encounters.png') });
     }
 
@@ -327,6 +347,11 @@ function native(c, start, end, folder) {
     r.segments = segments.r;
     problems.push(...segments.problems.map((p) => `${c.name}: segments: ${p}`));
 
+    const tabs = await checkTabs(page, folder);
+    r.tabs = tabs.r;
+    problems.push(...tabs.problems.map((p) => `${c.name}: tabs: ${p}`));
+
+    await showView(page, 'logs');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
     const saved = path.join(folder, download.suggestedFilename());
     await download.saveAs(saved);

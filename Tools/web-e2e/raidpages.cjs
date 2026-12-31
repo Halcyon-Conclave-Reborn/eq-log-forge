@@ -19,6 +19,9 @@
 //   one (its kill, else its last pull) and Fights shows it without an error; the segment picker's sums must add up from
 //   the stored segments.json, everything picked to the whole raid's (segments.cjs), and every pick's player breakdowns,
 //   from the stored breakdown-N.json (which must equal the engine's), to the picker's rows (breakdown.cjs);
+// - each part is read in its tab of the report; every tab opens, the Damage Done, Healing and Damage Taken tables match
+//   the Summary, Back/Forward step through tabs and open rows, a copied address (tab, open row, pick) opens the same in
+//   a fresh page, the old raid.html#<id> still opens the report, and only another raid's address reloads (tabs.cjs);
 // - re-filtered clips must hold no chat; a broken upload must be turned away and can be removed with the edit link;
 //   unlisted raids stay off the list;
 // - starting a raid takes the guild code (Server/local.settings.json's hash is of CODE); a wrong one is refused;
@@ -43,7 +46,8 @@
 // send the clip to the offered page, leave its master log as it was and make no page. Then the same from the merge
 // page (Save zip, Start a raid page with it), which must make no request off its own site, and raids.html's offer of
 // it, which must not load the engine, is offered the raid's pages (declined) and is forgotten once started.
-// Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, add-my-log/*.png, start-from-log/*.png.
+// Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, tab-*.png, meter-*.png,
+// address-fresh.png, add-my-log/*.png, start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -58,6 +62,8 @@ const { cases } = config.webForge;
 const sendConfig = config.send;
 const { clipper, unzip, raidLine } = require('./clipper.cjs');
 const { checkSegments } = require('./segments.cjs');
+const { checkTabs, checkAddress } = require('./tabs.cjs');
+const { showView } = require('./views.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
@@ -285,7 +291,7 @@ function native(reference, start, end, clips, folder) {
       document.getElementById('raid-status').classList.contains('error'), null, { timeout: 900000 });
     r.status = await page.locator('#raid-status').innerText();
     if (!r.status.startsWith('Merged')) { problem(`the merge failed: ${r.status}`); results[c.name] = r; await context.close(); continue; }
-    await page.waitForSelector('#step-result', { state: 'visible', timeout: 60000 });
+    await page.waitForSelector('#report', { state: 'visible', timeout: 60000 });
     r.mergeSeconds = (Date.now() - t) / 1000;
     const raid = await api('GET', `raids/${id}`);
     r.uploads = raid.uploads.map((u) => `${u.name}: ${u.state} ${u.characters.join('+')} ${u.lines} lines${u.message ? ` (${u.message})` : ''}`);
@@ -411,7 +417,8 @@ function native(reference, start, end, clips, folder) {
     r.loot = { groups: engine.loot.groups.length, players: engine.lootSettings[0].players.length,
       holders: engine.holders.map((h) => h.holders.length) };
 
-    // The page itself: timeline rows, fights, loot, no "What differed?", the download link.
+    // The page itself, each part in its tab: timeline rows, fights, loot, no "What differed?", the download link.
+    await showView(page, 'logs');
     await page.waitForSelector('#timeline .tl-row', { timeout: 60000 });
     r.page = {
       cards: await page.locator('#cards .metric').evaluateAll((cards) => cards.map((card) => card.innerText.replace(/\s+/g, ' '))),
@@ -433,6 +440,7 @@ function native(reference, start, end, clips, folder) {
       r.page.inspectButtons = await page.locator('#fights .inspect:visible').count();
       if (r.page.inspectButtons) problem('raid.html offers "What differed?"');
     }
+    await showView(page, 'loot');
     await page.waitForFunction(() => {
       const intro = document.getElementById('loot-intro');
       return intro && intro.textContent !== 'Reading the loot…' || document.querySelector('#loot .notice.error');
@@ -444,6 +452,7 @@ function native(reference, start, end, clips, folder) {
       if (r.page.loot[label] !== value) problem(`raid.html's Loot shows ${label} ${r.page.loot[label] ?? 'nothing'}, expected ${value}`);
     }
     // Encounters: one row per boss the engine found, and no suggested name (the page has its own title).
+    await showView(page, 'summary');
     await page.waitForSelector('#encounters .enc-row, #encounters .notice', { timeout: 60000 }).catch(() => {});
     r.page.encounters = await page.locator('#encounters .enc-row').evaluateAll((rows) => rows.map((row) =>
       [row.dataset.name, row.dataset.start, row.dataset.end, row.dataset.killed || null]));
@@ -464,6 +473,7 @@ function native(reference, start, end, clips, folder) {
     r.page.encounterPicks = [];
     for (const e of engine.encounters.encounters) {
       if (storedFights.filter((f) => f.start <= e.end && f.end >= e.start).length < 2) continue;
+      await showView(page, 'summary');
       const sent = page.evaluate(() => new Promise((resolve) =>
         document.addEventListener('forge:select-range', (ev) => resolve(ev.detail), { once: true })));
       await page.locator(`#encounters .enc-row[data-start="${e.start}"][data-end="${e.end}"]`).first().click();
@@ -472,6 +482,7 @@ function native(reference, start, end, clips, folder) {
       const fight = pick && storedFights.find((f) => f.start === pick.start && f.end === pick.end);
       if (!fight) { problem(`clicking ${e.name} on raid.html picked ${JSON.stringify(pick)}, not a stored fight`); continue; }
       if (e.killed && !(fight.start <= e.killed && e.killed <= fight.end)) problem(`clicking ${e.name} picked fight ${fight.number}, not its kill`);
+      await showView(page, 'logs');
       const shown = await page.locator(`#fights .fight-detail[data-start="${fight.start}"][data-end="${fight.end}"]`)
         .waitFor({ timeout: 60000 }).then(() => true, () => false);
       if (!shown) problem(`clicking ${e.name} on raid.html didn't show fight ${fight.number} in Fights`);
@@ -486,6 +497,13 @@ function native(reference, start, end, clips, folder) {
     const segments = await checkSegments(page, folder);
     r.page.segments = segments.r;
     for (const p of segments.problems) problem(`raid.html's segments: ${p}`);
+    // The tabs, the tables, Back/Forward, and the address in a fresh page.
+    const tabs = await checkTabs(page, folder);
+    r.page.tabs = tabs.r;
+    for (const p of tabs.problems) problem(`raid.html's tabs: ${p}`);
+    const address = await checkAddress(page, context, base, id, folder);
+    r.page.address = address.r;
+    for (const p of address.problems) problem(`raid.html's address: ${p}`);
     if (r.page.download !== stored + manifest.fileName) problem(`the download link is ${r.page.download}`);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(folder, 'raid.png'), fullPage: true });

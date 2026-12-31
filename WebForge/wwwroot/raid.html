@@ -14,12 +14,14 @@
   <link rel="stylesheet" href="style.css">
   <script src="raid-config.js" defer></script>
   <script src="raid-common.js" defer></script>
+  <script src="tabs.js" defer></script>
   <script src="timeline.js" defer></script>
   <script src="encounters.js" defer></script>
   <script src="fights.js" defer></script>
   <script src="loot.js" defer></script>
   <script src="segments.js" defer></script>
   <script src="breakdown.js" defer></script>
+  <script src="meters.js" defer></script>
   <script src="send.js" defer></script>
   <script src="raid.js" defer></script>
   <script src="raid-send.js" defer></script>
@@ -116,7 +118,11 @@
       <p id="edit-error" class="notice error" role="alert" hidden></p>
     </section>
 
-    <section class="card" id="step-result" hidden>
+    <div id="report" class="report" hidden></div>
+    <section class="seg" id="segments" hidden></section>
+    <section class="card seg-view" id="summary-view" data-view="summary" hidden></section>
+
+    <section class="card" id="step-result" data-view="logs" hidden>
       <h2>Master log</h2>
       <div id="cards" class="cards"></div>
       <p id="result-status" class="hint"></p>
@@ -152,14 +158,18 @@
         <summary>Summary text</summary>
         <textarea id="summary-text" readonly rows="7"></textarea>
       </details>
-      <p class="hint">Encounters below lists the bosses the raid fought; choose one to see its kill, or its last pull, in Fights. Fights can show the
+      <p class="hint">Encounters, in the Summary tab, lists the bosses the raid fought; choose one to pick its fights at the top. Fights can show the
         whole raid or one fight at a time. To look at any other stretch, or to compare a row's exact events, open the
         master log in EQLogParser, or merge the clips on <a href="index.html">the merge page</a>.</p>
     </section>
 
-    <section class="card encounters" id="encounters" hidden></section>
-    <section class="card fights" id="fights" hidden></section>
-    <section class="card loot" id="loot" hidden></section>
+    <section class="card encounters" id="encounters" data-view="summary" hidden></section>
+    <section class="card fights" id="fights" data-view="logs" hidden></section>
+    <section class="card seg-view" id="compare-view" data-view="logs" hidden></section>
+    <section class="card loot" id="loot" data-view="loot" hidden></section>
+    <section class="card meter" id="damageDone-view" data-view="damageDone" hidden></section>
+    <section class="card meter" id="healing-view" data-view="healing" hidden></section>
+    <section class="card meter" id="damageTaken-view" data-view="damageTaken" hidden></section>
   </main>
 
   <footer><a href="raids.html">All shared raids</a> · <a href="index.html">Merge logs in your browser</a></footer>

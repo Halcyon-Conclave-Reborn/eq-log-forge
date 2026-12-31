@@ -11,6 +11,7 @@
   <title>EQ Log Forge</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <script src="tabs.js" defer></script>
   <script src="timeline.js" defer></script>
   <script src="encounters.js" defer></script>
   <script src="fights.js" defer></script>
@@ -18,6 +19,7 @@
   <script src="loot.js" defer></script>
   <script src="segments.js" defer></script>
   <script src="breakdown.js" defer></script>
+  <script src="meters.js" defer></script>
   <script src="send.js" defer></script>
 </head>
 <body>
@@ -93,7 +95,11 @@
       </div>
     </section>
 
-    <section class="card" id="step-result" hidden>
+    <div id="report" class="report" hidden></div>
+    <section class="seg" id="segments" hidden></section>
+    <section class="card seg-view" id="summary-view" data-view="summary" hidden></section>
+
+    <section class="card" id="step-result" data-view="logs" hidden>
       <h2><span class="badge">3</span> Master log</h2>
       <div id="cards" class="cards"></div>
       <p id="result-status" class="hint"></p>
@@ -133,9 +139,13 @@
       </details>
     </section>
 
-    <section class="card encounters" id="encounters" hidden></section>
-    <section class="card fights" id="fights" hidden></section>
-    <section class="card loot" id="loot" hidden></section>
+    <section class="card encounters" id="encounters" data-view="summary" hidden></section>
+    <section class="card fights" id="fights" data-view="logs" hidden></section>
+    <section class="card seg-view" id="compare-view" data-view="logs" hidden></section>
+    <section class="card loot" id="loot" data-view="loot" hidden></section>
+    <section class="card meter" id="damageDone-view" data-view="damageDone" hidden></section>
+    <section class="card meter" id="healing-view" data-view="healing" hidden></section>
+    <section class="card meter" id="damageTaken-view" data-view="damageTaken" hidden></section>
 
     <section class="card">
       <h2>How it works</h2>

@@ -9,6 +9,7 @@
 // Screenshots: breakdown-dealt.png, breakdown-healing.png, breakdown-taken.png, breakdown-pets.png, breakdown-death.png and
 // breakdown-mob.png (the second mob picked alone).
 const path = require('path');
+const { showView } = require('./views.cjs');
 
 const METRICS = ['dealt', 'taken', 'healing'];
 
@@ -79,6 +80,7 @@ async function checkFights(page) {
 
 // Opens the actor's breakdown from a Summary row and checks its total; returns the row's actor or null.
 async function clickRow(page, metric, problems, label, row = 0) {
+  await showView(page, 'summary');
   const tr = page.locator(`.seg-panel[data-metric="${metric}"] tbody tr`).nth(row);
   if (!await tr.count()) return null;
   const actor = await tr.getAttribute('data-actor');
@@ -142,6 +144,7 @@ async function checkClicks(page, folder) {
     await close(page);
   }
   // A death: its recap opens.
+  await showView(page, 'summary');
   const death = page.locator('.seg-panel[data-metric="deaths"] tbody tr').first();
   if (await death.count()) {
     const actor = await death.getAttribute('data-actor');

@@ -158,17 +158,24 @@
     root.hidden = false;
     parts.list.replaceChildren(el('p', { class: 'hint loading-note' }, 'Finding the fights…'));
     const list = await request('fights', {}, parts.error);
-    if (!list || mine !== generation) return;
+    if (mine !== generation) return;
+    // The segment picker (segments.js) sits at the top of the report, above every tab.
+    const picker = () => window.ForgeViews?.segments?.show(call, document.getElementById('segments') ?? parts.segments);
+    if (!list) {
+      picker();
+      return;
+    }
     state.list = list;
     if (list.fights.length === 0) {
       parts.list.replaceChildren(el('p', { class: 'notice' }, `No combat in this window, so there are no fights to compare.`));
+      picker();
       return;
     }
     const range = state.pending ?? { start: list.start, end: list.end };
     state.pending = null;
     renderList();
     select(range, { announce: false, reveal: true });
-    window.ForgeViews?.segments?.show(call, parts.segments);
+    picker();
   }
 
   function clear() {
@@ -186,7 +193,7 @@
     });
     window.ForgeViews?.segments?.clear();
     parts.error = el('p', { class: 'notice error', role: 'alert', hidden: true });
-    parts.segments = el('section', { class: 'seg', hidden: true });
+    parts.segments = document.getElementById('segments') ? null : el('section', { class: 'seg', hidden: true });
     parts.list = el('div', { class: 'fight-list' });
     parts.detail = el('div', { class: 'fight-detail' });
     root.replaceChildren(
@@ -199,7 +206,7 @@
         "They're raw amounts added up from the merged log, so they include NPCs, pets are not folded into their " +
         "owners, and they are not EQLogParser's classified totals. For the parse itself, open the master log in " +
         'EQLogParser.'),
-      parts.segments, parts.error, parts.list, parts.detail);
+      ...(parts.segments ? [parts.segments] : []), parts.error, parts.list, parts.detail);
   }
 
   function swords() {

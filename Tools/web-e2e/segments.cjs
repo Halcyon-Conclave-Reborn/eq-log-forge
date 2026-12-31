@@ -9,6 +9,7 @@
 // checked against it too (breakdown.cjs).
 const path = require('path');
 const breakdown = require('./breakdown.cjs');
+const { showView, showPicker } = require('./views.cjs');
 
 const METRICS = ['dealt', 'taken', 'healing'];
 
@@ -103,6 +104,8 @@ function compareWhole(whole, got) {
 async function checkSegments(page, folder) {
   const problems = [];
   const r = {};
+  await showView(page, 'summary');
+  await showPicker(page);
   await page.waitForSelector('.seg .seg-tree', { timeout: 120000 }).catch(() => {});
   const seg = await page.evaluate(() => window.ForgeViews?.segments?.data());
   if (!seg) return { r, problems: ['no segment picker'] };
@@ -139,6 +142,7 @@ async function checkSegments(page, folder) {
   r.picks = {};
   for (const pick of picks) {
     let button;
+    await showPicker(page);
     if (pick.mob !== undefined) {
       // Open the tree until the mob's row is drawn.
       const row = page.locator(`.seg [data-key="mob/${pick.mob}"]`);
@@ -157,7 +161,9 @@ async function checkSegments(page, folder) {
     }
     const sent = page.evaluate(() => new Promise((resolve) =>
       document.addEventListener('forge:select-segments', (e) => resolve(e.detail), { once: true })));
-    await button.click();
+    // A tree row's buttons are clicked in the page: scrolling to one could pin the picker, which folds the tree.
+    if (pick.mob !== undefined) await button.evaluate((b) => b.click());
+    else await button.click();
     const detail = await sent;
     const got = await page.evaluate(() => window.ForgeViews.segments.current());
     const want = expected(seg, (f, m) => pick.on(f, m));
@@ -171,6 +177,7 @@ async function checkSegments(page, folder) {
     r.picks[label] = { fights: got.fights.length, seconds: got.seconds, stretches: got.ranges.length, deaths: got.deaths.length,
       dealt: got.dealt.reduce((n, a) => n + a.union, 0) };
     if (pick.key === 'all') {
+      await showPicker(page);
       const whole = await page.evaluate(() => window.ForgeViews.segments.whole());
       problems.push(...compareWhole(whole, got));
       await page.locator('.seg').screenshot({ path: path.join(folder, 'segments.png') });
@@ -186,10 +193,13 @@ async function checkSegments(page, folder) {
       const shaded = await page.locator('#timeline .tl-segments').textContent().catch(() => '');
       if (!shaded.includes(`Shaded: ${want.ranges} stretch`)) problems.push(`${label}: the timeline says "${shaded}"`);
     }
+    if (pick.key === 'kills') await showPicker(page);
     if (pick.key === 'kills') await page.locator('.seg').screenshot({ path: path.join(folder, 'segments-kills.png') });
     if (pick.key === 'mob') problems.push(...(await breakdown.checkMob(page, folder, label)).map((p) => `breakdown: ${p}`));
   }
+  await showPicker(page);
   await page.locator('.seg [data-chip="all"]').click();
+  await page.evaluate(() => window.ForgeViews.segments.expand(false));
   return { r, problems };
 }
 
