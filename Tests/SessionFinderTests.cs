@@ -21,10 +21,12 @@ public sealed class SessionFinderTests
 
     private LogSource Write(params (int Seconds, string Action)[] rows) => WriteAs("eqlog_Aria_teek.txt", rows);
 
-    private LogSource WriteAs(string name, params (int Seconds, string Action)[] rows)
+    private LogSource WriteAs(string name, params (int Seconds, string Action)[] rows) => WriteFrom(Start, name, rows);
+
+    private LogSource WriteFrom(DateTime from, string name, params (int Seconds, string Action)[] rows)
     {
         var path = Path.Combine(folder, name);
-        File.WriteAllLines(path, rows.Select(r => Start.AddSeconds(r.Seconds)
+        File.WriteAllLines(path, rows.Select(r => from.AddSeconds(r.Seconds)
             .ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + r.Action));
         return LogReader.Discover([path]).Single();
     }
@@ -163,5 +165,64 @@ public sealed class SessionFinderTests
             (300, "**A Magic Die is rolled by Bob. It could have been any number from 0 to 100, but this time it turned up a 7."),
             (560, "--Bob has looted a Gem from an ornate chest .--"));
         Assert.AreEqual(Start.AddSeconds(220), SessionFinder.Find(log).Single().End);
+    }
+
+    private static readonly DateTime Evening = new(2026, 12, 30, 18, 51, 0);
+    private const string Welcome = "Welcome to EverQuest!";
+
+    // Thirty minutes of a raid Bob invited Aria to, then logging out (EverQuest writes no leave line for that), back in
+    // `minutes` later and invited by `inviter`, and raiding until 21:21. after: more lines, in seconds after rejoining.
+    private static (int, string)[] Relogged(int minutes, string inviter = "Bob", params (int, string)[] after)
+    {
+        var back = 1800 + minutes * 60;
+        return [(0, Invite), (2, Join), (10, Hit), (900, "Carl tells the raid, 'Pulling.'"), (1800, Hit),
+            (back - 40, Welcome), (back - 20, $"{inviter} invites you to join a raid.  Would you like to join?"),
+            (back, Join), (back + 30, Hit), .. after.Select(a => (back + a.Item1, a.Item2)), (Math.Max(9000, back + 600), Hit)];
+    }
+
+    [TestMethod]
+    public void RelogIntoTheSameRaidContinuesIt()
+    {
+        foreach (var minutes in new[] { 20, 60, 95 })
+        {
+            var raid = SessionFinder.Find(WriteFrom(Evening, $"eqlog_Aria_teek_{minutes}.txt", Relogged(minutes))).Single();
+            Assert.AreEqual((Evening.AddSeconds(2), Evening.AddSeconds(9000), 1), (raid.Start, raid.End, raid.Rejoins));
+            Assert.AreEqual(Evening, raid.InvitedAt);
+            Assert.IsTrue(raid.Joined && !raid.Left);
+        }
+        // Invited back by someone else, but someone from before the relog leads the raid, talks in raid chat or joins it.
+        foreach (var (line, i) in new[] { "Bob is now the leader of your raid.", "Carl tells the raid, 'Welcome back.'",
+            "Carl joined the raid." }.Select((line, i) => (line, i)))
+        {
+            var log = WriteFrom(Evening, $"eqlog_Aria_teek_back{i}.txt", Relogged(20, "Dee", (60, line)));
+            Assert.AreEqual(1, SessionFinder.Find(log).Single().Rejoins, line);
+        }
+
+        // The same log in two files, cut at the relog.
+        var rows = Relogged(60);
+        var cut = Array.FindIndex(rows, r => r.Item2 == Welcome);
+        var first = WriteFrom(Evening, "eqlog_Aria_teek_part1.txt", rows[..cut]);
+        var second = WriteFrom(Evening, "eqlog_Aria_teek_part2.txt", rows[cut..]);
+        CollectionAssert.AreEqual(SessionFinder.Find(WriteFrom(Evening, "eqlog_Aria_teek.txt", rows)).ToArray(),
+            SessionFinder.Find([first, second]).ToArray());
+        Assert.AreEqual(1, SessionFinder.Find([second, first]).Count);
+    }
+
+    [TestMethod]
+    public void RelogIntoAnotherRaidOrMuchLaterStaysSeparate()
+    {
+        // Invited by someone the first raid never named, and nobody from it in sight: another raid.
+        Assert.AreEqual(2, SessionFinder.Find(WriteFrom(Evening, "eqlog_Aria_teek_other.txt", Relogged(20, "Dee"))).Count);
+        // Back more than two hours later.
+        Assert.AreEqual(2, SessionFinder.Find(WriteFrom(Evening, "eqlog_Aria_teek_late.txt", Relogged(125))).Count);
+        // Logged in a quarter of an hour before joining: not a relog straight back into the raid.
+        var rows = Relogged(60);
+        var login = Array.FindIndex(rows, r => r.Item2 == Welcome);
+        rows[login] = (rows[login].Item1 - 900, Welcome);
+        Assert.AreEqual(2, SessionFinder.Find(WriteFrom(Evening, "eqlog_Aria_teek_idle.txt", rows)).Count);
+        // The next day: a raid left at 23:30, and one joined at 00:10.
+        var sessions = SessionFinder.Find(WriteFrom(Evening.Date.AddHours(23), "eqlog_Aria_teek_night.txt", Relogged(40)));
+        Assert.AreEqual(2, sessions.Count);
+        Assert.AreEqual(Evening.Date.AddDays(1).AddMinutes(10), sessions[0].Start);
     }
 }

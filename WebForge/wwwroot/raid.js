@@ -443,11 +443,20 @@
   // Sends a clip to this raid (raid-common.js).
   const upload = (file, options) => window.ForgeRaidsUi.upload(id, file, options);
 
-  // The raid's times on its reference character's clock: the ones its creator set, or those of the merged raid.
+  // The raid's times on its reference character's clock: the ones its creator set, or those of the merged raid, with that
+  // clock's UTC offset in minutes when the merge worked it out (null if not, or if the creator set another reference).
   function raidWindow() {
     const r = state.raid;
-    if (r?.start && r?.end) return { start: r.start, end: r.end, reference: r.reference || r.results?.reference || null };
-    if (r?.results?.start && r.results.end) return { start: r.results.start, end: r.results.end, reference: r.results.reference };
+    const results = r?.results;
+    const zone = (reference) => Number.isInteger(results?.utcOffset) && reference &&
+      reference.toLowerCase() === results.reference?.toLowerCase() ? results.utcOffset : null;
+    if (r?.start && r?.end) {
+      const reference = r.reference || results?.reference || null;
+      return { start: r.start, end: r.end, reference, utcOffset: zone(reference) };
+    }
+    if (results?.start && results.end) {
+      return { start: results.start, end: results.end, reference: results.reference, utcOffset: zone(results.reference) };
+    }
     return null;
   }
 
