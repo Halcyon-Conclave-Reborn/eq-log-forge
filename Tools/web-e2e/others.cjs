@@ -214,10 +214,13 @@ const here = (stamp) => -new Date(stamp.replace(' ', 'T')).getTimezoneOffset();
         .map((key) => [key, document.getElementById(`start-${key}`).value])));
       await page.fill('#start-code', CODE);
       await shot(page, '1-ready.png');
-      fs.appendFileSync(own, `[${new Date(ownWritten.getTime() + 60000).toString().replace(/^(\w+ \w+ \d+) (\d+) ([\d:]+) .*$/,
-        '$1 $3 $2')}] You have entered The Guild Hall.\r\n`);
+      const entered = new Date(ownWritten.getTime() + 60000);
+      fs.appendFileSync(own, `[${entered.toString().replace(/^(\w+ \w+ \d+) (\d+) ([\d:]+) .*$/, '$1 $3 $2')}] ` +
+        'You have entered The Guild Hall.\r\n');
       await page.click('#send-deliver');
       await idle(page);
+      // As EverQuest leaves it once that line is written, for the next steps.
+      fs.utimesSync(own, entered, entered);
       r.status = await status(page);
       if (r.status) problem(`sending says "${r.status}"`);
       r.result = squash(await page.locator('#send-result-file').innerText());
