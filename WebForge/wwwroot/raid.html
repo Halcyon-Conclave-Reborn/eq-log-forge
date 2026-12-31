@@ -34,18 +34,37 @@
   <script src="raid-send.js" defer></script>
 </head>
 <body>
-  <header class="hero">
+  <!-- The report reads first, as on Warcraft Logs: the raid's name, when and who, and what can be done with it; the
+       logs, Add my log and the raid's settings are in the Logs tab once there's a report (raid.js). -->
+  <header class="hero raid-head">
     <a href="raids.html"><img src="favicon.svg" alt="Shared raids" class="logo" width="56" height="56"></a>
-    <div>
+    <div class="raid-head-text">
       <h1 id="raid-title">Shared raid</h1>
-      <p id="raid-meta">Loading…</p>
+      <p class="raid-head-meta"><span id="raid-meta">Loading…</span>
+        <button type="button" id="raid-state" class="raid-state" hidden></button></p>
+    </div>
+    <div id="raid-actions" class="raid-actions" hidden>
+      <button type="button" class="primary" id="head-add">Add my log</button>
+      <a class="button" id="head-download" href="#" hidden title="The merged log, to open in EQLogParser">Download master log</a>
+      <button type="button" id="head-copy" hidden>Copy summary for Discord</button>
+      <button type="button" id="head-settings" hidden>Settings</button>
     </div>
   </header>
 
   <main>
     <p id="raid-error" class="notice error" role="alert" hidden></p>
+    <div id="handoff" class="handoff" hidden>
+      <p id="handoff-question">Add the clip you just made on the merge page? <strong id="handoff-file"></strong> <span id="handoff-detail" class="muted"></span></p>
+      <div class="actions">
+        <label class="field">Your name on this raid page
+          <input type="text" id="handoff-name" maxlength="40" spellcheck="false"></label>
+        <button type="button" class="primary" id="handoff-send">Send this clip</button>
+        <button type="button" id="handoff-dismiss" class="link">Not this one</button>
+      </div>
+      <p id="handoff-status" class="muted" role="status"></p>
+    </div>
 
-    <section class="card" id="uploads" hidden>
+    <section class="card" id="uploads" data-view="logs" hidden>
       <h2>Logs</h2>
       <p id="raid-status" class="notice" role="status"></p>
       <div class="scroll">
@@ -59,16 +78,6 @@
         <p class="hint" id="add-intro">Choose your EverQuest folder and this page finds your raid, copies just its fight,
           cast, zone, raid and loot lines into a clip, and sends that here when you press Send. Your logs stay on your
           computer.</p>
-        <div id="handoff" class="handoff" hidden>
-          <p id="handoff-question">Add the clip you just made on the merge page? <strong id="handoff-file"></strong> <span id="handoff-detail" class="muted"></span></p>
-          <div class="actions">
-            <label class="field">Your name on this raid page
-              <input type="text" id="handoff-name" maxlength="40" spellcheck="false"></label>
-            <button type="button" class="primary" id="handoff-send">Send this clip</button>
-            <button type="button" id="handoff-dismiss" class="link">Not this one</button>
-          </div>
-          <p id="handoff-status" class="muted" role="status"></p>
-        </div>
         <div id="send-view"></div>
         <details id="add-zip">
           <summary>Add a zip I already made</summary>
@@ -92,7 +101,7 @@
       </div>
     </section>
 
-    <section class="card" id="editor" hidden>
+    <section class="card" id="editor" data-view="logs" hidden>
       <h2>Raid settings</h2>
       <p class="hint">You opened this page with its edit link, so you can change these and remove uploads.</p>
       <form id="edit-form" class="raid-form">
@@ -127,6 +136,7 @@
 
     <div id="report" class="report" hidden></div>
     <section class="seg" id="segments" hidden></section>
+    <section class="card encounters" id="encounters" data-view="summary" hidden></section>
     <section class="card seg-view" id="summary-view" data-view="summary" hidden></section>
 
     <section class="card" id="step-result" data-view="logs" hidden>
@@ -170,7 +180,6 @@
         master log in EQLogParser, or merge the clips on <a href="index.html">the merge page</a>.</p>
     </section>
 
-    <section class="card encounters" id="encounters" data-view="summary" hidden></section>
     <section class="card fights" id="fights" data-view="logs" hidden></section>
     <section class="card seg-view" id="compare-view" data-view="logs" hidden></section>
     <section class="card loot" id="loot" data-view="loot" hidden></section>
@@ -180,7 +189,7 @@
     <section class="card deaths" id="deaths-view" data-view="deaths" hidden></section>
     <section class="card ac-card" id="abilities-view" data-view="abilities" hidden></section>
     <section class="card ac-card" id="buffs-view" data-view="buffs" hidden></section>
-    <section class="card graphs" id="graphs-view" data-views="damageDone healing damageTaken" hidden></section>
+    <section class="card graphs" id="graphs-view" data-views="summary damageDone healing damageTaken" hidden></section>
     <section class="card events" id="events-view" data-view="events" hidden></section>
   </main>
 
