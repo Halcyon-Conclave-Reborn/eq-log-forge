@@ -41,7 +41,7 @@ namespace EQSpellParser
             spell.RecastTime = ParseFloat(fields[10]) / 1000f;
             // 11 DURATIONBASE
             // 12 DURATIONCAP
-            spell.DurationTicks = Spell.CalcDuration(ParseInt(fields[11]), ParseInt(fields[12]));
+            spell.DurationTicks = Spell.CalcDuration(ParseInt(fields[11]), ParseInt(fields[12]), Spell.CasterLevel);
             // 13 IMPACTDURATION
             spell.AEDuration = ParseInt(fields[13]);
             // 14 MANACOST

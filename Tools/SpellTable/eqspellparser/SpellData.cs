@@ -27,6 +27,8 @@ namespace EQSpellParser
     public sealed class Spell
     {
         public const int MAX_LEVEL = 130;
+        // EQ Log Forge: the level durations and effects are worked out at (the server's level cap).
+        public static int CasterLevel = MAX_LEVEL;
 
         public int ID;
         public int GroupID;
@@ -1875,7 +1877,7 @@ namespace EQSpellParser
         {
             int start = CalcValue(calc, base1, max, 1, ID, level);
             var x = CalcValue(calc, base1, max, duration, ID, level);
-            int finish = Math.Abs(CalcValue(calc, base1, max, duration, level));
+            int finish = Math.Abs(CalcValue(calc, base1, max, duration, ID, level));
 
             string type = Math.Abs(start) < Math.Abs(finish) ? "Growing" : "Decaying";
 
@@ -2118,7 +2120,7 @@ namespace EQSpellParser
             if (loc.Length > 0)
                 Extra += " " + String.Join(", ", loc);
 
-            var level = MAX_LEVEL;
+            var level = CasterLevel;
 
             // Old Banner 4750, New Banner 31738
             // Old Banner Caps at 10 (Player Level 100) - New Banner Caps at 20 (Player Level 200)

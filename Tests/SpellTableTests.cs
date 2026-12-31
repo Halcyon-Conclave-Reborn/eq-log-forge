@@ -20,6 +20,8 @@ public class SpellTableTests
         new(13, "Quiet Calm", 30, true, 2, "A quiet calm settles over you.", null, "The quiet calm lifts."),
         new(14, "Silent Strike", null, false, 0, null, null, null) { PlayerSpell = true },
         new(15, "Hidden Hum", null, false, 0, null, null, null),
+        new(16, "Spring Draught", 60, true, 2, "You feel replenished.", " is refreshed.", null),
+        new(17, "River Draught", 60, true, 2, "You feel replenished.", " is renewed.", null),
     ])));
 
     [TestMethod]
@@ -131,6 +133,46 @@ public class SpellTableTests
         table.AttributeCasters(events);
         Assert.AreEqual("Brynna", events[1].Actor);
         Assert.AreEqual("", events[2].Actor);
+    }
+
+    [TestMethod]
+    public void NamesASharedMessageFromTheCastBeforeIt()
+    {
+        var events = new List<Observation>
+        {
+            Cast("Orlen", "Plain Glow C", T),
+            table.Landing(T.AddSeconds(1), 2, "Aria", "Fennix`s warder shimmers.")!,
+            Cast("Brynna", "Plain Glow A", T.AddSeconds(30)),
+            Cast("Tamsin", "Plain Glow B", T.AddSeconds(30)),
+            table.Landing(T.AddSeconds(30), 5, "Aria", "a bat shimmers.")!,
+            table.Landing(T.AddSeconds(60), 6, "Aria", "a rat shimmers.")!,
+        };
+        var signature = events[1].Signature;
+        table.AttributeCasters(events);
+        Assert.AreEqual(("Orlen", "Plain Glow C", signature), (events[1].Actor, events[1].Spell, events[1].Signature));
+        Assert.AreEqual(("", null), (events[4].Actor, events[4].Spell));
+        Assert.AreEqual(("", null), (events[5].Actor, events[5].Spell));
+    }
+
+    [TestMethod]
+    public void JoinsTheOwnersLandingToTheLineAnotherObserverWrote()
+    {
+        var own = table.Landing(T, 1, "Aria", "You feel replenished.")!;
+        var later = table.Landing(T.AddSeconds(40), 2, "Aria", "You feel replenished.")!;
+        Assert.IsTrue(own.Local);
+        var seen = table.Landing(T.AddSeconds(1), 1, "Brynna", "Aria is renewed.")!;
+        var unrelated = table.Landing(T.AddSeconds(40), 2, "Brynna", "Aria is soured.")!;
+        Capture Log(string name, params Observation[] events) => new(new($"{name}.txt", null, name, "teek"), events);
+        var result = new Reconstruction(
+            [new("Aria", 0, 10, ""), new("Brynna", 0, 10, "")],
+            [new(seen.Time, [new("Brynna", seen)], false), new(unrelated.Time, [new("Brynna", unrelated)], false)]);
+        var (merged, ownEffects) = Raid.GetOwnEffects([Log("Aria", own, later), Log("Brynna", seen, unrelated)],
+            result, T.AddMinutes(-1), T.AddMinutes(1), table);
+        CollectionAssert.AreEqual(new[] { "Brynna", "Aria" }, merged.Events[0].Witnesses.Select(w => w.Character).ToArray());
+        Assert.AreEqual("Aria is renewed.", merged.Events[0].Representative.Text);
+        Assert.AreEqual(1, merged.Events[1].Witnesses.Count);
+        Assert.AreEqual(1, ownEffects.Length);
+        Assert.AreEqual((T.AddSeconds(40), "River Draught / Spring Draught"), (ownEffects[0].Time, ownEffects[0].Spell));
     }
 
     private static Observation Cast(string actor, string spell, DateTime time) =>

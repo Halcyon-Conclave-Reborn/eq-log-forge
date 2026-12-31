@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Forge.Tests" />
     <EmbeddedResource Include="SpellTable.bin" LogicalName="Forge.SpellTable.bin" Condition="Exists('SpellTable.bin')" />
   </ItemGroup>
 </Project>

@@ -29,6 +29,24 @@ public sealed partial class SpellTable
         return Others(time, line, action);
     }
 
+    // Whether an owner-only landing ("You feel replenished.") is one other observers have a message for, in words that
+    // depend on which of its spells it was.
+    public bool SeenByOthers(Observation own) =>
+        own is { Kind: EventKind.Effect, Local: true, Amount: > 0 } && selfLookup.TryGetValue(own.Text.AsSpan().Trim(), out var index) &&
+        selfSeen[index].Length > 0;
+
+    // Whether another observer's line ("Aria is replenished.") is what they saw of the owner's landing on character.
+    public bool SeenAs(Observation own, string character, Observation seen)
+    {
+        if (!SeenByOthers(own) || seen is not { Kind: EventKind.Effect, Local: false } ||
+            !seen.Target.Equals(character, StringComparison.OrdinalIgnoreCase) || seen.Text.Length <= character.Length) return false;
+        var message = seen.Text.AsSpan(character.Length).TrimEnd();
+        selfLookup.TryGetValue(own.Text.AsSpan().Trim(), out var index);
+        foreach (var other in selfSeen[index])
+            if (message.Equals(others[other], StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
     private static Observation Own(DateTime time, int line, string character, long amount, string? spell, string whole) =>
         new(time, line, EventKind.Effect, "", character, amount,
             $"{EventKind.Effect}||{character}|{whole}|{amount}|{spell}".ToUpperInvariant(), whole) { Spell = spell, Local = true };
@@ -82,12 +100,12 @@ public sealed partial class SpellTable
         "whispers", "emotes", "ooc", "guildsay"];
 
     // Names the caster of each landing that has none when the same log shows exactly one character beginning to cast (or
-    // activating) one of its spells shortly before. The Signature stays without the caster, so observers who didn't see
-    // the cast still match the line.
+    // activating) one of its spells shortly before, and the spell when the message names several or, shared by too many,
+    // none. The Signature stays as it was, so observers who didn't see the cast still match the line.
     public void AttributeCasters(IList<Observation> events)
     {
         if (names.Length == 0) return;
-        var recent = new Dictionary<string, List<(DateTime Time, string Actor)>>(StringComparer.OrdinalIgnoreCase);
+        var recent = new Dictionary<int, List<(DateTime Time, string Actor)>>();
         var same = StringComparer.OrdinalIgnoreCase;
         for (var i = 0; i < events.Count; i++)
         {
@@ -96,31 +114,47 @@ public sealed partial class SpellTable
             {
                 // A landing names a numbered line by its base when several share its message.
                 var family = SpellBook.Family(cast);
-                foreach (var key in (string[])[family, Base(family)])
+                foreach (var name in (string[])[family, Base(family)])
                 {
-                    if (!byName.ContainsKey(key)) continue;
+                    if (!byName.TryGetValue(name, out var key)) continue;
                     if (!recent.TryGetValue(key, out var list)) recent[key] = list = [];
                     list.RemoveAll(c => e.Time - c.Time > TimeSpan.FromMinutes(1));
                     if (list.Count == 0 || list[^1] != (e.Time, e.Actor)) list.Add((e.Time, e.Actor));
                 }
                 continue;
             }
-            if (e.Kind != EventKind.Effect || e.Amount == 0 || e.Actor.Length > 0 || e.Spell is null) continue;
-            string? caster = null, spell = null;
-            var clear = true;
-            foreach (var family in e.Spell.Split(" / "))
+            if (e.Kind != EventKind.Effect || e.Amount == 0 || e.Actor.Length > 0) continue;
+            string? caster = null;
+            var (spell, clear, mixed) = (-1, true, false);
+            foreach (var family in e.Spell is { } named ? Families(named) : Candidates(e))
             {
-                if (!recent.TryGetValue(family, out var casts) || !byName.TryGetValue(family, out var index)) continue;
-                var window = TimeSpan.FromSeconds(castSeconds[index] + Slack);
+                if (!recent.TryGetValue(family, out var casts)) continue;
+                var window = TimeSpan.FromSeconds(castSeconds[family] + Slack);
                 foreach (var (time, actor) in casts)
                 {
                     if (time > e.Time || e.Time - time > window) continue;
                     if (caster is null) (caster, spell) = (actor, family);
                     else if (!same.Equals(caster, actor)) clear = false;
-                    else if (!same.Equals(spell, family)) spell = e.Spell;
+                    else if (spell != family) mixed = true;
                 }
             }
-            if (caster is not null && clear) events[i] = e with { Actor = caster, Spell = spell };
+            if (caster is null || !clear) continue;
+            if (!mixed) events[i] = e with { Actor = caster, Spell = names[spell] };
+            else if (e.Spell is not null) events[i] = e with { Actor = caster };
         }
+    }
+
+    private int[] Families(string label) =>
+        [.. label.Split(" / ").Select(name => byName.GetValueOrDefault(name, -1)).Where(index => index >= 0)];
+
+    // Every family whose message a landing is, found again from its text: the message others see after the target's
+    // name, or the owner's own when no one else sees one.
+    private int[] Candidates(Observation e)
+    {
+        if (e.Local) return selfLookup.TryGetValue(e.Text.AsSpan().Trim(), out var own) ? selfFamilies[own] : [];
+        if (e.Target.Length >= e.Text.Length) return [];
+        var message = e.Text.AsSpan(e.Target.Length).TrimEnd();
+        return otherByHash.TryGetValue(Hash(message), out var index) &&
+            message.Equals(others[index], StringComparison.OrdinalIgnoreCase) ? otherFamilies[index] : [];
     }
 }

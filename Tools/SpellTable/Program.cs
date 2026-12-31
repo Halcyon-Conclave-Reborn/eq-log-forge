@@ -4,7 +4,10 @@
 //   WebForge/wwwroot/spells/*.js: the catalog the web pages load one piece at a time when a view describes a spell
 //     (wwwroot/spells.js): classes and levels, duration, target, resist, messages and what each effect does.
 // The data is Daybreak Game Company's; the effect descriptions come from rumstil/eqspellparser's decoder (eqspellparser/).
-//   dotnet run --project Tools/SpellTable -- ["C:\Users\Public\EverQuest"] [--core Core/SpellTable.bin] [--catalog WebForge/wwwroot/spells]
+//   dotnet run -c Release --project Tools/SpellTable -- ["C:\Users\Public\EverQuest"] [--level 90] [--core Core/SpellTable.bin]
+//     [--catalog WebForge/wwwroot/spells]
+// --level is the server's level cap (Teek, on House of Thule: 90): durations and effects are worked out at it. Raise it
+// and rebuild when the cap rises.
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -15,14 +18,17 @@ using Forge;
 var folder = @"C:\Users\Public\EverQuest";
 var core = Path.Combine("Core", "SpellTable.bin");
 var catalog = Path.Combine("WebForge", "wwwroot", "spells");
+var level = 90;
 for (var i = 0; i < args.Length; i++)
 {
     if (args[i] == "--core" && i + 1 < args.Length) core = args[++i];
     else if (args[i] == "--catalog" && i + 1 < args.Length) catalog = args[++i];
+    else if (args[i] == "--level" && i + 1 < args.Length && int.TryParse(args[i + 1], out var cap) && cap is >= 1 and <= Spell.MAX_LEVEL)
+        (level, i) = (cap, i + 1);
     else if (!args[i].StartsWith("--", StringComparison.Ordinal)) folder = args[i];
     else
     {
-        Console.Error.WriteLine("Usage: dotnet run --project Tools/SpellTable -- [EverQuest folder] [--core file] [--catalog folder]");
+        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--catalog folder]");
         return 1;
     }
 }
@@ -34,6 +40,7 @@ if (!File.Exists(spellsPath) || !File.Exists(stringsPath))
     return 1;
 }
 
+Spell.CasterLevel = level;
 var spells = SpellParser.LoadFromFile(spellsPath);
 var byId = spells.ToDictionary(s => s.ID);
 // SPELLINDEX^CASTERMETXT^CASTEROTHERTXT^CASTEDMETXT^CASTEDOTHERTXT^SPELLGONE^

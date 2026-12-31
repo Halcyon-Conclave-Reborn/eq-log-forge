@@ -17,17 +17,23 @@ public sealed record SpellSource(int Id, string Name, int? DurationSeconds, bool
 // a raider's own spells_us.txt and spells_us_str.txt by Tools/SpellTable and embedded in Core as SpellTable.bin.
 public sealed partial class SpellTable
 {
-    // A message shared by more families than this names no spell ("X staggers." is hundreds of stuns).
+    // A message shared by more families than this names no spell ("X staggers." is hundreds of stuns) unless a cast of
+    // one of them comes just before it (AttributeCasters).
     public const int MaxFamiliesPerMessage = 3;
     private const string Magic = "FSPL";
-    private const byte Version = 2;
+    private const byte Version = 4;
 
     private readonly string[] names;
     private readonly byte[] castSeconds;
     private readonly string[] others, selves, gones;
     private readonly string?[] otherLabels, selfLabels, goneLabels;
+    // Every family that uses each message, so a cast can name a landing whose message too many share.
+    private readonly int[][] otherFamilies, selfFamilies;
     // The message others see for each message its target sees, -1 when its spells don't share one.
     private readonly int[] selfOther;
+    // When its spells' messages for others differ (or some have none): every message others may see instead, so the
+    // owner's landing can join the line another observer wrote for it (Raid.Build).
+    private readonly int[][] selfSeen;
     private readonly Dictionary<ulong, int> otherByHash;
     private readonly Dictionary<string, int> selfByText = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> goneByText = new(StringComparer.OrdinalIgnoreCase);
@@ -47,14 +53,21 @@ public sealed partial class SpellTable
     private sealed record Group(string[] Texts, int[][] Families);
 
     private SpellTable(string[] names, int[] durations, byte[] beneficial, byte[] castSeconds, int[] ids,
-        Group other, Group self, int[] selfOther, Group gone)
+        Group other, Group self, int[] selfOther, int[][] selfSeen, Group gone)
     {
+        this.selfSeen = selfSeen;
         this.names = names;
         this.castSeconds = castSeconds;
         this.selfOther = selfOther;
         for (var i = 0; i < names.Length; i++) byName.TryAdd(names[i], i);
         string?[] Labels(Group group) =>
-            [.. group.Families.Select(f => f.Length switch { 0 => null, 1 => names[f[0]], _ => string.Join(" / ", f.Select(i => names[i])) })];
+            [.. group.Families.Select(f => f.Length switch
+            {
+                0 or > MaxFamiliesPerMessage => null,
+                1 => names[f[0]],
+                _ => string.Join(" / ", f.Select(i => names[i]))
+            })];
+        (otherFamilies, selfFamilies) = (other.Families, self.Families);
         (others, otherLabels) = (other.Texts, Labels(other));
         (selves, selfLabels) = (self.Texts, Labels(self));
         (gones, goneLabels) = (gone.Texts, Labels(gone));
@@ -77,7 +90,7 @@ public sealed partial class SpellTable
     {
         using var stream = typeof(SpellTable).Assembly.GetManifestResourceStream("Forge.SpellTable.bin");
         Group none = new([], []);
-        return stream is null ? new([], [], [], [], [], none, none, [], none) : Load(stream);
+        return stream is null ? new([], [], [], [], [], none, none, [], [], none) : Load(stream);
     }
 
     public static SpellTable Load(Stream stream)
@@ -107,13 +120,14 @@ public sealed partial class SpellTable
             var n = reader.Read7BitEncodedInt();
             var texts = new string[n];
             for (var i = 0; i < n; i++) texts[i] = reader.ReadString();
-            var sizes = reader.ReadBytes(n);
+            var sizes = Numbers(n);
             return new(texts, [.. sizes.Select(size => Numbers(size))]);
         }
         var other = Read();
         var self = Read();
         var selfOther = Numbers(self.Texts.Length).Select(i => i - 1).ToArray();
-        return new(names, durations, beneficial, cast, ids, other, self, selfOther, Read());
+        var selfSeen = Numbers(self.Texts.Length).Select(n => Numbers(n)).ToArray();
+        return new(names, durations, beneficial, cast, ids, other, self, selfOther, selfSeen, Read());
     }
 
     // FNV-1a over the lower-cased message read from its last character back to its first, so one backward pass over a
@@ -168,7 +182,6 @@ public sealed partial class SpellTable
             {
                 var labels = p.Value.GroupBy(Base, names)
                     .Select(g => (Label: g.Count() > 1 || p.Value.Contains(g.Key) ? g.Key : g.First(), Members: g.ToArray())).ToArray();
-                if (labels.Length > MaxFamiliesPerMessage) return (p.Key, Array.Empty<string>());
                 foreach (var (label, group) in labels)
                 {
                     if (!members.TryGetValue(label, out var set)) members[label] = set = new(names);
@@ -189,6 +202,8 @@ public sealed partial class SpellTable
                 set.Add(Other(spell.Other) ?? "");
             }
         var selfOther = self.Select(m => seenBy[m.Text] is { Count: 1 } set && set.First() is { Length: > 0 } o ? otherIndex[o] : -1).ToArray();
+        var selfSeen = self.Select((m, i) => selfOther[i] >= 0 ? [] :
+            seenBy[m.Text].Where(o => o.Length > 0).Select(o => otherIndex[o]).Order().ToArray()).ToArray();
 
         var list = members.Keys.Order(StringComparer.Ordinal).ToArray();
         var index = list.Select((n, i) => (n, i)).ToDictionary(p => p.n, p => p.i, names);
@@ -212,13 +227,16 @@ public sealed partial class SpellTable
             {
                 writer.Write7BitEncodedInt(group.Length);
                 foreach (var (text, _) in group) writer.Write(text);
-                foreach (var (_, labels) in group) writer.Write((byte)labels.Length);
+                foreach (var (_, labels) in group) writer.Write7BitEncodedInt(labels.Length);
                 foreach (var (_, labels) in group)
                     foreach (var label in labels) writer.Write7BitEncodedInt(index[label]);
             }
             Write(other);
             Write(self);
             foreach (var i in selfOther) writer.Write7BitEncodedInt(i + 1);
+            foreach (var seen in selfSeen) writer.Write7BitEncodedInt(seen.Length);
+            foreach (var seen in selfSeen)
+                foreach (var i in seen) writer.Write7BitEncodedInt(i);
             Write(gone);
         }
         return output.ToArray();

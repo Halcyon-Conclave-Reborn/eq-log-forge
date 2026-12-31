@@ -1,7 +1,7 @@
 // The spell catalog (wwwroot/spells/xx.js, made by Tools/SpellTable from the game's spell files), loaded one piece at a
 // time when a view describes a spell: ForgeSpells.describe("Shield Topple Rk. III") resolves to
 // { name, description, duration, beneficial, classes, id, target, resist, self, other, gone, effects } or null.
-// duration is in seconds (at level 130), null when unknown or when the spell doesn't wear off with time, as
+// duration is in seconds (at the server's level cap, Tools/SpellTable --level), null when unknown or when the spell doesn't wear off with time, as
 // SpellInfo.DurationSeconds.
 // The pieces are scripts calling ForgeSpells.piece(n, entries), so they load under both pages' script-src 'self'.
 (function () {
