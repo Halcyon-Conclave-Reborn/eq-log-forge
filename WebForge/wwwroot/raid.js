@@ -98,10 +98,11 @@
     const ignores = (item) => patterns.some((p) => p.test(item));
     const groups = [];
     const ignored = [];
-    let hiddenGroups = 0, hiddenItems = 0, ignoredItems = 0;
+    let hiddenGroups = 0, hiddenItems = 0, ignoredItems = 0, hiddenUnseen = 0;
     for (const group of all.groups) {
       if (!settings.everything && group.place !== 'Chest' && group.place !== 'Boss') {
         hiddenGroups++;
+        if (group.place === 'Unknown') hiddenUnseen++;
         hiddenItems += group.items.length;
         continue;
       }
@@ -117,21 +118,27 @@
       if (items.length + group.randoms.length > 0) groups.push({ ...group, items });
     }
     const skip = new Set(ignored);
-    const players = new Map();
-    for (const award of groups.flatMap((g) => g.items)) {
-      if (award.method === 'Unclaimed' || award.player.length === 0 || skip.has(award.id)) continue;
-      const key = upper(award.player);
-      if (!players.has(key)) players.set(key, { player: award.player, awards: [] });
-      players.get(key).awards.push(award);
+    const trashNeeds = all.groups.filter((g) => g.place === 'Corpse').flatMap((g) => g.items
+      .filter((a) => a.method === 'Need' && a.player.length > 0)
+      .map((a) => ({ id: a.id, time: a.time, item: a.item, count: a.count, player: a.player, source: g.title })))
+      .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    const counted = groups.flatMap((g) => g.items.map((award) => ({ award, wanted: g.place === 'Chest' || g.place === 'Boss' })))
+      .filter(({ award }) => award.method !== 'Unclaimed' && award.player.length > 0 && !skip.has(award.id));
+    const names = new Map();
+    for (const name of [...counted.map((x) => x.award.player), ...trashNeeds.map((t) => t.player)]) {
+      if (!names.has(upper(name))) names.set(upper(name), name);
     }
-    const rows = [...players.values()].map(({ player, awards }) => {
-      const n = (...methods) => awards.filter((a) => methods.includes(a.method)).length;
-      const need = n('Need');
+    const rows = [...names.entries()].map(([key, player]) => {
+      const mine = counted.filter((x) => upper(x.award.player) === key);
+      const n = (...methods) => mine.filter((x) => methods.includes(x.award.method)).length;
+      const need = mine.filter((x) => x.wanted && x.award.method === 'Need').length;
       return { player, need, greed: n('Greed'), random: n('Random'), handedOut: n('Given', 'Grabbed'), looted: n('Looted'),
-        items: awards.reduce((sum, a) => sum + a.count, 0), overLimit: settings.needLimit > 0 && need > settings.needLimit };
+        items: mine.reduce((sum, x) => sum + x.award.count, 0), overLimit: settings.needLimit > 0 && need > settings.needLimit,
+        trashNeed: trashNeeds.filter((t) => upper(t.player) === key).length };
     }).sort((a, b) => b.need - a.need || b.items - a.items || byName(a.player, b.player));
     return { id: all.id, reference: all.reference, start: all.start, end: all.end, settings, groups, players: rows, ignored,
-      hiddenGroups, hiddenItems, ignoredItems, masterLooters: all.masterLooters };
+      hiddenGroups, hiddenItems, ignoredItems, masterLooters: all.masterLooters, trashNeeds,
+      hiddenUnseen };
   }
 
   // LootLedger.Holders for this raid alone.

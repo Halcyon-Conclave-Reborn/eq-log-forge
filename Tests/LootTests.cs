@@ -77,6 +77,51 @@ public sealed class LootTests
     }
 
     [TestMethod]
+    public void TheNeedLimitCountsBossLootAndNeedOnTrashIsFlagged()
+    {
+        var ledger = Build(Zero,
+            (0, "Cal won the need roll on 1 item(s): Ring with a roll of 900."),
+            (1, "--Cal has looted a Ring from an ornate chest .--"),
+            (300, "Cal won the need roll on 1 item(s): Rat Tail with a roll of 50."),
+            (301, "--Cal has looted a Rat Tail from a rat's corpse.--"),
+            (310, "Dee won the need roll on 2 item(s): Spider Leg with a roll of 70."),
+            (311, "--Dee has looted a Spider Leg from a spider's corpse.--"),
+            (320, "Dee won the greed roll on 1 item(s): Rat Whisker with a roll of 20."),
+            (321, "--Dee has looted a Rat Whisker from a rat's corpse.--"),
+            // No looted line anywhere near: the source is unknown, so it is neither boss loot nor trash.
+            (3000, "Eve won the need roll on 1 item(s): Odd Stone with a roll of 10."));
+        Assert.AreEqual(4, ledger.Groups.Count);
+        var tail = ledger.Awards.Single(a => a.Item == "Rat Tail");
+        var leg = ledger.Awards.Single(a => a.Item == "Spider Leg");
+
+        // Trash is hidden, yet its need wins are listed and counted, and an ignored item is still flagged.
+        var view = ledger.View(new(1, ["spider*"]));
+        Assert.AreEqual(1, view.Groups.Count);
+        // Eve's need win was never seen looted, so its group is hidden but isn't counted as a trash corpse.
+        Assert.AreEqual((3, 1, 4), (view.HiddenGroups, view.HiddenUnseen, view.HiddenItems));
+        CollectionAssert.AreEqual(new[]
+        {
+            new LootTrashNeed(tail.Id, tail.Time, "Rat Tail", 1, "Cal", "A rat's corpse"),
+            new LootTrashNeed(leg.Id, leg.Time, "Spider Leg", 2, "Dee", "A spider's corpse")
+        }, view.TrashNeeds.ToArray());
+        CollectionAssert.AreEqual(new LootPlayer[]
+        {
+            new("Cal", 1, 0, 0, 0, 0, 1, false, 1),
+            new("Dee", 0, 0, 0, 0, 0, 0, false, 1)
+        }, view.Players.ToArray());
+
+        // Showing everything adds trash items but never trash need wins to the limit.
+        var all = ledger.View(new(1, [], true));
+        Assert.AreEqual(2, all.TrashNeeds.Count);
+        CollectionAssert.AreEqual(new LootPlayer[]
+        {
+            new("Cal", 1, 0, 0, 0, 0, 2, false, 1),
+            new("Dee", 0, 1, 0, 0, 0, 3, false, 1),
+            new("Eve", 0, 0, 0, 0, 0, 1, false, 0)
+        }, all.Players.ToArray());
+    }
+
+    [TestMethod]
     public void AnnouncementsNameTheBossOnlyForThisRaid()
     {
         var ledger = Build(Zero,
