@@ -93,9 +93,8 @@ public sealed partial class MobSpeech
         if (parsed is null) return;
         switch (parsed.Kind)
         {
-            // Wild magic nukes now and then heal the mob they hit, so those heals say nothing about the target.
-            case EventKind.Heal when parsed.Actor.Length > 0 && parsed.Target.Length > 0 &&
-                !action.Contains(" by Wild", StringComparison.Ordinal):
+            // As in RaidSide, a heal of a few hit points proves nothing: some nukes "heal" the mob they hit.
+            case EventKind.Heal when parsed.Amount >= RaidSide.MinHeal && parsed.Actor.Length > 0 && parsed.Target.Length > 0:
                 Pair(healed, parsed.Actor, parsed.Target);
                 break;
             case EventKind.Identity when parsed.Signature.Contains("|PLAYER|", StringComparison.Ordinal) ||

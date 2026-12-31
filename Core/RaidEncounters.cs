@@ -63,7 +63,7 @@ public sealed class RaidSide
 {
     private static readonly string[] PetWords = ["pet", "warder", "ward", "familiar"];
     // A few hit points prove nothing: some nukes "heal" an NPC they hit for 2 or 3 (Kron's Maelstrom, Wildmana Barrage).
-    private const long MinHeal = 10;
+    internal const long MinHeal = 10;
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private readonly HashSet<string> players = new(Names);
     private readonly HashSet<string> pets = new(Names);

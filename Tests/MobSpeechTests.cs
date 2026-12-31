@@ -83,10 +83,10 @@ public sealed class MobSpeechTests
             "Brakk has joined the raid.",
             "Brakk hits YOU for 300 points of damage.",
             "Brakk says, 'secret three'"));
-        // Looting a corpse names the looter, not the mob, and a wild magic nuke's heal on the mob proves nothing.
+        // Looting a corpse names the looter, not the mob, and a nuke's few-point "heal" on the mob proves nothing.
         var log = Log("Aria",
             Start.AddHours(-3).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + "--Sorna has looted a Thorn from Thornbustle's corpse.--",
-            Line(0, "Sorna healed Thornbustle for 2 hit points by Wildmana Barrage Rk. II. (Critical)"),
+            Line(0, "Sorna healed Thornbustle for 3 hit points by Kron's Maelstrom."),
             Line(1, "Sorna hits Thornbustle for 300 points of damage."),
             Line(2, "Thornbustle says, 'Grow, my children.'"));
         CollectionAssert.AreEqual(new[] { "Thornbustle says, 'Grow, my children.'" },
