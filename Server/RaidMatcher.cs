@@ -20,7 +20,8 @@ public static class RaidMatcher
             .Select(r => (r.Raid, r.From, r.To, Line: RaidWindowMatch.Line(start, end, r.From, r.To),
                 Overlap: RaidRoster.Compare(characters, r.Raid.BuiltRoster!.Split(','))))
             .Where(r => r.Line != null && r.Overlap.Same)
-            .OrderByDescending(r => r.Overlap.Shared).ThenBy(r => r.Line!.Cost)
+            // Pages of the very same raid tie: the first one made comes first, the one its raiders were sent to.
+            .OrderByDescending(r => r.Overlap.Shared).ThenBy(r => r.Line!.Cost).ThenBy(r => r.Raid.Created)
             .Take(Most)
             .Select(r => new RaidMatch(r.Raid.RowKey, r.Raid.Title, Rules.Stamp(r.From), Rules.Stamp(r.To), r.Overlap.Shared,
                 r.Overlap.Mine, r.Overlap.Theirs))

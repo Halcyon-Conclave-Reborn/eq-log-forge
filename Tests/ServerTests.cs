@@ -217,10 +217,11 @@ public sealed class ServerTests
         string[] Names(string prefix, int count) =>
             [.. Enumerable.Range(0, count).Select(i => prefix + (char)('a' + i / 26) + (char)('a' + i % 26))];
         var east = Names("East", 30);
-        RaidEntity Page(string id, string[] roster, int hours = 0, bool listed = true) => new()
+        RaidEntity Page(string id, string[] roster, int hours = 0, bool listed = true, int minutes = 0) => new()
         {
             RowKey = id, Title = id, Listed = listed, BuiltStart = Rules.Stamp(Start.AddHours(hours)),
-            BuiltEnd = Rules.Stamp(Start.AddHours(hours + 3)), BuiltRoster = string.Join(",", roster)
+            BuiltEnd = Rules.Stamp(Start.AddHours(hours + 3)), BuiltRoster = string.Join(",", roster),
+            Created = DateTimeOffset.UnixEpoch.AddMinutes(minutes)
         };
         // The raider's log: most of the east-coast guild's raid, on their own clock.
         var mine = east[..20];
@@ -239,6 +240,10 @@ public sealed class ServerTests
         found = RaidMatcher.Find([Page("a", east[..10]), Page("b", east), Page("c", east[..15]), Page("d", east[..12])],
             Start, Start.AddHours(3), mine);
         CollectionAssert.AreEqual(new[] { "b", "c", "d" }, found.Select(m => m.Id).ToArray());
+        // Pages of the very same raid (one started again by mistake) tie: the first made comes first.
+        found = RaidMatcher.Find([Page("third", east, minutes: 30), Page("first", east), Page("fourth", east, minutes: 60),
+            Page("second", east, minutes: 10)], Start, Start.AddHours(3), mine);
+        CollectionAssert.AreEqual(new[] { "first", "second", "third" }, found.Select(m => m.Id).ToArray());
 
         Assert.AreEqual(3, RaidMatcher.Characters(new(null, null, "Aria", ["Borin", "a rotdog", "BORIN", "Cyke`s pet", "Dorn"])).Length);
         Assert.AreEqual(1, RaidMatcher.Characters(new(null, null, null, [null!, "Borin"])).Length);
