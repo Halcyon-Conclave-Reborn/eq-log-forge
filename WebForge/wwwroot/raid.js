@@ -18,7 +18,9 @@
     // The edit link stays in this browser, not in the address bar where it's easy to share by mistake.
     history.replaceState(null, '', `#${id}`);
   }
-  const state = { raid: null, shown: null, summary: '', poll: 0, sending: false };
+  // report: a report is on the page; seen: one has been, since the page opened; engaged: the reader has used the Logs
+  // card (or dropped files), so a first report opens on it rather than on the Summary.
+  const state = { raid: null, shown: null, summary: '', poll: 0, sending: false, report: false, seen: false, engaged: false };
   const watchers = [];
   const token = () => store.editToken(id);
 
@@ -217,6 +219,17 @@
     $('raid-meta').textContent = [when, r.server, own && Number.isInteger(results.utcOffset) ? `times in the raid on ${own}` : own,
       r.listed ? null : 'Unlisted'].filter(Boolean).join(' · ');
     $('raid-meta').title = (results && spanTitle(results.start, results.end, results.utcOffset, results.reference)) ?? '';
+    $('raid-actions').hidden = false;
+    $('head-settings').hidden = !r.editor;
+    const chip = $('raid-state');
+    chip.hidden = false;
+    chip.textContent = stateText(r);
+    chip.className = `raid-state${r.status === 'failed' ? ' failed' : BUSY.has(r.status) ? ' busy' : ''}`;
+    const senders = [...new Set(r.uploads.filter((u) => u.state === 'ready').map((u) => u.name))];
+    chip.title = senders.length ? `Sent by ${senders.join(', ')}. Show the logs.` : 'Show the logs';
+    // The page's first report comes in a moment: the Logs card waits in its tab rather than flashing up first.
+    const base = results?.base ?? null;
+    document.body.classList.toggle('report-coming', !!base && base !== state.shown && !state.seen && !state.engaged);
     $('uploads').hidden = false;
     $('raid-status').textContent = statusText(r);
     $('raid-status').className = r.status === 'failed' ? 'notice error' : 'notice';
@@ -253,6 +266,19 @@
     }
   }
 
+  // The same, short, for the header.
+  function stateText(r) {
+    const ready = r.uploads.filter((u) => u.state === 'ready').length;
+    switch (r.status) {
+      case 'empty': return 'No logs yet';
+      case 'checking': return 'Checking a new clip…';
+      case 'queued': return 'Waiting to merge…';
+      case 'building': return 'Merging…';
+      case 'failed': return 'Merge failed';
+      default: return `${ready === 1 ? 'One log' : `${ready} logs`} merged`;
+    }
+  }
+
   function uploadState(u) {
     switch (u.state) {
       case 'ready': return 'Merged in';
@@ -273,6 +299,12 @@
     if (base === state.shown) return;
     state.shown = base;
     state.roster = null;
+    // The page keeps its height while one report gives way to the next, so the reader's place isn't lost.
+    const main = document.querySelector('main');
+    if (state.report) main.style.minHeight = `${main.offsetHeight}px`;
+    state.report = false;
+    // Hiding the report (with the Logs card in its tab) loses the focus; the card gets it back once the report is back.
+    const focused = document.activeElement;
     window.ForgeViews?.timeline?.clear();
     window.ForgeViews?.fights?.clear();
     window.ForgeViews?.deaths?.clear();
@@ -285,7 +317,24 @@
     window.ForgeViews?.abilities?.clear();
     window.ForgeViews?.buffs?.clear();
     $('step-result').hidden = true;
-    if (!base) return;
+    $('head-download').hidden = $('head-copy').hidden = true;
+    if (!base) {
+      cards(false, focused);
+      main.style.minHeight = '';
+      return;
+    }
+    try {
+      await showReport(base, focused);
+    } catch (e) {
+      if (base === state.shown) cards(false, focused);
+      throw e;
+    } finally {
+      if (base === state.shown) document.body.classList.remove('report-coming');
+      setTimeout(() => { main.style.minHeight = ''; }, 1500);
+    }
+  }
+
+  async function showReport(base, focused) {
     const read = async (name, json = true) => {
       const response = await fetch(base + name, { credentials: 'omit' });
       if (!response.ok) throw new Error(`The raid's results couldn't be read (${response.status}). Reload the page.`);
@@ -321,7 +370,10 @@
     const call = engine(base, manifest);
     // Tools/web-e2e/raidpages.cjs checks these answers against the engine's.
     window.ForgeRaidResults = call;
+    // A reader busy in the Logs card when the first report comes keeps it where it was, in the Logs tab.
+    const keep = state.engaged && !state.seen ? $('add-log').getBoundingClientRect().top : null;
     window.ForgeViews?.tabs?.show();
+    cards(true, focused);
     window.ForgeViews?.timeline?.show(call);
     window.ForgeViews?.encounters?.show(call, r, { suggest: false, storedFights: true });
     window.ForgeViews?.fights?.show(call, r, { differ: false });
@@ -332,6 +384,58 @@
     window.ForgeViews?.graphs?.show(call, r);
     window.ForgeViews?.abilities?.show(call, r);
     window.ForgeViews?.buffs?.show(call, r);
+    state.report = state.seen = true;
+    document.body.classList.add('has-report');
+    $('head-download').hidden = !r.exportable;
+    if (r.exportable) {
+      $('head-download').href = $('download').href;
+      $('head-download').setAttribute('download', manifest.fileName);
+    }
+    $('head-copy').hidden = !state.summary;
+    if (keep !== null) {
+      logsTab();
+      align($('add-log'), keep);
+    }
+  }
+
+  // The Logs card and the raid's settings: in the Logs tab above the master log while there's a report (tabs.js moves
+  // every [data-view] into its tab, after what's there already), up front otherwise. Moving them loses the focus, so
+  // whatever had it gets it back.
+  function cards(inReport, focused = document.activeElement) {
+    const at = inReport ? $('step-result') : $('report');
+    if (inReport && !at.closest('[data-panel]')) return;
+    if ($('uploads').nextElementSibling !== $('editor') || $('editor').nextElementSibling !== at) at.before($('uploads'), $('editor'));
+    if (!inReport) document.body.classList.remove('has-report');
+    if (focused && focused !== document.activeElement && focused.isConnected
+      && ($('uploads').contains(focused) || $('editor').contains(focused))) focused.focus({ preventScroll: true });
+  }
+
+  function logsTab() {
+    if (state.report && window.ForgeViews?.tabs?.current?.() !== 'logs') {
+      document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: 'logs' } }));
+    }
+  }
+
+  // Scrolls target to `at` pixels from the top of the window (by default just under the report's bar), and keeps it
+  // there for a few frames while the bar pins and folds (tabs.js).
+  function align(target, at = null) {
+    let frames = 12;
+    const step = () => {
+      const report = $('report');
+      const bar = report?.classList.contains('pinned') ? report.querySelector('.report-top')?.offsetHeight ?? 0 : 0;
+      const off = target.getBoundingClientRect().top - (at ?? bar + 12);
+      if (Math.abs(off) > 1) window.scrollBy(0, off);
+      if (--frames > 0) requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  // The header's buttons: what they open is in the Logs tab when there's a report.
+  function reveal(target) {
+    state.engaged = true;
+    document.body.classList.remove('report-coming');
+    logsTab();
+    align(target);
   }
 
   // ---------- Sending a clip ----------
@@ -442,6 +546,41 @@
   $('delete-no').addEventListener('click', keepRaid);
   $('delete-yes').addEventListener('click', deleteRaid);
   $('copy-summary').addEventListener('click', (e) => copy(state.summary, e.target));
+  $('head-copy').addEventListener('click', (e) => copy(state.summary, e.currentTarget));
+  $('head-add').addEventListener('click', () => reveal($('add-log')));
+  $('head-settings').addEventListener('click', () => reveal($('editor')));
+  $('raid-state').addEventListener('click', () => reveal($('uploads')));
+  for (const type of ['pointerdown', 'focusin']) $('uploads').addEventListener(type, () => { state.engaged = true; });
+  // Files dragged over the page: wherever they're dropped they go to Add my log (send.js; a lone clip zip to "Add a zip
+  // I already made", raid-send.js), which comes into sight in the Logs tab. Listening first, so the tab is open by then.
+  const carriesFiles = (event) => [...(event.dataTransfer?.types ?? [])].includes('Files');
+  // The overlay goes once the files leave the window or are dropped, or (a drag given up, say) when dragover stops coming.
+  let dragTimer = 0;
+  const dragging = (on) => {
+    clearTimeout(dragTimer);
+    document.body.classList.toggle('dragging', on);
+    if (on) dragTimer = setTimeout(() => dragging(false), 1000);
+  };
+  for (const type of ['dragenter', 'dragover']) {
+    document.addEventListener(type, (event) => {
+      if (carriesFiles(event) && !$('uploads').hidden) dragging(true);
+    }, true);
+  }
+  document.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget === null) dragging(false);
+  }, true);
+  document.addEventListener('drop', (event) => {
+    dragging(false);
+    if (!carriesFiles(event) || $('uploads').hidden) return;
+    state.engaged = true;
+    document.body.classList.remove('report-coming');
+    if (!state.report) return;
+    logsTab();
+    // A lone zip is scrolled to by raid-send.js, everything else here.
+    const items = [...(event.dataTransfer.items ?? [])].filter((item) => item.kind === 'file');
+    const zip = items.length === 1 && !items[0].webkitGetAsEntry?.()?.isDirectory && /\.zip$/i.test(items[0].getAsFile()?.name ?? '');
+    if (!zip) align($('add-log'));
+  }, true);
   // A link to another raid (or an edit link) in the same tab: load that one. The report's own address changes (the
   // tab, the pick: tabs.js) keep the same raid.
   window.addEventListener('hashchange', () => {
