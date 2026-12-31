@@ -58,6 +58,7 @@ const { cases } = config.webForge;
 const sendConfig = config.send;
 const { clipper, unzip, raidLine } = require('./clipper.cjs');
 const { checkSegments } = require('./segments.cjs');
+const { checkDeaths } = require('./deaths.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
@@ -304,9 +305,10 @@ function native(reference, start, end, clips, folder) {
     const clean = helper('fetch', CONNECTION, id, path.join(clipRoot, String(index)), ...ready.map((u) => u.id));
     r.chat = Object.fromEntries(clean.map((zip) => [path.basename(zip), chatIn(zip, path.join(folder, 'unzipped', path.basename(zip))).length]));
     for (const [zip, n] of Object.entries(r.chat)) if (n) problem(`${zip} still holds ${n} chat lines`);
+    let master = null;
     if (manifest.exportable) {
       const expected = native(manifest.reference, manifest.start, manifest.end, clean, path.join(folder, 'native'));
-      const master = await read(manifest.fileName, false);
+      master = await read(manifest.fileName, false);
       r.master = { name: manifest.fileName, bytes: master.length, identical: master.equals(expected.bytes), sameName: expected.name === manifest.fileName };
       if (!r.master.identical || !r.master.sameName) problem(`the stored master log differs from the command-line Forge's (${expected.name})`);
     } else problem('the raid has no master log');
@@ -341,6 +343,7 @@ function native(reference, start, end, clips, folder) {
       got['fight-0'] = await call('fight', { start: got.fights.start, end: got.fights.end });
       for (const f of got.fights.fights) got[`fight-${f.number}`] = await call('fight', { start: f.start, end: f.end });
       for (const f of got.fights.fights) got[`breakdown-${f.number}`] = await call('breakdown', { number: f.number });
+      for (const f of got.fights.fights) got[`deaths-${f.number}`] = await call('deaths', { number: f.number });
       got.loot = await call('loot', { settings: JSON.stringify({ everything: true }) });
       got.lootSettings = [];
       for (const s of lootSettings) got.lootSettings.push(await call('loot', { settings: JSON.stringify(s) }));
@@ -370,6 +373,14 @@ function native(reference, start, end, clips, folder) {
       const raw = await read(`breakdown-${f.number}.json`, false);
       if (!same(JSON.parse(raw.toString('utf8')), engine[`breakdown-${f.number}`])) problem(`breakdown-${f.number}.json differs from the engine's answer`);
       Object.assign(r.breakdowns, { files: r.breakdowns.files + 1, bytes: r.breakdowns.bytes + raw.length, largest: Math.max(r.breakdowns.largest, raw.length) });
+    }
+    // Each fight's death timelines (the Deaths tab).
+    if (!manifest.deaths) problem('the manifest doesn\'t say the death timelines are stored');
+    r.deathFiles = { files: 0, bytes: 0, largest: 0 };
+    for (const f of engine.fights.fights) {
+      const raw = await read(`deaths-${f.number}.json`, false);
+      if (!same(JSON.parse(raw.toString('utf8')), engine[`deaths-${f.number}`])) problem(`deaths-${f.number}.json differs from the engine's answer`);
+      Object.assign(r.deathFiles, { files: r.deathFiles.files + 1, bytes: r.deathFiles.bytes + raw.length, largest: Math.max(r.deathFiles.largest, raw.length) });
     }
     if (manifest.fights !== engine.fights.fights.length) problem(`the manifest lists ${manifest.fights} fights, the engine ${engine.fights.fights.length}`);
     // What the raid fought: the case's bosses, and the name they suggest kept beside the creator's title, never over it.
@@ -486,6 +497,34 @@ function native(reference, start, end, clips, folder) {
     const segments = await checkSegments(page, folder);
     r.page.segments = segments.r;
     for (const p of segments.problems) problem(`raid.html's segments: ${p}`);
+    // The Deaths tab from the stored deaths-N.json, against the stored master log (deaths.cjs).
+    if (master) {
+      const deaths = await checkDeaths(page, folder, master);
+      r.page.deaths = deaths.r;
+      for (const p of deaths.problems) problem(`raid.html's deaths: ${p}`);
+    }
+    // A raid merged before the Deaths tab (its manifest without "deaths"): a death in the Summary still opens its recap.
+    {
+      const old = await browser.newPage();
+      await old.route(`${stored}manifest.json`, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        delete json.deaths;
+        await route.fulfill({ response, json });
+      });
+      await old.goto(`${base}raid.html#${id}`);
+      const death = old.locator('.seg-panel[data-metric="deaths"] tbody tr button.bd-link').first();
+      if (await death.waitFor({ timeout: 120000 }).then(() => true, () => false)) {
+        await death.click();
+        r.page.oldRaidRecap = await old.locator('dialog.bd-dialog[open] .bd-death.open').waitFor({ timeout: 60000 }).then(() => true, () => false);
+        if (!r.page.oldRaidRecap) problem('on a raid merged before the Deaths tab, a death didn\'t open its recap');
+        r.page.oldRaidTimelines = await old.evaluate(() => window.ForgeViews.deaths.has(1));
+        if (r.page.oldRaidTimelines) problem('a raid merged before the Deaths tab says it has death timelines');
+      } else if (engine.fights.fights.some((f) => engine[`deaths-${f.number}`].deaths.some((d) => d.ours))) {
+        problem('on a raid merged before the Deaths tab, the Summary lists no deaths');
+      }
+      await old.close();
+    }
     if (r.page.download !== stored + manifest.fileName) problem(`the download link is ${r.page.download}`);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(folder, 'raid.png'), fullPage: true });

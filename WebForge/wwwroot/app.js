@@ -421,6 +421,7 @@
     $('saved').hidden = true;
     window.ForgeViews?.timeline?.clear();
     window.ForgeViews?.fights?.clear();
+    window.ForgeViews?.deaths?.clear();
     window.ForgeViews?.loot?.clear();
     window.ForgeViews?.encounters?.clear();
   }
@@ -454,6 +455,7 @@
     window.ForgeViews?.timeline?.show(call);
     window.ForgeViews?.encounters?.show(call, r);
     window.ForgeViews?.fights?.show(call, r);
+    window.ForgeViews?.deaths?.show(call);
     window.ForgeViews?.loot?.show(call, busy);
   }
 

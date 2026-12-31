@@ -14,7 +14,8 @@
 // in the same order, killed: null for "Not killed"); clicking the first must pick its fight on the timeline and in Fights
 // (encounters.png), and the copied summary note must name each expected kill. The segment picker's sums must add up
 // (segments.cjs; segments.png, segments-kills.png), and so must every pick's player breakdowns, which must also match each
-// fight's detail in Fights (breakdown.cjs; breakdown-*.png).
+// fight's detail in Fights (breakdown.cjs; breakdown-*.png). The Deaths tab's timelines must match the downloaded master
+// log (deaths.cjs; deaths.png, deaths-detail.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -22,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { checkSegments } = require('./segments.cjs');
+const { checkDeaths } = require('./deaths.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -345,6 +347,11 @@ function native(c, start, end, folder) {
     r.identical = web.equals(expected.bytes);
     r.bytes = web.length;
     if (!r.identical || !r.sameName) problems.push(`${c.name}: web master log differs from the command-line Forge`);
+
+    // The Deaths tab, every death against the master log (deaths.cjs; deaths.png, deaths-detail.png).
+    const deaths = await checkDeaths(page, folder, web);
+    r.deaths = deaths.r;
+    problems.push(...deaths.problems.map((p) => `${c.name}: deaths: ${p}`));
 
     if (c.startOver) {
       await page.click('#start-over');

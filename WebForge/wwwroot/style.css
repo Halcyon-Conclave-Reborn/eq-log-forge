@@ -900,3 +900,87 @@ table.bd-events { border: 1px solid var(--line); border-radius: 8px; }
   button.bd-death-head { grid-template-columns: 4.6rem minmax(0, 1fr); }
   .bd-death-head .blow, .bd-death-head .fight { grid-column: 2; text-align: left; }
 }
+/* deaths */
+.card.deaths {
+  --wide: min(1180px, calc(100vw - 56px));
+  --c: 240, 128, 128;
+  width: var(--wide); margin-left: calc(50% - var(--wide) / 2);
+}
+.dt-head h2 { margin-bottom: 4px; }
+.dt-head .hint { margin: 0 0 12px; }
+.dt-loading, .dt-empty { color: var(--muted); margin: 12px 0 0; }
+.dt-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 0 0 10px; font-size: 0.9rem; color: var(--muted); }
+.dt-filters select { padding: 5px 10px; font-size: 0.9rem; margin-left: 4px; }
+.dt-count { font-variant-numeric: tabular-nums; }
+.dt-scroll { border: 1px solid var(--line); border-radius: 10px; background: rgba(12, 17, 26, 0.6); overflow-x: auto; }
+.card.deaths > .dt-scroll { max-height: 420px; overflow-y: auto; }
+table.dt-list, table.dt-timeline { width: 100%; border-collapse: collapse; font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+.dt-list th, .dt-timeline th {
+  padding: 6px 8px; text-align: left; color: var(--muted); font-size: 0.68rem; font-weight: 600; letter-spacing: 0.07em;
+  text-transform: uppercase; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: #151c29; z-index: 1;
+}
+.dt-list th.num, .dt-timeline th.num { text-align: right; }
+.dt-list td, .dt-timeline td { padding: 4px 8px; border-bottom: 1px solid rgba(45, 58, 82, 0.4); white-space: nowrap; }
+.dt-list td.num, .dt-timeline td.num { text-align: right; }
+.dt-list .muted, .dt-timeline .muted, .dt-detail .muted { color: var(--muted); }
+.dt-list tr.dt-row { cursor: pointer; }
+.dt-list tr.dt-row:hover td { background: rgba(255, 255, 255, 0.03); }
+.dt-list tr.dt-row.on td { background: rgba(240, 128, 128, 0.1); }
+.dt-list tr.dt-row.on td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+.dt-list tr.outside td.fight { color: var(--gold); }
+.dt-list td.when, .dt-list td.into, .dt-list td.fight { color: var(--muted); }
+.dt-list td.who { font-weight: 600; max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.dt-list td.blow { max-width: 22em; overflow: hidden; text-overflow: ellipsis; }
+.dt-list td.blow .amount { color: var(--red); }
+.dt-list td.killer, .dt-list td.fight { max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
+.card.deaths button.more { margin-top: 8px; padding: 4px 12px; font-size: 0.85rem; }
+.dt-pick { margin: 12px 0 0; }
+
+.dt-detail { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); scroll-margin-top: 12px; }
+.dt-detail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 12px; }
+.card .dt-detail-head h3 { margin: 0; font-size: 1.3rem; font-weight: 600; }
+.dt-detail-head .dt-window { margin-left: auto; align-self: center; }
+.dt-window button { padding: 5px 12px; }
+dl.dt-summary {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; margin: 0 0 12px;
+}
+.dt-fact { padding: 8px 12px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--line); min-width: 0; }
+.dt-fact dt { color: var(--muted); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
+.dt-fact dd { margin: 2px 0 0; font-size: 0.9rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.dt-fact:first-child { border-color: rgba(240, 128, 128, 0.45); }
+.dt-fact:first-child b { color: var(--red); }
+.dt-taken { color: var(--red); }
+.dt-healed { color: #7ee2a8; }
+.dt-capped { margin: 0 0 10px; color: var(--gold-2); }
+.dt-detail > .dt-scroll { max-height: 640px; overflow-y: auto; }
+.dt-timeline td.what { white-space: normal; min-width: 18em; overflow-wrap: anywhere; }
+.dt-timeline td.when { color: var(--muted); width: 4.5em; }
+.dt-timeline tr.first td { border-top: 1px solid var(--line); }
+.dt-timeline tbody tr:first-child td { border-top: none; }
+.dt-timeline td.amount { width: 7em; }
+.dt-timeline td.run { width: 8em; color: var(--muted); }
+.dt-timeline td.run.taken { color: rgba(240, 128, 128, 0.8); }
+.dt-timeline td.run.healed { color: rgba(126, 226, 168, 0.8); }
+.dt-timeline tr.dt-hit td.amount { color: var(--red); }
+.dt-timeline tr.dt-heal td.amount { color: #7ee2a8; }
+.dt-timeline tr.dt-avoided td.what, .dt-timeline tr.dt-ko td.what { color: var(--muted); }
+.dt-timeline tr.dt-cast td.what b, .dt-timeline tr.dt-ability td.what b { color: var(--gold-2); }
+.dt-timeline tr.dt-effect td.what b { color: #a9b8ff; }
+.dt-timeline tr.dt-interrupt td.what, .dt-timeline tr.dt-taunt td.what { color: #f2a65a; }
+.dt-timeline tr.dt-speech td.what { color: #d9c3ff; font-style: italic; }
+.dt-timeline tr.dt-speech.named td { background: rgba(217, 195, 255, 0.07); }
+.dt-timeline tr.dt-died td.what { color: var(--muted); }
+.dt-timeline tr.dt-died td.what b { color: var(--text); }
+.dt-timeline tr.blow td { background: rgba(240, 128, 128, 0.12); }
+.dt-timeline tr.blow td.amount { font-weight: 700; }
+.dt-timeline tfoot td { border-top: 2px solid rgba(240, 128, 128, 0.5); border-bottom: none; background: rgba(240, 128, 128, 0.06); }
+.dt-timeline tfoot td.what b { color: var(--red); }
+.dt-spell.known { text-decoration: underline dotted rgba(255, 255, 255, 0.35); text-underline-offset: 3px; cursor: help; }
+.bd-kind.s1 { color: var(--teal); border-color: rgba(127, 209, 199, 0.4); }
+.bd-kind.s2 { color: var(--red); border-color: rgba(240, 128, 128, 0.4); }
+
+@media (max-width: 700px) {
+  .dt-detail-head .dt-window { margin-left: 0; }
+  .dt-timeline td.run { display: none; }
+  .dt-timeline th:nth-child(n+4) { display: none; }
+}
