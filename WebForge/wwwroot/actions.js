@@ -4,7 +4,8 @@
 // fight, as the segment picker has it) and draw lanes over the picked time, like Warcraft Logs' casts timeline: the picked
 // stretches side by side, each a little apart.
 //
-//   window.ForgeActions: { el, count, plural, duration, clock, stamp, parse, load(pick), lanes(options), view(options) }
+//   window.ForgeActions: { el, count, plural, duration, clock, stamp, parse, load(pick), lanes(options), view(options),
+//     tip(event, text), untip() (the lanes' tooltip, for other drawings) }
 (function () {
   'use strict';
 
@@ -318,5 +319,5 @@
     };
   }
 
-  window.ForgeActions = { el, count, plural, duration, clock, stamp, parse, load, lanes, view, describe };
+  window.ForgeActions = { el, count, plural, duration, clock, stamp, parse, load, lanes, view, describe, tip: showTip, untip: hideTip };
 })();

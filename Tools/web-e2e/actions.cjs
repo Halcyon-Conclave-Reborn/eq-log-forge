@@ -9,9 +9,10 @@
 //   a player must list their abilities adding up to their uses; By ability, clicking the top one must list its users
 //   adding up to its uses; 'forge:open' must open a named player;
 // - the Buffs & Debuffs tab must say uptime is an estimate, and its targets' landings add up to every landing in the data
-//   (or, with none, say so).
-// Screenshots: abilities.png, abilities-player.png, abilities-ability.png and buffs.png, at 1280 and 1920 wide
-// (abilities-1920.png and so on).
+//   (or, with none, say so); the target with the most gaps must have an up-and-down strip per effect, each drawing the
+//   gaps its table counts, all over the same time, and hovering a gap must say when it was down.
+// Screenshots: abilities.png, abilities-player.png, abilities-ability.png, buffs.png and buffs-strips.png, at 1280 and
+// 1920 wide (abilities-1920.png and so on).
 const path = require('path');
 const { showView } = require('./views.cjs');
 
@@ -109,6 +110,19 @@ async function shoot(page, view, name, folder) {
   await page.locator(`[data-view="${view}"]`).screenshot({ path: path.join(folder, `${name}.png`) });
 }
 
+// A target's strips, from the legend down through (at most 1500 pixels of) its tables, taken from the top of the page so
+// the pinned fight picker doesn't cover them.
+async function shootStrips(page, file) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const view = await page.locator('[data-view="buffs"]').boundingBox().catch(() => null);
+  const legend = await page.locator('[data-view="buffs"] .bf-legend').boundingBox().catch(() => null);
+  const tables = await page.locator('[data-view="buffs"] table:has(.bf-strip)').evaluateAll((t) => t.map((x) => x.getBoundingClientRect().bottom));
+  if (!view || !legend || !tables.length) return;
+  const top = legend.y - 12;
+  const bottom = Math.min(Math.max(...tables) + 12, top + 1500);
+  await page.screenshot({ path: file, fullPage: true, clip: { x: view.x, y: top, width: view.width, height: bottom - top } }).catch(() => {});
+}
+
 // The tabs on the current pick (everything): sums, click-throughs and screenshots at two widths.
 async function checkViews(page, folder) {
   const problems = [];
@@ -148,6 +162,8 @@ async function checkViews(page, folder) {
     const players = await root.locator('tr[data-actor]').count();
     const total = await rowSum(page, '[data-view="abilities"] tr[data-actor]', 'data-count');
     if (total !== want.uses) problems.push(`${label}: Abilities' players add up to ${total} uses, the data has ${want.uses}`);
+    // The chart draws on the next animation frame after the table.
+    if (want.uses) await root.locator('.ac-chart .ac-tick').first().waitFor({ state: 'attached', timeout: 10000 }).catch(() => {});
     const lanes = await root.locator('.ac-lane').count();
     if (want.uses && !lanes) problems.push(`${label}: Abilities draws no lanes`);
     const ticks = await root.locator('.ac-chart').first().locator('.ac-tick').count();
@@ -232,14 +248,52 @@ async function checkViews(page, folder) {
     }
     r[label].buffs = { targets: await buffs.locator('tr[data-target]').count(), landed };
     await shoot(page, 'buffs', `buffs${suffix}`, folder);
+
+    // The up-and-down strips of the target with the most gaps: one per effect, each with the gaps the table counts, all
+    // over the same picked time; hovering a gap says when it was down.
+    const most = await buffs.locator('tr[data-target]').evaluateAll((rows) => rows.map((t) => [t.dataset.target, Number(t.dataset.gaps)])
+      .sort((a, b) => b[1] - a[1])[0] ?? null);
+    if (most) {
+      await showView(page, 'buffs', { target: most[0] });
+      await buffs.locator('tr[data-effect]').first().waitFor({ timeout: 30000 }).catch(() => {});
+      const strips = await buffs.locator('tr[data-effect]').evaluateAll((rows) => rows.map((row) => {
+        const s = row.querySelector('.bf-strip');
+        const parts = s ? [...s.querySelectorAll('.bf-s')] : [];
+        return { effect: row.dataset.effect, strip: !!s, gaps: s?.dataset.gaps === undefined ? null : Number(s.dataset.gaps),
+          drawn: parts.filter((p) => p.dataset.kind === 'gap').length, width: parts.reduce((n, p) => n + parseFloat(p.style.width), 0) };
+      }));
+      const noStrip = strips.filter((s) => !s.strip).map((s) => s.effect);
+      if (noStrip.length) problems.push(`${label}: ${most[0]}'s ${noStrip.slice(0, 3).join(', ')} have no strip`);
+      const off = strips.filter((s) => s.gaps !== null && s.drawn !== s.gaps);
+      if (off.length) problems.push(`${label}: ${most[0]}'s ${off[0].effect} strip draws ${off[0].drawn} gaps, not ${off[0].gaps}`);
+      const counted = strips.reduce((n, s) => n + (s.gaps ?? 0), 0);
+      if (counted !== most[1]) problems.push(`${label}: ${most[0]}'s strips have ${counted} gaps, the list ${most[1]}`);
+      const widths = strips.filter((s) => s.strip).map((s) => s.width);
+      if (widths.some((w) => Math.abs(w - widths[0]) > 0.05 || w > 100.01)) problems.push(`${label}: ${most[0]}'s strips span ${[...new Set(widths.map((w) => w.toFixed(2)))].join(', ')}%`);
+      r[label].strips = { target: most[0], effects: strips.length, gaps: counted, width: widths[0] && +widths[0].toFixed(2) };
+      const gap = buffs.locator('.bf-s.gap').first();
+      if (await gap.count()) {
+        await gap.scrollIntoViewIfNeeded();
+        await gap.hover({ force: true });
+        const tip = await page.locator('.ac-tip:not([hidden])').textContent({ timeout: 5000 }).catch(() => '');
+        const [from, to] = (await gap.getAttribute('data-span')).split('-');
+        if (!tip.includes(' down ') || !tip.includes(`${from} – ${to}`)) problems.push(`${label}: hovering a gap (${from}-${to}) says "${tip}"`);
+        r[label].strips.hover = tip.split('\n')[0];
+        await page.mouse.move(0, 0);
+      }
+      await shootStrips(page, path.join(folder, `buffs-strips${suffix}.png`));
+      await buffs.locator('button.ac-back').click();
+    }
   }
   await page.setViewportSize(size);
   return { r, problems };
 }
 
 // A constructed fight (what today's logs don't have yet: abilities, interrupts, landings, wear-offs, a carried-in landing,
-// a death) drawn by the tabs on a page of their own: the numbers must be the ones worked out by hand below.
-// Screenshots: abilities-sample.png, buffs-sample.png (a raider with gaps), buffs-sample-list.png.
+// a death) drawn by the tabs on a page of their own: the numbers, and the strips' parts and hovers, must be the ones worked
+// out by hand below.
+// Screenshots: abilities-sample.png, buffs-sample.png (a raider with gaps), buffs-sample-mob.png (a mob's debuff, dead for
+// a while), buffs-sample-list.png.
 async function checkSample(context, base, folder) {
   const problems = [];
   const page = await context.newPage();
@@ -323,6 +377,34 @@ async function checkSample(context, base, folder) {
   if (effects !== 'Shield of Words:3:0.680,Complete Heal:1:-') problems.push(`sample: Tankard's effects are ${effects}`);
   const gaps = await bf.locator('.ac-gaps li').allInnerTexts();
   if (gaps.length !== 2 || !gaps.every((g) => g.includes('down 40s'))) problems.push(`sample: Tankard's gaps are ${JSON.stringify(gaps)}`);
+  // The up-and-down strips: fight 1 (300 s) then fight 2 (100 s), 0.8% apart. Tankard was dead from 250 and not in fight 2;
+  // Complete Heal's duration isn't known, so its strip has the time he was there and a mark where it landed.
+  const strips = () => bf.locator('tr[data-effect]').evaluateAll((rows) => rows.map((row) => `${row.dataset.effect}: ` +
+    [...row.querySelectorAll('.bf-strip > *')].map((p) => p.dataset.kind ? `${p.dataset.kind} ${p.dataset.span}` : `${p.classList[1]}@${p.dataset.at}`).join(', ')));
+  const tipOf = async (part) => {
+    await part.hover({ force: true });
+    const text = await page.locator('.ac-tip:not([hidden])').textContent({ timeout: 5000 }).catch(() => '');
+    await page.mouse.move(0, 0);
+    return text;
+  };
+  const same = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) problems.push(`sample: ${what} are ${JSON.stringify(got)}`); };
+  same(await strips(), [
+    'Shield of Words: up 20:00:00-20:01:00, gap 20:01:00-20:01:40, up 20:01:40-20:02:40, gap 20:02:40-20:03:20, up 20:03:20-20:04:10, ' +
+      'dead 20:04:10-20:05:00, away 20:10:00-20:11:40',
+    'Complete Heal: there 20:00:00-20:04:10, dead 20:04:10-20:05:00, away 20:10:00-20:11:40, land@20:02:00'], 'Tankard\'s strips');
+  const shield = bf.locator('tr[data-effect="Shield of Words"] .bf-strip');
+  const placed = await shield.locator('.bf-s').evaluateAll((parts) => parts.map((p) => `${parseFloat(p.style.left).toFixed(2)}+${parseFloat(p.style.width).toFixed(2)}`));
+  // 300 of the 400 seconds over 99.2%: 74.4% for fight 1, its first gap from 60 to 100 seconds; fight 2 after the 0.8% apart.
+  if (placed[1] !== '14.88+9.92' || placed[6] !== '75.20+24.80') problems.push(`sample: Tankard's Shield of Words strip is placed ${placed.join(' ')}`);
+  if (await shield.getAttribute('data-gaps') !== '2') problems.push(`sample: Tankard's Shield of Words strip says ${await shield.getAttribute('data-gaps')} gaps`);
+  const shieldTip = await tipOf(shield.locator('.bf-s.gap').nth(1));
+  if (shieldTip !== 'Shield of Words down 40s\n20:02:40 – 20:03:20') problems.push(`sample: hovering Tankard's second gap says ${JSON.stringify(shieldTip)}`);
+  const deadTip = await tipOf(shield.locator('.bf-s.dead'));
+  if (deadTip !== 'Tankard was dead\n20:04:10 – 20:05:00') problems.push(`sample: hovering Tankard's death says ${JSON.stringify(deadTip)}`);
+  await bf.locator('.ac-gaps li').first().hover();
+  const hot = await bf.locator('.bf-s.gap.hot').evaluateAll((parts) => parts.map((p) => p.dataset.span));
+  if (hot.join() !== '20:01:00-20:01:40') problems.push(`sample: hovering the first listed gap lights ${JSON.stringify(hot)}`);
+  await page.mouse.move(0, 0);
   await showView(page, 'buffs', { target: 'a stone golem' });
   const mob = await bf.locator('tr[data-effect]').evaluateAll((rows) => rows.map((r) =>
     `${r.dataset.effect}:${r.querySelector('[data-uptime]')?.dataset.uptime ?? '-'}`).join());
@@ -330,12 +412,26 @@ async function checkSample(context, base, folder) {
   // Down from its wear-off at 150 to fight 1's end, and nothing for fight 2, which it wasn't in.
   const golemGaps = await bf.locator('.ac-gaps li').allInnerTexts();
   if (golemGaps.length !== 1 || !golemGaps[0].includes('down 2m 30s')) problems.push(`sample: the stone golem's gaps are ${JSON.stringify(golemGaps)}`);
+  same(await strips(), ['Malosini: before 20:00:00-20:00:30, up 20:00:30-20:02:30, gap 20:02:30-20:05:00, away 20:10:00-20:11:40'], 'the stone golem\'s strips');
+  const golemTip = await tipOf(bf.locator('.bf-s.gap'));
+  if (golemTip !== 'Malosini down 2m 30s\n20:02:30 – 20:05:00\nIt wore off at 20:02:30.') problems.push(`sample: hovering the stone golem's gap says ${JSON.stringify(golemTip)}`);
   await showView(page, 'buffs', { target: 'a mud golem' });
   const mud = await bf.locator('tr[data-effect]').evaluateAll((rows) => rows.map((r) =>
     `${r.dataset.effect}:${r.querySelector('[data-uptime]')?.dataset.uptime ?? '-'}`).join());
   if (mud !== 'Malosini:0.714') problems.push(`sample: the mud golem's effects are ${mud}`);
   const mudGaps = await bf.locator('.ac-gaps li').allInnerTexts();
   if (mudGaps.length !== 1 || !mudGaps[0].includes('down 10s') || !mudGaps[0].includes('died')) problems.push(`sample: the mud golem's gaps are ${JSON.stringify(mudGaps)}`);
+  // Not in fight 1; dead from 40 until Malosini landed again at 70.
+  same(await strips(), ['Malosini: away 20:00:00-20:05:00, before 20:10:00-20:10:10, up 20:10:10-20:10:30, gap 20:10:30-20:10:40, ' +
+    'dead 20:10:40-20:11:10, up 20:11:10-20:11:40'], 'the mud golem\'s strips');
+  const mudTip = await tipOf(bf.locator('.bf-s.gap'));
+  if (mudTip !== 'Malosini down 10s\n20:10:30 – 20:10:40\n(until a mud golem died)') problems.push(`sample: hovering the mud golem's gap says ${JSON.stringify(mudTip)}`);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shoot(page, 'buffs', 'buffs-sample-mob', folder);
+  await showView(page, 'buffs', { target: 'Clerica' });
+  same(await strips(), ['Brell\'s Stone Balm: there 20:00:00-20:05:00, there 20:10:00-20:11:40, land@20:10:10'], 'Clerica\'s strips');
+  const markTip = await tipOf(bf.locator('.bf-m'));
+  if (!markTip.startsWith('Brell\'s Stone Balm landed on Clerica')) problems.push(`sample: hovering Clerica's landing mark says ${JSON.stringify(markTip)}`);
   await showView(page, 'buffs', { target: 'Tankard', effect: 'Shield of Words' });
   await page.evaluate(() => window.scrollTo(0, 0));
   await shoot(page, 'buffs', 'buffs-sample', folder);
