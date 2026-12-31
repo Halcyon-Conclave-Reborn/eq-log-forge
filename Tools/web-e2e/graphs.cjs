@@ -13,7 +13,7 @@
 // Screenshots: graphs-1280.png, graphs-1920.png (everything), graphs-hover.png (a tooltip), graphs-zoom.png (after the drag),
 // graphs-healing.png (one fight followed).
 const path = require('path');
-const { showView } = require('./views.cjs');
+const { showView, showPicker } = require('./views.cjs');
 
 const METRICS = ['dealt', 'taken', 'healing'];
 
@@ -281,9 +281,10 @@ async function checkGraphs(page, folder) {
   if (await clear.isVisible()) await clear.click();
   problems.push(...await againstSummary(page, 'after Clear zoom'));
 
-  // The Kills pick, if there is one.
+  // The Kills pick, if there is one. The picker folds while pinned, so it's shown whole before its chips are clicked.
   const kills = page.locator('.seg [data-chip="kills"]');
   if (await kills.count() && !await kills.isDisabled()) {
+    await showPicker(page);
     await kills.click();
     await page.waitForTimeout(200);
     await ready(page);
@@ -293,6 +294,7 @@ async function checkGraphs(page, folder) {
     }, null, { timeout: 60000 }).catch(() => {});
     problems.push(...await againstSummary(page, 'kills'));
     r.kills = await page.evaluate(() => window.ForgeViews.segments.current().fights.length);
+    await showPicker(page);
     await page.locator('.seg [data-chip="all"]').click();
     await page.waitForTimeout(200);
   }

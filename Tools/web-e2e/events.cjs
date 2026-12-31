@@ -48,8 +48,9 @@ async function checkRace(context, url, fights, problems) {
   await page.route(pattern, handler);
   try {
     await page.goto(url);
-    await page.locator('#events-view').waitFor({ state: 'visible', timeout: 120000 });
-    await page.locator('#events-view').scrollIntoViewIfNeeded();
+    // The lines load when the tab is first shown.
+    await page.locator('#tab-events').waitFor({ state: 'visible', timeout: 120000 });
+    await showView(page, 'events');
     await page.waitForFunction(() => window.ForgeViews.events.fights(), null, { timeout: 60000 });
     await page.waitForFunction(() => /Reading the lines/.test(document.querySelector('#events-view .ev-status')?.textContent ?? ''), null, { timeout: 30000 });
     const at = target.start;
@@ -89,7 +90,8 @@ async function checkEvents(page, folder, master, { race = false } = {}) {
     return current();
   };
 
-  await page.locator('#events-view').scrollIntoViewIfNeeded();
+  // The lines load when the tab is first shown.
+  await showView(page, 'events');
   await page.waitForFunction(() => window.ForgeViews.events.fights() || window.ForgeViews.events.current().missing, null, { timeout: 300000 });
   const fights = await page.evaluate(() => window.ForgeViews.events.fights());
   if (!fights?.length) {
