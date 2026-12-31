@@ -57,8 +57,8 @@ public sealed class MobSpeechTests
         Line(17, "Sorna quivers as a bolt of energy surges through them."),
         Line(18, ":~ Sorna secret emote."),
         Line(19, "Vorak has been slain by Brakk!"),
-        // A boss on the NPC list fights the raid and speaks; a listed name that never fights, or is also a raider's, never does.
-        Line(20, "Innoruuk hits Sorna for 100 points of damage."),
+        // A boss mauls a raider and speaks; a quest NPC that never fights, or a name that is also a raider's, never does.
+        Line(20, "Innoruuk mauls Sorna for 100 points of damage."),
         Line(20, Kept[3]),
         Line(20, "Mortimer says, 'secret mortimer'"),
         Line(21, "Lodizal has joined the raid."),
@@ -73,9 +73,9 @@ public sealed class MobSpeechTests
     [TestMethod]
     public void FightingRaidersMakesNoOneAMob()
     {
-        // A charmed raider hits the owner or is hit by the owner; a boss hits the owner.
+        // A charmed raider hits the owner or is hit by the owner; a boss mauls the owner.
         CollectionAssert.AreEqual(new[] { "Innoruuk says, 'Die.'" }, Speech(
-            "Innoruuk hits YOU for 100 points of damage.",
+            "Innoruuk mauls YOU for 100 points of damage.",
             "You hit Brakk for 300 points of damage.",
             "Brakk says, 'secret one'",
             "Brakk shouts, 'secret two'",
@@ -83,6 +83,12 @@ public sealed class MobSpeechTests
         CollectionAssert.AreEqual(Array.Empty<string>(), Speech(
             "Brakk hits YOU for 300 points of damage.",
             "Brakk says, 'secret three'"));
+        // A whole file with no sign of the charmed raider as a player, beside a boss that only hits.
+        CollectionAssert.AreEqual(Array.Empty<string>(), Speech(
+            "Anagorn hits YOU for 900 points of damage.",
+            "Raven hits YOU for 300 points of damage.",
+            "Raven says, 'secret'",
+            "Anagorn says, 'secret anagorn'"));
         // A player's say naming the boss as a pet's leader casts doubt on the boss, and never makes a raider a mob.
         CollectionAssert.AreEqual(Array.Empty<string>(), Speech(
             "Prankster says, 'My leader is Innoruuk.'",
@@ -94,7 +100,7 @@ public sealed class MobSpeechTests
     [TestMethod]
     public void APlayerAnywhereInTheLogIsNoMob()
     {
-        // Raven is on the NPC list, but the file shows a raider by that name hours before the window or after it.
+        // The file shows each as a player hours before the window or after it, or in a tell the owner sent.
         var log = Log("Aria",
             Start.AddHours(-3).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + "Raven has joined the raid.",
             Start.AddHours(-2).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + "Luna tells the raid,  'inc'",
@@ -110,9 +116,12 @@ public sealed class MobSpeechTests
             Line(8, "Luna says, 'secret luna'"),
             Line(9, "Jinx hits Sorna for 300 points of damage."),
             Line(10, "Jinx says, 'secret jinx'"),
-            Line(11, "Innoruuk hits Sorna for 300 points of damage."),
+            Line(11, "Innoruuk gores Sorna for 300 points of damage."),
+            Line(11, "Crow rends Sorna for 300 points of damage."),
+            Line(11, "Crow says, 'secret crow'"),
             Line(12, "Innoruuk says, 'Die.'"),
-            Start.AddHours(2).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + "[115 Cleric] Jinx (Halfling) <Guild>");
+            Start.AddHours(2).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + "[115 Cleric] Jinx (Halfling) <Guild>",
+            Start.AddHours(3).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + "You told crow, 'secret tell'");
         var speech = LogReader.Read(log, Start, Start.AddMinutes(1), default).Events.Where(e => e.Kind == EventKind.Speech);
         CollectionAssert.AreEqual(new[] { "Innoruuk says, 'Die.'" }, speech.Select(e => e.Text).ToList());
 

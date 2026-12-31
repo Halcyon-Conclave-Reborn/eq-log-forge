@@ -6,10 +6,9 @@ namespace Forge;
 // /say, /shout and /em look exactly like a mob's, and a charmed raider fights raiders like a mob, so a line is kept only
 // when its speaker is a name no player can have (several words, a backtick, an apostrophe or a digit), or a one-word name
 // the window proves is a mob: it targets it as an NPC, announces it "defeated by a group of hardy adventurers" or shows
-// it rending, mauling, goring or stinging a raider, or the name is on EQLogParser's NPC list (Data/npcs.txt, which also
-// holds names players use) and it fights raiders in the window. Even then any sign of a player by that name anywhere in
-// the log drops it: in the raid or group, targeted as a player, in /who, in a loot line, named as a pet's leader or
-// owner, in player-only chat, or healed by a player. Feed every line of the window to See and every other line of the
+// it rending, mauling, goring or stinging a raider. Fighting raiders alone proves nothing. Even then any sign of a
+// player by that name anywhere in the log drops it: in the raid or group, invited, targeted as a player, in /who, in a
+// loot line, named as a pet's leader or owner, in player-only chat or a tell either way, or healed by a player. Feed every line of the window to See and every other line of the
 // file to SeeElsewhere, call Finish, then pass this to EqParser.Parse for the lines it found nothing in. Tells are never
 // kept, and a speaker naming a player is never kept.
 public sealed partial class MobSpeech
@@ -17,7 +16,6 @@ public sealed partial class MobSpeech
     private const int MaxEmoteSpeakers = 2;
     // Attacks seen only from monsters. Players with an illusion bite, claw and smash, so those prove nothing.
     private static readonly string[] MonsterAttacks = ["rend", "maul", "gore", "sting"];
-    private static readonly Lazy<HashSet<string>> Npcs = new(LoadNpcs);
     private readonly string character;
     private readonly HashSet<string> players = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> opponents = new(StringComparer.OrdinalIgnoreCase);
@@ -78,20 +76,20 @@ public sealed partial class MobSpeech
         action.Contains(" healed ", StringComparison.OrdinalIgnoreCase) || action.Contains(" raid.", StringComparison.OrdinalIgnoreCase) ||
         action.Contains(" group.", StringComparison.OrdinalIgnoreCase) || action.Contains("Targeted (", StringComparison.Ordinal) ||
         action.Contains("'My leader is ", StringComparison.OrdinalIgnoreCase) || action.Contains("`s ", StringComparison.Ordinal) ||
-        action.Contains("] ", StringComparison.Ordinal) || EqParser.MaybeLoot(action);
+        action.Contains("] ", StringComparison.Ordinal) || action.Contains("You told ", StringComparison.OrdinalIgnoreCase) ||
+        action.Contains("invite", StringComparison.OrdinalIgnoreCase) || action.Contains(" not online", StringComparison.Ordinal) ||
+        EqParser.MaybeLoot(action);
 
-    // Signs of a player: player-only chat, /who, raid and group notices, "Targeted (Player): Bob", "Fido says, 'My leader
-    // is Bob.'", loot lines, pet owners and heals (closed over in Finish).
+    // Signs of a player: player-only chat, tells either way, invitations, /who, raid and group notices, "Targeted
+    // (Player): Bob", "Fido says, 'My leader is Bob.'", loot lines, pet owners and heals (closed over in Finish).
     private void Players(string action, Observation? parsed)
     {
-        if (parsed is null)
-        {
-            if (PlayerChat().Match(action) is { Success: true } chat) players.Add(chat.Groups["name"].Value);
-            else if (Who().Match(action) is { Success: true } who) players.Add(who.Groups["name"].Value);
-            else if (action.Contains("`s ", StringComparison.Ordinal))
-                foreach (Match owner in OwnedPet().Matches(action)) players.Add(owner.Groups["owner"].Value);
-            return;
-        }
+        if (PlayerChat().Match(action) is { Success: true } chat) players.Add(chat.Groups["name"].Value);
+        else if (Outgoing().Match(action) is { Success: true } outgoing) players.Add(outgoing.Groups["name"].Value);
+        else if (Who().Match(action) is { Success: true } who) players.Add(who.Groups["name"].Value);
+        else if (action.Contains("`s ", StringComparison.Ordinal))
+            foreach (Match owner in OwnedPet().Matches(action)) players.Add(owner.Groups["owner"].Value);
+        if (parsed is null) return;
         switch (parsed.Kind)
         {
             case EventKind.Heal when parsed.Actor.Length > 0 && parsed.Target.Length > 0:
@@ -122,7 +120,7 @@ public sealed partial class MobSpeech
                 foreach (var target in targets)
                     if (players.Add(target)) queue.Enqueue(target);
         foreach (var (name, others) in opponents)
-            if (!IsRaider(name) && others.Any(IsRaider) && (!OneWord().IsMatch(name) || Npcs.Value.Contains(name))) mobs.Add(name);
+            if (!IsRaider(name) && others.Any(IsRaider) && !OneWord().IsMatch(name)) mobs.Add(name);
         foreach (var name in npcs.Concat(monsterAttacks.Where(a => a.Value.Any(IsRaider)).Select(a => a.Key)))
             if (OneWord().IsMatch(name) && !IsRaider(name)) mobs.Add(name);
         // Words that follow a raider, a name the window doesn't know as a mob, or more than two mobs are a spell's message
@@ -188,15 +186,6 @@ public sealed partial class MobSpeech
         return MonsterAttacks.Any(attack => type.StartsWith(attack, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static HashSet<string> LoadNpcs()
-    {
-        using var stream = typeof(MobSpeech).Assembly.GetManifestResourceStream("Forge.npcs.txt") ??
-            throw new InvalidOperationException("The NPC list is missing.");
-        using var reader = new StreamReader(stream);
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (reader.ReadLine() is { } name) if (name.Length > 0) names.Add(name);
-        return names;
-    }
 
     private bool IsRaider(string name) =>
         players.Contains(name) || name.IndexOf("`s ", StringComparison.Ordinal) is > 0 and var at && players.Contains(name[..at]);
@@ -234,6 +223,13 @@ public sealed partial class MobSpeech
     [GeneratedRegex(@"\A(?<name>[a-z]{1,24}) (?:tells (?:the (?:guild|raid|group|party|fellowship)|you|[a-z0-9 ]{1,40}:[0-9]{1,3})|told you|" +
         "says out of character|shouts out of character|auctions)[ ,]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PlayerChat();
+
+    // The owner's side of a player's lines: "You told bob, 'hi'", "You told Bob '[queued], hi'", invitations either way,
+    // and a tell to someone offline.
+    [GeneratedRegex(@"\A(?:You told (?<name>[a-z]{1,24})[ ,]|You (?:have )?invited? (?<name>[a-z]{1,24}) to join |" +
+        @"(?<name>[a-z]{1,24}) (?:has invited|invites) you to join |You have been invited to join (?:a|the) raid by (?<name>[a-z]{1,24})\b|" +
+        @"(?<name>[a-z]{1,24}) is not online at this time)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Outgoing();
 
     // A /who line: "[115 Cleric] Bob (Dark Elf) <Guild>", "[ANONYMOUS] Bob", " AFK [115 Cleric] Bob".
     [GeneratedRegex(@"\A(?:(?:AFK|LFG|<LFG>|\*GM\*) +)*\[(?:ANONYMOUS|[0-9]{1,3} [a-z ()]{1,40})\] +(?<name>[a-z]{1,24})\b",

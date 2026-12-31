@@ -4,8 +4,4 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup>
-    <!-- One-word NPC names from EQLogParser's data/npcs.txt (Apache-2.0, see Data/npcs.LICENSE.txt). -->
-    <EmbeddedResource Include="Data\npcs.txt" LogicalName="Forge.npcs.txt" />
-  </ItemGroup>
 </Project>
