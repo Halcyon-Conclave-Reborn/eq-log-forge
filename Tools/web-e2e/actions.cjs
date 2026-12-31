@@ -298,7 +298,8 @@ async function checkCompare(page, folder, label, suffix, problems, r) {
     await page.goForward({ waitUntil: 'commit' });
     if (!await settled(page, names.join(','), 'compare', names.length)) trip.push(`Forward: ${await showing(page)}`);
     for (const t of trip) problems.push(`${label}: Compare → Deaths → Abilities, ${t}`);
-  }
+    out.tabTrip = !trip.length;
+  } else out.tabTrip = null;
   if (/\/raid\.html/.test(page.url()) && !suffix) {
     const got = await freshly(page, (n) => document.querySelectorAll('[data-view="abilities"] .ac-chip').length === n &&
       document.querySelector('[data-view="abilities"] tr[data-ability]'), names.length);
