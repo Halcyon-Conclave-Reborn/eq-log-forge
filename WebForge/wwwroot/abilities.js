@@ -3,16 +3,17 @@
 // player with a mark for each use, like Warcraft Logs' casts timeline. Click a player for their abilities (a lane each);
 // switch to By ability and click one to see who used it and when. Ranks ("Shield Topple Rk. II" and "Rk. III") count as
 // one ability (SpellBook.Family). The data is each fight's actions (actions.js).
-// Compare puts two or more players side by side: their lanes over the same time, a group each, the abilities two or
-// more of them used first and in the same order in every group, and a table of each one's uses per minute of every
+// Compare puts two or more players side by side: their lanes over the same time, a group each with the same ability in
+// the same order in every group (the abilities more of them used first), and a table of each one's uses per minute of every
 // ability, marking those only some of them used. "Same class" picks everyone of a class, as inferred from the spells
 // they cast over the whole raid (the spell catalog, spells.js, says which classes can use each); a player whose spells
 // don't agree on one class isn't guessed.
 //
 //   ForgeViews.abilities.show(call, result) / clear()
 //   'forge:open' with { tab: 'abilities', actor, ability } selects that player, that ability, or that player's ability;
-//   with { compare: 'Name,Name,…' } compares those players (the address keeps it, through tabs.js), and an open without
-//   compare leaves Compare.
+//   with { compare: 'Name,Name,…' } compares those players (the address keeps it, through tabs.js; '-' is nobody yet).
+//   Compare is left by { compare: null } (By player, By ability, ← Everyone) or an open naming a player or an ability;
+//   a bare open (the tab clicked) keeps it, in the address too.
 (function () {
   'use strict';
 
@@ -21,6 +22,7 @@
   const LANES = 40;
   const ROWS = 60;
   const EACH = 15;   // lanes per player when comparing, before "Show all"
+  const NOBODY = '-';   // compare= with nobody picked yet: tabs.js leaves an empty value out of the address
 
   const blank = (name, extra) => ({ name, count: 0, casts: 0, abilities: 0, interrupted: 0, first: Infinity, last: -Infinity,
     ticks: [], ...extra });
@@ -202,8 +204,8 @@
             onclick: () => {
               if (key === state.mode) return;
               // In and out of Compare through 'forge:open', so the address says whether it's on.
-              if (key === 'compare') return open({ compare: '' });
-              if (state.mode === 'compare') open({});
+              if (key === 'compare') return open({ compare: NOBODY });
+              if (state.mode === 'compare') open({ compare: null });
               state.mode = key;
               redraw();
             }
@@ -363,7 +365,7 @@
       }
       const classOf = (a) => a.ours ? guesses?.get(lower(a.name)) ?? null : null;
       const tag = (c) => c ? el('span', { class: 'ac-class', title: inferredText(c) }, c.name) : null;
-      const go = (list) => open({ compare: list.join(',') });
+      const go = (list) => open({ compare: list.join(',') || NOBODY });
       const wanted = state.compare.map((n) => ({ n, a: s.actors.get(lower(n)) ?? null }));
       const players = wanted.flatMap((w) => w.a ? [w.a] : []);
       const raiders = [...s.actors.values()].filter(shownActor).sort(byUse);
@@ -421,7 +423,7 @@
 
       const parts = [
         el('div', { class: 'ac-who' },
-          back('Everyone', () => { state.actor = null; open({}); }),
+          back('Everyone', () => { state.actor = null; open({ compare: null }); }),
           el('h3', {}, 'Compare players'),
           players.length > 1 ? el('span', { class: 'ac-sum' }, `${plural(players.length, 'player')} · ${duration(got.seconds)} picked`) : null),
         el('div', { class: 'ac-cmp-bar' }, picked, same),
@@ -519,22 +521,31 @@
     }
   }
 
+  let live = null;   // the view's state, once it has one
   const view = window.ForgeActions.view({
     name: 'abilities',
     title: 'Abilities',
-    draw,
+    draw(root, state, got, redraw) {
+      live = state;
+      draw(root, state, got, redraw);
+    },
     open(state, d) {
-      // Compare, or not: the address (tabs.js) keeps every param of the last open, so an open without compare leaves it.
-      if ('compare' in d) {
+      live = state;
+      // Compare, or not: the address (tabs.js) keeps every param of the last open, so it says which.
+      if ('compare' in d && d.compare !== null && d.compare !== undefined) {
         const seen = new Set();
-        state.compare = String(d.compare ?? '').split(',').map((n) => n.trim())
-          .filter((n) => n && !seen.has(lower(n)) && seen.add(lower(n)));
+        state.compare = String(d.compare).split(',').map((n) => n.trim())
+          .filter((n) => n && n !== NOBODY && !seen.has(lower(n)) && seen.add(lower(n)));
         state.mode = 'compare';
         state.focus = false;
         return;
       }
-      state.compare = [];
-      if (state.mode === 'compare') state.mode = 'players';
+      // Left when asked, or on Back or Forward to an address without compare= (a bare open while comparing is sent
+      // again with it, below, so only those get here).
+      if (state.mode === 'compare') {
+        state.compare = [];
+        state.mode = 'players';
+      }
       if (d.actor) {
         state.actor = lower(d.actor);
         state.mode = 'players';
@@ -546,6 +557,19 @@
       state.focus = !!(d.actor && d.ability);
     }
   });
+
+  // A bare open of the tab (its tab clicked, or a link from another view) while comparing keeps Compare: it's sent again
+  // naming who is compared, before tabs.js (listening on the document) writes the address, so the address keeps them
+  // too. Back or Forward to an address of this tab without compare= (written while not comparing) goes through and
+  // leaves Compare.
+  window.addEventListener('forge:open', (event) => {
+    const d = event.detail;
+    if (d?.tab !== 'abilities' || live?.mode !== 'compare' || Object.keys(d).some((key) => key !== 'tab' && key !== 'source')) return;
+    const here = new URLSearchParams(location.search);
+    if (here.get('tab') === 'abilities' && !here.has('compare')) return;
+    event.stopImmediatePropagation();
+    document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: 'abilities', compare: live.compare.join(',') || NOBODY } }));
+  }, true);
 
   window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { abilities: { show: view.show, clear: view.clear } });
 })();
