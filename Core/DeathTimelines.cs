@@ -6,10 +6,11 @@ namespace Forge;
 // The Deaths tab (WebForge/wwwroot/deaths.js): for each death of a raider (a player or a pet), what happened to them in
 // the last minute before it, in the manner of a Warcraft Logs death recap. EQ logs have no hit points, mana or positions,
 // so a timeline is only what the logs saw: hits taken and avoided, heals received and from whom, their own casts and
-// abilities, spell effects landing on them or wearing off (a buff or a debuff when the SpellBook knows the spell), their
-// interrupted spells and taunts, being knocked unconscious, mob speech (naming them or not), the killer's own casts and
-// abilities, and other raiders dying. Every fight (Analysis.Periods, numbered as in FightViews.List) is stored on its own,
-// its deaths in the order of SegmentFight.Deaths, so the segment picker's death index opens the same death here.
+// abilities, spell effects landing on them or wearing off (a buff or a debuff when the SpellBook knows the spell; their
+// own log's landings and wear-offs too when they sent one), their interrupted spells and taunts, being knocked
+// unconscious, mob speech (naming them or not), the killer's own casts and abilities, and other raiders dying. Every
+// fight (Analysis.Periods, numbered as in FightViews.List) is stored on its own, its deaths in the order of
+// SegmentFight.Deaths, so the segment picker's death index opens the same death here.
 public static class DeathTimelines
 {
     // How far back a timeline goes; the page shows the last 10, 20, 30 or all 60 seconds of it.
@@ -18,11 +19,12 @@ public static class DeathTimelines
     public const int MaxRows = 400;
     // Row types.
     public const int Hit = 0, Heal = 1, Avoided = 2, Cast = 3, Ability = 4, Effect = 5, Interrupt = 6, Taunt = 7,
-        Unconscious = 8, Speech = 9, Death = 10;
+        Unconscious = 8, Speech = 9, Death = 10, Own = 11;
     // How an avoided hit was avoided (the Defense line's outcome), in Avoided rows' Detail.
     public static readonly string[] Outcomes = ["misses", "parries", "ripostes", "blocks", "dodges", "absorbs", "is INVULNERABLE"];
-    // What the SpellBook says of a spell, in Cast, Ability and Effect rows' Detail.
-    public const int Unknown = 0, Buff = 1, Debuff = 2;
+    // What the SpellBook says of a spell, in Cast, Ability, Effect and Own rows' Detail; Line when the log named no spell
+    // and the row's ability is the line as written.
+    public const int Unknown = 0, Buff = 1, Debuff = 2, Line = 3;
 
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
@@ -67,11 +69,16 @@ public static class DeathTimelines
         var rows = new List<long[]>();
         var taken = new long[StoredSeconds + 1];
         var healed = new long[StoredSeconds + 1];
-        int last = -1, slayer = -1;
+        long[]? last = null, slayer = null;
         var passed = false;
         int Index(string name) => name.Length > 0 ? table.Name(name) : -1;
         int Text(string? text) => string.IsNullOrEmpty(text) ? -1 : table.Text(text);
-        int Known(string? spell) => book.Find(spell)?.Beneficial switch { true => Buff, false => Debuff, null => Unknown };
+        int Known(string? spell) => Kind(book, spell);
+        // A landing or wear-off: its spell (the family, "A / B" when several share the message), or the line as written when
+        // too many do.
+        long[] Landed(int before, int type, string actor, string? spell, long amount, string text) => spell is null
+            ? [before, type, Index(actor), -1, Text(text), amount, Line]
+            : [before, type, Index(actor), -1, Text(spell), amount, Known(spell)];
         // A second past the death too: another log may stamp what came just before it a second later (Breakdowns.Recap).
         foreach (var item in view.Range(death.Time.AddSeconds(-StoredSeconds), death.Time.AddSeconds(1)))
         {
@@ -94,8 +101,8 @@ public static class DeathTimelines
                     taken[before] += x.Amount;
                     if (before <= Breakdowns.RecapSeconds)
                     {
-                        last = rows.Count;
-                        if (killer.Length > 0 && Names.Equals(x.Actor, killer)) slayer = rows.Count;
+                        last = row;
+                        if (killer.Length > 0 && Names.Equals(x.Actor, killer)) slayer = row;
                     }
                     break;
                 }
@@ -119,7 +126,7 @@ public static class DeathTimelines
                     row = [before, x.Kind == EventKind.Cast ? Cast : Ability, Index(x.Actor), -1, Text(x.Spell), 0, Known(x.Spell)];
                     break;
                 case EventKind.Effect when On(x.Target):
-                    row = [before, Effect, Index(x.Actor), -1, Text(x.Spell), x.Amount, Known(x.Spell)];
+                    row = Landed(before, Effect, x.Actor, x.Spell, x.Amount, x.Text);
                     break;
                 case EventKind.Interrupt when On(x.Actor):
                     row = [before, Interrupt, Index(x.Actor), -1, Text(x.Spell), 0, 0];
@@ -139,10 +146,30 @@ public static class DeathTimelines
             }
             if (row is not null) rows.Add(row);
         }
-        var blow = slayer >= 0 ? slayer : last;
+        // What only the victim's own log saw (they sent one): landings no one else had a message for, and wear-offs. They're
+        // never in the master log, so they join their second here, after what everyone saw in it.
+        var own = view.Raid.OwnEffects.Where(o => Names.Equals(o.Character, who) && o.Time <= death.Time &&
+            o.Time >= death.Time.AddSeconds(-StoredSeconds)).ToArray();
+        if (own.Length > 0)
+            rows = [.. rows.Concat(own.Select(o => Landed((int)(death.Time - o.Time).TotalSeconds, Own, "", o.Spell, o.Amount, o.Text)))
+                .OrderByDescending(r => r[0])];
+        var blow = slayer ?? last;
         var dropped = Math.Max(0, rows.Count - MaxRows);
-        return new(at, whoIndex, killerIndex, mob, true, blow < dropped ? -1 : blow - dropped, [.. rows.Skip(dropped)], dropped,
-            taken, healed);
+        var index = blow is null ? -1 : rows.IndexOf(blow) - dropped;
+        return new(at, whoIndex, killerIndex, mob, true, Math.Max(-1, index), [.. rows.Skip(dropped)], dropped, taken, healed);
+    }
+
+    // Buff or Debuff when the SpellBook knows the spell; a label naming several ("A / B") only when they all agree.
+    internal static int Kind(SpellBook book, string? spell)
+    {
+        if (spell is null) return Unknown;
+        bool? helps = null;
+        foreach (var name in spell.Split(" / "))
+        {
+            if (book.Find(name)?.Beneficial is not { } one || helps is { } seen && seen != one) return Unknown;
+            helps = one;
+        }
+        return helps is true ? Buff : Debuff;
     }
 
     private static string Stamp(DateTime time) => time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
@@ -161,10 +188,13 @@ public sealed record DeathFight(int Number, string Start, int Seconds, string[] 
 //   + 1 for a critical.
 // - Avoided: actor's attack (ability, the verb or the spell) failed; detail indexes DeathTimelines.Outcomes.
 // - Cast, Ability: actor (them, or their killer) began casting or activated ability; Effect: ability landed on them
-//   (amount 1) or wore off (0), actor its caster when the log shows it. Detail: DeathTimelines.Buff, Debuff or Unknown.
+//   (amount 1) or wore off (0), actor its caster when the log shows it. Own: the same, seen only by their own log (in the
+//   raid when they sent one; Raid.OwnEffects, never the master log). Detail: DeathTimelines.Buff, Debuff or Unknown; for
+//   Effect and Own, Line when the log named no spell (too many share its message) and ability is the line as written.
+//   An Effect's or Own's spell is its family, "A / B" when several share the message.
 // - Interrupt: their spell ability was interrupted. Taunt: they taunted other (amount 1) or failed to (0).
 // - Unconscious: they (other) were knocked unconscious (amount 1) or came to (0).
-// - Speech: actor (a mob) said ability, naming other (-1 for no one).
+// - Speech: actor (a mob) said, shouted or emoted ability (the line as the log wrote it), naming other (-1 for no one).
 // - Death: another raider, other, died, killed by actor.
 // Blow is the index of the killing blow in Rows (the slayer's last hit in the last Breakdowns.RecapSeconds, else the last
 // hit then, as in the breakdowns' recap), -1 for none. Dropped: how many older rows were left out to keep at most

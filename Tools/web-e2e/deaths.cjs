@@ -5,7 +5,8 @@
 //   second before it, the damage taken and healing received add up to the timeline's totals exactly, and the hits, heals
 //   and avoided attacks are the same, one for one, as are the victim's own casts (the lines the cap left out excepted);
 //   in the death's own second every row is a line of the log; the killing blow is a hit of the last 10 seconds by the
-//   killer; other raiders' deaths are lines of the log;
+//   killer; other raiders' deaths are lines of the log (rows marked own log, DeathTimelines.Own, come from the victim's own
+//   log alone and are never in the master log, so they aren't checked against it);
 // - opening a death ('forge:open' at it) shows its timeline, the window buttons show that many seconds, and the filters
 //   (first N of each fight, one player) narrow the list, and a spell name says what it does on hover (window.ForgeSpells).
 // Screenshots: deaths.png (the list and a death) and deaths-detail.png (the busiest death over 60 seconds).

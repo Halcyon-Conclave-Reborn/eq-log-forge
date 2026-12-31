@@ -1180,6 +1180,7 @@ dl.dt-summary {
 .dt-timeline tfoot td.what b { color: var(--red); }
 .dt-spell.known { text-decoration: underline dotted rgba(255, 255, 255, 0.35); text-underline-offset: 3px; cursor: help; }
 .bd-kind.s1 { color: var(--teal); border-color: rgba(127, 209, 199, 0.4); }
+.bd-kind.own { color: var(--muted); border-style: dashed; cursor: help; }
 .bd-kind.s2 { color: var(--red); border-color: rgba(240, 128, 128, 0.4); }
 
 @media (max-width: 700px) {
