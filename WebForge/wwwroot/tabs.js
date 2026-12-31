@@ -219,6 +219,10 @@
 
   document.addEventListener('forge:select-segments', (event) => {
     if (event.detail?.source === 'segments') write('replace');
+  });
+
+  // Every pick, the first (whole raid) one included, which sends no 'forge:select-segments'.
+  document.addEventListener('forge:segments-pick', () => {
     const stats = segments()?.stats?.();
     if (parts.top) count('deaths', stats ? stats.deaths : null);
   });
