@@ -1,0 +1,296 @@
+// EQ Log Forge page: the report's Damage Done, Healing and Damage Taken tabs, Warcraft Logs-style tables over the fight
+// pick (segments.js): one row per player and pet with the amount (and its bar), share and per second over the picked
+// time. Click a row to open that actor's breakdown (breakdown.js) under it. Damage Taken also groups the raid's damage
+// taken by the mob that dealt it and by ability, "what hurt the raid". The figures are the Summary's own (segments.js),
+// and the abilities the breakdown's; nothing new is asked of the engine.
+// The open row is in the address (tabs.js): { tab: 'damageDone', actor }, { tab: 'damageTaken', by: 'source', source }
+// or { tab: 'damageTaken', by: 'ability', ability }.
+(function () {
+  'use strict';
+
+  const METERS = [
+    { key: 'damageDone', metric: 'dealt', title: 'Damage Done', rate: 'DPS', tab: 'dealt', color: 'dealt',
+      hint: 'Damage each player and pet dealt over the pick. Click a name for their abilities and targets.' },
+    { key: 'healing', metric: 'healing', title: 'Healing', rate: 'HPS', tab: 'healing', color: 'healing',
+      hint: 'Healing each player and pet did over the pick. Click a name for their spells.' },
+    { key: 'damageTaken', metric: 'taken', title: 'Damage Taken', rate: 'DTPS', tab: 'taken', color: 'taken',
+      hint: 'Damage the raid took over the pick: by player, by the mob that dealt it, or by ability. Click a row for more.' }
+  ];
+  const MODES = [
+    { key: 'player', label: 'By player', param: 'actor' },
+    { key: 'source', label: 'By source', param: 'source' },
+    { key: 'ability', label: 'By ability', param: 'ability' }
+  ];
+  const KINDS = ['Melee', 'Spell', 'DoT', 'Damage shield', 'Other'];   // breakdown.js, Breakdowns.Melee ... Other
+  const ROWS = 50;
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const count = (n) => Math.round(n).toLocaleString('en-US');
+  const compact = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(2)}M`
+    : n >= 1e4 ? `${(n / 1e3).toFixed(1)}K` : count(n);
+  const share = (part, whole) => whole > 0 ? `${(part / whole * 100).toFixed(1)}%` : '—';
+  const duration = (s) => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${pad(s % 60)}s`
+    : `${Math.floor(s / 3600)}h ${pad(Math.floor(s / 60) % 60)}m`;
+  const shown = (name) => name || '(no name)';
+  const lower = (name) => (name ?? '').toLowerCase();
+
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === null || value === undefined || value === false) continue;
+      if (key === 'class') node.className = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? '' : value);
+    }
+    for (const child of children.flat(Infinity)) if (child !== null && child !== undefined && child !== false) node.append(child);
+    return node;
+  }
+
+  function bar(part) {
+    const node = el('span', { class: 'meter-bar', 'aria-hidden': 'true' }, el('i'));
+    node.style.setProperty('--w', `${Math.max(0, Math.min(1, part || 0)) * 100}%`);
+    return node;
+  }
+
+  const segments = () => window.ForgeViews?.segments;
+  const breakdowns = () => window.ForgeViews?.breakdown;
+  const open = (detail) => document.dispatchEvent(new CustomEvent('forge:open', { detail }));
+
+  // Each meter's state: its root, the open row, the mode (Damage Taken), mobs shown, all rows shown.
+  const state = Object.fromEntries(METERS.map((m) => [m.key, { root: null, open: null, mode: 'player', mobs: false, more: false, ticket: 0 }]));
+  let active = false;
+
+  function show() {
+    active = true;
+    for (const m of METERS) {
+      const s = state[m.key];
+      s.root = document.getElementById(`${m.key}-view`);
+      if (s.root) s.root.classList.add('meter', m.color);
+    }
+    draw();
+  }
+
+  function clear() {
+    active = false;
+    for (const m of METERS) {
+      const s = state[m.key];
+      Object.assign(s, { open: null, mode: 'player', mobs: false, more: false, ticket: s.ticket + 1 });
+      if (!s.root) continue;
+      s.root.hidden = true;
+      s.root.replaceChildren();
+    }
+  }
+
+  // Redrawn when the pick changes, or a row or mode is opened.
+  function draw(only) {
+    if (!active) return;
+    const now = segments()?.current?.();
+    for (const m of METERS) {
+      if (only && only !== m.key) continue;
+      const s = state[m.key];
+      if (!s.root) continue;
+      if (!now) {
+        s.root.hidden = true;
+        continue;
+      }
+      s.root.hidden = false;
+      drawMeter(m, s, now);
+    }
+  }
+
+  document.addEventListener('forge:select-segments', () => draw());
+  document.addEventListener('forge:segments-ready', () => draw());
+
+  // The open row and mode, from the tab shell (a click here, a link or Back/Forward).
+  document.addEventListener('forge:open', (event) => {
+    const detail = event.detail ?? {};
+    const m = METERS.find((x) => x.key === detail.tab);
+    if (!m) return;
+    const s = state[m.key];
+    const mode = m.key === 'damageTaken' ? MODES.find((x) => x.key === detail.by) ?? MODES[0] : MODES[0];
+    const target = detail[mode.param];
+    s.mode = mode.key;
+    s.open = typeof target === 'string' || typeof target === 'number' ? String(target) : null;
+    draw(m.key);
+    if (s.open && s.root) requestAnimationFrame(() => s.root.querySelector('tr.meter-row.open')?.scrollIntoView({ block: 'nearest' }));
+  });
+
+  function drawMeter(m, s, now) {
+    const mobs = segments().mobs();
+    const isMob = (name) => mobs.has(lower(name)) || !name;
+    const seconds = now.seconds || 1;
+    const mode = m.key === 'damageTaken' ? s.mode : 'player';
+    const head = el('div', { class: 'meter-head' },
+      el('h2', {}, m.title),
+      el('span', { class: 'meter-total' }),
+      mode === 'player' ? el('label', { class: 'seg-check meter-mobs' }, (() => {
+        const box = el('input', { type: 'checkbox' });
+        box.checked = s.mobs;
+        box.addEventListener('change', () => { s.mobs = box.checked; s.more = false; draw(m.key); s.root.querySelector('.meter-mobs input')?.focus(); });
+        return box;
+      })(), 'Show mobs too') : null);
+    const modes = m.key === 'damageTaken' ? el('div', { class: 'metric-tabs meter-modes', role: 'group', 'aria-label': 'Group by' },
+      MODES.map((x) => el('button', { type: 'button', class: x.key === mode ? 'on' : null, 'aria-pressed': x.key === mode ? 'true' : 'false',
+        'data-mode': x.key, onclick: () => open(x.key === 'player' ? { tab: m.key } : { tab: m.key, by: x.key }) }, x.label))) : null;
+    const body = el('div', { class: 'meter-body' });
+    s.root.replaceChildren(...[head, el('p', { class: 'hint' }, m.hint), modes, body].filter(Boolean));
+    if (now.fights.length === 0) {
+      body.append(el('p', { class: 'seg-empty' }, 'Nothing picked. Pick some fights at the top.'));
+      head.querySelector('.meter-total').textContent = '';
+      return;
+    }
+    const ticket = ++s.ticket;
+    if (mode === 'ability') {
+      body.append(el('p', { class: 'bd-loading' }, 'Adding up the abilities…'));
+      byAbility(m, s, now, isMob).then((out) => {
+        if (ticket !== s.ticket) return;
+        body.replaceChildren(...out.nodes.filter(Boolean));
+        head.querySelector('.meter-total').textContent = out.total;
+      }, (error) => {
+        if (ticket !== s.ticket) return;
+        body.replaceChildren(el('p', { class: 'notice error' }, `The abilities couldn't be loaded: ${error.message || error}`));
+      });
+      return;
+    }
+    const out = mode === 'source' ? bySource(m, s, seconds, isMob) : byActor(m, s, now, seconds, isMob);
+    body.replaceChildren(...out.nodes.filter(Boolean));
+    head.querySelector('.meter-total').textContent = out.total;
+  }
+
+  const totalLine = (total, seconds, rate) => `${count(total)} · ${count(total / seconds)} ${rate} · ${duration(Math.round(seconds))} picked`;
+
+  // One row per player and pet (mobs too when asked), opening onto their breakdown.
+  function byActor(m, s, now, seconds, isMob) {
+    const rows = now[m.metric].filter((a) => a.union > 0 && (s.mobs || !isMob(a.actor)))
+      .sort((a, b) => b.union - a.union || shown(a.actor).localeCompare(shown(b.actor)))
+      .map((a) => ({ key: a.actor, label: shown(a.actor), amount: a.union }));
+    const total = rows.reduce((n, r) => n + r.amount, 0);
+    const nodes = table(m, s, rows, total, seconds, [], (row) => {
+      const box = el('div', { class: 'meter-breakdown' });
+      const options = segments().breakdown();
+      if (options) breakdowns()?.show(box, { ...options, actor: row.key, tab: m.tab });
+      return box;
+    }, 'actor');
+    return { nodes, total: totalLine(total, seconds, m.rate) };
+  }
+
+  // The raid's damage taken by who dealt it, opening onto the players and pets it hit.
+  function bySource(m, s, seconds, isMob) {
+    const sources = new Map();
+    for (const p of segments().pairs()) {
+      if (isMob(p.target) || p.amount <= 0) continue;
+      let a = sources.get(lower(p.source));
+      if (!a) sources.set(lower(p.source), a = { key: p.source, label: shown(p.source), amount: 0, targets: new Map(), mob: isMob(p.source) });
+      a.amount += p.amount;
+      a.targets.set(p.target, (a.targets.get(p.target) ?? 0) + p.amount);
+    }
+    const rows = [...sources.values()].sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label));
+    const total = rows.reduce((n, r) => n + r.amount, 0);
+    const nodes = table(m, s, rows, total, seconds, [
+      { label: 'Hit', title: 'Players and pets it hit', cell: (r) => count(r.targets.size) }
+    ], (row) => split(`Who ${row.label} hit`, row.targets, row.amount, seconds, m.rate), 'source');
+    return { nodes, total: totalLine(total, seconds, m.rate) };
+  }
+
+  // The raid's damage taken by ability, whoever used it, opening onto who it hit. From the breakdowns.
+  async function byAbility(m, s, now, isMob) {
+    const options = segments().breakdown();
+    const sums = options && await breakdowns()?.totals(options);
+    if (!sums) {
+      return { total: '', nodes: [el('p', { class: 'notice' }, 'This raid page was built before player breakdowns. Damage ' +
+        'taken by ability appears here once the raid is merged again, for example when someone adds a log.')] };
+    }
+    const seconds = options.seconds > 0 ? options.seconds : sums.seconds || 1;
+    const abilities = new Map();
+    for (const a of sums.actors.values()) {
+      if (isMob(a.name)) continue;
+      for (const source of a.taken.values()) {
+        for (const [key, ab] of source.abilities) {
+          let x = abilities.get(key);
+          if (!x) {
+            abilities.set(key, x = { key: `${ab.kind}|${ab.name ?? ''}`, label: shown(ab.name), kind: ab.kind, amount: 0, hits: 0, max: 0,
+              targets: new Map(), sources: new Set() });
+          }
+          x.amount += ab.amount;
+          x.hits += ab.hits;
+          x.max = Math.max(x.max, ab.max);
+          x.targets.set(a.name, (x.targets.get(a.name) ?? 0) + ab.amount);
+          x.sources.add(lower(source.name));
+        }
+      }
+    }
+    const rows = [...abilities.values()].filter((r) => r.amount > 0).sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label));
+    const total = rows.reduce((n, r) => n + r.amount, 0);
+    const nodes = table(m, s, rows, total, seconds, [
+      { label: 'Hits', cell: (r) => count(r.hits) },
+      { label: 'Max', cell: (r) => count(r.max) },
+      { label: 'Hit', title: 'Players and pets it hit', cell: (r) => count(r.targets.size) }
+    ], (row) => split(`Who ${row.label} hit`, row.targets, row.amount, seconds, m.rate), 'ability',
+    (r) => [el('span', { class: `bd-kind k${r.kind}` }, KINDS[r.kind] ?? ''),
+      r.sources.size > 1 ? el('span', { class: 'bd-from' }, `${r.sources.size} sources`) : null]);
+    return { nodes, total: totalLine(total, seconds, m.rate) };
+  }
+
+  // A small table of who a source or ability hit.
+  function split(caption, targets, whole, seconds, rate) {
+    const rows = [...targets].sort((a, b) => b[1] - a[1]);
+    const top = rows[0]?.[1] || 1;
+    return el('div', { class: 'meter-split' },
+      el('table', { class: 'meter-table meter-sub' },
+        el('caption', {}, caption),
+        el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Name'), el('th', { scope: 'col', class: 'num' }, 'Amount'),
+          el('th', { scope: 'col', class: 'num' }, '%'), el('th', { scope: 'col', class: 'num' }, rate))),
+        el('tbody', {}, rows.map(([name, amount]) => el('tr', { 'data-name': name },
+          el('td', { class: 'who' }, shown(name)),
+          el('td', { class: 'num amount' }, el('div', { class: 'meter-amount' }, bar(amount / top), el('span', {}, count(amount)))),
+          el('td', { class: 'num muted' }, share(amount, whole)),
+          el('td', { class: 'num' }, count(amount / seconds)))))));
+  }
+
+  // The meter's table: rank, name, amount with its bar, share, per second and any extra columns; the open row has
+  // what detail() makes under it.
+  function table(m, s, rows, total, seconds, extra, detail, param, tags) {
+    if (rows.length === 0) return [el('p', { class: 'seg-empty' }, 'None in the pick.')];
+    const top = rows[0].amount || 1;
+    const at = s.open === null ? -1 : rows.findIndex((r) => lower(r.key) === lower(s.open));
+    const limit = s.more || at >= ROWS ? Infinity : ROWS;
+    const columns = 5 + extra.length;
+    const body = [];
+    rows.slice(0, limit).forEach((row, i) => {
+      const opened = i === at;
+      const toggle = () => open(opened ? base(m, s) : { ...base(m, s), [param]: row.key });
+      body.push(el('tr', { class: `meter-row${opened ? ' open' : ''}`, 'data-name': row.label, 'data-amount': row.amount, onclick: toggle },
+        el('td', { class: 'num rank' }, String(i + 1)),
+        el('td', { class: 'who', title: row.label },
+          el('button', { type: 'button', class: 'meter-name', 'aria-expanded': opened ? 'true' : 'false',
+            onclick: (e) => { e.stopPropagation(); toggle(); } }, row.label),
+          tags ? tags(row) : null),
+        el('td', { class: 'num amount' }, el('div', { class: 'meter-amount' },
+          bar(row.amount / top), el('span', { title: count(row.amount) }, count(row.amount)))),
+        el('td', { class: 'num muted' }, share(row.amount, total)),
+        extra.map((c) => el('td', { class: 'num', title: c.title ?? null }, c.cell(row))),
+        el('td', { class: 'num rate' }, count(row.amount / seconds))));
+      if (opened) body.push(el('tr', { class: 'meter-detail' }, el('td', { colspan: columns }, detail(row))));
+    });
+    const missing = s.open !== null && at < 0
+      ? el('p', { class: 'notice' }, `${shown(s.open)} isn't in this table for the pick.`) : null;
+    return [
+      missing,
+      el('div', { class: 'scroll meter-scroll' }, el('table', { class: 'meter-table', 'data-meter': m.key },
+        el('thead', {}, el('tr', {},
+          el('th', { scope: 'col', class: 'num rank' }, '#'),
+          el('th', { scope: 'col' }, param === 'ability' ? 'Ability' : param === 'source' ? 'Source' : 'Name'),
+          el('th', { scope: 'col', class: 'num' }, 'Amount'),
+          el('th', { scope: 'col', class: 'num' }, '%'),
+          extra.map((c) => el('th', { scope: 'col', class: 'num', title: c.title ?? null }, c.label)),
+          el('th', { scope: 'col', class: 'num', title: 'Over the picked time' }, m.rate))),
+        el('tbody', {}, body))),
+      rows.length > limit ? el('button', { type: 'button', class: 'more', onclick: () => { s.more = true; draw(m.key); } },
+        `Show all ${count(rows.length)}`) : null
+    ];
+  }
+
+  const base = (m, s) => m.key === 'damageTaken' && s.mode !== 'player' ? { tab: m.key, by: s.mode } : { tab: m.key };
+
+  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { meters: { show, clear } });
+})();

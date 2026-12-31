@@ -260,6 +260,8 @@
     window.ForgeViews?.loot?.clear();
     window.ForgeViews?.events?.clear();
     window.ForgeViews?.encounters?.clear();
+    window.ForgeViews?.meters?.clear();
+    window.ForgeViews?.tabs?.clear();
     $('step-result').hidden = true;
     if (!base) return;
     const read = async (name, json = true) => {
@@ -297,11 +299,13 @@
     const call = engine(base, manifest);
     // Tools/web-e2e/raidpages.cjs checks these answers against the engine's.
     window.ForgeRaidResults = call;
+    window.ForgeViews?.tabs?.show();
     window.ForgeViews?.timeline?.show(call);
     window.ForgeViews?.encounters?.show(call, r, { suggest: false, storedFights: true });
     window.ForgeViews?.fights?.show(call, r, { differ: false });
     window.ForgeViews?.loot?.show(call);
     window.ForgeViews?.events?.show(call, r);
+    window.ForgeViews?.meters?.show(call, r);
   }
 
   // ---------- Sending a clip ----------
@@ -412,7 +416,12 @@
   $('delete-no').addEventListener('click', keepRaid);
   $('delete-yes').addEventListener('click', deleteRaid);
   $('copy-summary').addEventListener('click', (e) => copy(state.summary, e.target));
-  window.addEventListener('hashchange', () => location.reload());
+  // A link to another raid (or an edit link) in the same tab: load that one. The report's own address changes (the
+  // tab, the pick: tabs.js) keep the same raid.
+  window.addEventListener('hashchange', () => {
+    const [next, nextToken] = decodeURIComponent(location.hash.slice(1)).split('/');
+    if (next !== id || nextToken) location.reload();
+  });
 
   // For raid-send.js, which makes the raider's clip on this page and sends it here. changed(fn): fn runs each time the
   // raid is shown again (new uploads, merged results, edits). roster(): who the last merge found on the raid, with its

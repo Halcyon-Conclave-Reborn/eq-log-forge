@@ -424,6 +424,8 @@
     window.ForgeViews?.loot?.clear();
     window.ForgeViews?.events?.clear();
     window.ForgeViews?.encounters?.clear();
+    window.ForgeViews?.meters?.clear();
+    window.ForgeViews?.tabs?.clear();
   }
 
   function metric(label, value) {
@@ -451,12 +453,14 @@
     $('summary-box').hidden = !state.summary;
     $('summary-text').value = state.summary;
     $('step-result').hidden = false;
-    $('step-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.ForgeViews?.tabs?.show();
+    ($('report') ?? $('step-result')).scrollIntoView({ behavior: 'smooth', block: 'start' });
     window.ForgeViews?.timeline?.show(call);
     window.ForgeViews?.encounters?.show(call, r);
     window.ForgeViews?.fights?.show(call, r);
     window.ForgeViews?.loot?.show(call, busy);
     window.ForgeViews?.events?.show(call, r);
+    window.ForgeViews?.meters?.show(call, r);
   }
 
   async function download() {

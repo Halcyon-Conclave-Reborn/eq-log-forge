@@ -1,4 +1,5 @@
-// EQ Log Forge page: the segment picker and its Summary, at the top of the Fights view, in the manner of a Warcraft Logs
+// EQ Log Forge page: the segment picker (pinned at the top of the report, tabs.js) and its Summary (#summary-view) and
+// Compare logs (#compare-view), in the manner of a Warcraft Logs
 // report. The picker cuts the merged raid into raid instances (everything fought in each, in attempts ended by a kill,
 // a wipe or a reset), bosses fought outside one and trash, and every fight into the mobs fought in it. Attempts are the
 // engine's best guess, so any fight can be picked. Whatever is ticked is summed up below: the total time, then one bar per
@@ -21,11 +22,6 @@
     { key: 'dealt', name: 'Damage Done', rate: 'DPS', who: 'Actor' },
     { key: 'healing', name: 'Healing', rate: 'HPS', who: 'Healer' },
     { key: 'taken', name: 'Damage Taken', rate: 'DTPS', who: 'Target' }
-  ];
-  // The report's tabs. Later ones (each player's abilities, casts, DPS over time) belong here too.
-  const TABS = [
-    { key: 'summary', name: 'Summary', shown: () => true },
-    { key: 'logs', name: 'Compare logs', shown: () => seg.logs.length > 1 }
   ];
 
   // ---------- Formatting (times are 'yyyy-MM-dd HH:mm:ss' on the reference clock) ----------
@@ -87,13 +83,17 @@
   let latest = null;   // the pick's sums
   let drawn = [];      // the tree rows drawn so far
   let announced = false;
+  let ready = false;   // the picker has loaded, or found nothing to load ('forge:segments-ready')
+  let pending = null;  // a pick asked for (set()) before the picker loaded
+  let reports = [];    // #summary-view and #compare-view
   const parts = {};
-  const view = { tab: 'summary', metric: 'dealt', sorts: {}, mobs: false, more: {} };
+  const view = { metric: 'dealt', sorts: {}, mobs: false, more: {}, tree: null };
 
   async function show(engineCall, container) {
     clear();
     call = engineCall;
     root = container;
+    reports = ['summary-view', 'compare-view'].map((id) => document.getElementById(id));
     const mine = ++token;
     let data;
     try {
@@ -102,32 +102,115 @@
       if (mine !== token || error?.cancelled) return;
       root.hidden = false;
       root.replaceChildren(el('p', { class: 'notice error' }, `The fight picker couldn't be loaded: ${error.message || error}`));
+      signal(false);
       return;
     }
+    if (mine !== token) return;
     // A raid page built before the picker has no segments; the Fights list works as before.
-    if (mine !== token || !data?.fights?.length) return;
+    if (!data?.fights?.length) {
+      signal(false);
+      return;
+    }
     seg = data;
     model = build(seg);
     picked = new Uint8Array(model.leaves.length).fill(1);
+    if (pending !== null) apply(pending);
+    pending = null;
     root.hidden = false;
     render();
+    if (!latest.all) tell();
+    signal(true);
+  }
+
+  function signal(ok) {
+    ready = true;
+    document.dispatchEvent(new CustomEvent('forge:segments-ready', { detail: { ok } }));
   }
 
   function clear() {
     token++;
+    ready = false;
     if (announced) {
       announced = false;
       document.dispatchEvent(new CustomEvent('forge:select-segments', { detail: { ranges: [], fights: [], all: true, source: 'segments' } }));
     }
     seg = model = picked = latest = null;
     drawn = [];
-    Object.assign(view, { tab: 'summary', metric: 'dealt', sorts: {}, mobs: false, more: {} });
-    if (root) {
-      root.hidden = true;
-      root.replaceChildren();
+    Object.assign(view, { metric: 'dealt', sorts: {}, mobs: false, more: {}, tree: null });
+    for (const node of [root, ...reports]) {
+      if (!node) continue;
+      node.hidden = true;
+      node.replaceChildren();
     }
     root = null;
+    reports = [];
   }
+
+  // ---------- The pick in the address (tabs.js) ----------
+
+  // The pick as text: fight numbers joined by '_', runs as 'a-b', part of a fight as 'fight.mob.mob' (its mobs counted
+  // from 0); '' for everything and 'none' for nothing.
+  function get() {
+    if (!model) return pending ?? '';
+    if (picked.every(Boolean)) return '';
+    const parts = [];
+    let run = null;
+    const close = () => { if (run) parts.push(run.from === run.to ? `${run.from}` : `${run.from}-${run.to}`); run = null; };
+    for (const fight of model.fights) {
+      const on = fight.leaves.filter((i) => picked[i]);
+      if (on.length && on.length === fight.leaves.length) {
+        if (run && run.to === fight.number - 1) run.to = fight.number;
+        else { close(); run = { from: fight.number, to: fight.number }; }
+        continue;
+      }
+      if (on.length === 0 && fight.leaves.length === 0) continue;
+      close();
+      if (on.length) parts.push([fight.number, ...fight.leaves.flatMap((leaf, m) => picked[leaf] ? [m] : [])].join('.'));
+    }
+    close();
+    return parts.length ? parts.join('_') : 'none';
+  }
+
+  function apply(text) {
+    const all = !text;
+    picked.fill(all ? 1 : 0);
+    if (all || text === 'none') return;
+    const byNumber = new Map(model.fights.map((f) => [f.number, f]));
+    for (const part of String(text).split('_')) {
+      const range = /^(\d+)-(\d+)$/.exec(part);
+      if (range) {
+        for (let n = +range[1]; n <= +range[2]; n++) for (const leaf of byNumber.get(n)?.leaves ?? []) picked[leaf] = 1;
+        continue;
+      }
+      const [number, ...mobs] = part.split('.').map(Number);
+      const fight = byNumber.get(number);
+      if (!fight) continue;
+      if (mobs.length === 0) for (const leaf of fight.leaves) picked[leaf] = 1;
+      else for (const m of mobs) if (fight.leaves[m] !== undefined) picked[fight.leaves[m]] = 1;
+    }
+  }
+
+  // Picks what the text names (as get() writes it). Before the picker has loaded, the pick waits for it.
+  function set(text) {
+    if (!model) {
+      pending = text ?? '';
+      return;
+    }
+    if ((text ?? '') === get()) return;
+    apply(text ?? '');
+    update(true);
+  }
+
+  // Encounters chose a boss: pick the fights its stretch touches.
+  document.addEventListener('forge:select-range', (event) => {
+    const { start, end, source } = event.detail ?? {};
+    if (!model || source !== 'encounters' || typeof start !== 'string' || typeof end !== 'string') return;
+    const leaves = model.fights.filter((f) => f.start <= end && f.end >= start).flatMap((f) => f.leaves);
+    if (leaves.length === 0) return;
+    picked.fill(0);
+    for (const i of leaves) picked[i] = 1;
+    update(true, false);
+  });
 
   // ---------- The pieces ----------
 
@@ -256,13 +339,17 @@
     drawn = [];
     const chip = (c, ...content) => el('button', { type: 'button', class: 'seg-chip', 'data-chip': c.key, title: c.title,
       disabled: c.leaves.length === 0, onclick: () => only(c.leaves) }, ...content);
-    parts.tree = el('ul', { class: 'seg-tree', 'aria-label': 'Raids, bosses and trash' }, drawChildren(model.roots, 0));
-    parts.report = el('div', { class: 'seg-report' });
+    parts.tree = el('ul', { class: 'seg-tree', id: 'seg-tree', 'aria-label': 'Raids, bosses and trash' }, drawChildren(model.roots, 0));
+    parts.picked = el('span', { class: 'seg-picked', 'aria-live': 'polite' });
+    parts.toggle = el('button', { type: 'button', class: 'seg-tree-toggle', 'aria-controls': 'seg-tree',
+      onclick: () => expand(!treeShown()) });
     root.replaceChildren(
       el('div', { class: 'seg-head' },
         el('h3', {}, 'Pick fights'),
-        el('p', { class: 'hint' }, 'Tick raids, attempts, fights or single mobs. The Summary, the fight list and the ' +
-          'timeline follow. Attempts are a best guess: pick whatever fights you like.')),
+        parts.picked,
+        parts.toggle,
+        el('p', { class: 'hint' }, 'Tick raids, attempts, fights or single mobs. Every tab follows. ' +
+          'Attempts are a best guess: pick whatever fights you like.')),
       el('div', { class: 'seg-chips', role: 'group', 'aria-label': 'Quick picks' },
         model.chips.map((c) => chip(c, c.label)),
         model.encounters.length ? el('span', { class: 'seg-caption' }, 'Every attempt of') : null,
@@ -270,9 +357,23 @@
           title: `All ${plural(e.attempts.length, 'attempt')} of ${e.label}: ` +
             (e.killed.length ? `${names(e.killed)} killed` : 'nothing killed') },
         mark(e.killed.length ? 'killed' : e.attempts.at(-1).mark), e.label, el('span', { class: 'n' }, `×${e.attempts.length}`)))),
-      parts.tree,
-      parts.report);
+      parts.tree);
+    expand(view.tree);
     update(false);
+  }
+
+  // The tree is folded to the chips until the reader opens it ("Choose fights"). When the picker pins at the top of the
+  // page (tabs.js adds 'pinned' to the report) it folds again, and opened there it hangs over the page.
+  const pinned = () => !!root?.closest('.pinned');
+  const treeShown = () => view.tree === true;
+  function expand(on) {
+    view.tree = on === true;
+    if (!root || !parts.tree) return;
+    const shown = treeShown();
+    root.classList.toggle('tree-open', shown);
+    root.classList.toggle('tree-closed', !shown);
+    parts.toggle.setAttribute('aria-expanded', shown ? 'true' : 'false');
+    parts.toggle.textContent = shown ? 'Hide the fights' : 'Choose fights';
   }
 
   function mark(outcome, title) {
@@ -344,7 +445,7 @@
     update(true);
   }
 
-  function update(announce) {
+  function update(announce, range = true) {
     for (const { node, box, row } of drawn) {
       let on = 0;
       for (const i of node.leaves) on += picked[i];
@@ -361,8 +462,13 @@
     if (!announce && latest) return;
     latest = totals();
     view.more = {};
+    const t = latest;
+    const pressed = root.querySelector('.seg-chip[aria-pressed="true"]')?.dataset.chip;
+    const chosen = pressed && pressed !== 'all' ? [...model.chips, ...model.encounters].find((c) => c.key === pressed) : null;
+    parts.picked.textContent = t.none ? 'Nothing picked' : `${chosen ? `${chosen.label} · ` : ''}` +
+      `${t.all ? 'All' : `${count(t.fights.length)} of`} ${plural(model.fights.length, 'fight')} · ${duration(t.seconds)}`;
     drawReport();
-    if (announce) tell();
+    if (announce) tell(range);
   }
 
   // The pick's sums. A fight counts whole when all its mobs are picked, else from each picked mob's first damage to its
@@ -411,12 +517,13 @@
       deaths, all: picked.every(Boolean), none: fights.length === 0 };
   }
 
-  function tell() {
+  function tell(announceRange = true) {
     announced = true;
     const t = latest;
     document.dispatchEvent(new CustomEvent('forge:select-segments', {
       detail: { ranges: t.ranges, fights: t.fights.map((f) => f.number), all: t.all, source: 'segments' }
     }));
+    if (!announceRange) return;
     const whole = t.fights.length === 1 && t.fights[0].leaves.every((i) => picked[i]) ? t.fights[0] : null;
     const range = t.all ? { start: seg.start, end: seg.end } : whole ? { start: whole.start, end: whole.end } : null;
     if (range) document.dispatchEvent(new CustomEvent('forge:select-range', { detail: { ...range, source: 'segments' } }));
@@ -429,27 +536,32 @@
 
   function drawReport() {
     const t = latest;
-    const tabs = TABS.filter((tab) => tab.shown());
-    if (!tabs.some((tab) => tab.key === view.tab)) view.tab = 'summary';
-    const mobs = el('input', { type: 'checkbox', class: 'seg-mobs' });
-    mobs.checked = view.mobs;
-    mobs.addEventListener('change', () => {
-      view.mobs = mobs.checked;
-      view.more = {};
-      drawReport();
-      root.querySelector('.seg-mobs')?.focus();
-    });
-    parts.report.replaceChildren(
-      el('div', { class: 'seg-report-head' },
-        el('div', { class: 'seg-tabs', role: 'tablist', 'aria-label': 'Report' }, tabs.map((tab) =>
-          el('button', { type: 'button', role: 'tab', class: tab.key === view.tab ? 'on' : null, 'data-tab': tab.key,
-            'aria-selected': tab.key === view.tab ? 'true' : 'false',
-            onclick: () => { view.tab = tab.key; drawReport(); root.querySelector(`.seg-tabs [data-tab="${tab.key}"]`)?.focus(); }
-          }, tab.name))),
-        el('label', { class: 'seg-check' }, mobs, 'Show mobs too')),
-      t.none
-        ? el('p', { class: 'seg-empty' }, 'Nothing picked. Tick a raid, an attempt, a fight or a mob, or click Everything.')
-        : el('div', { class: 'seg-report-body', role: 'tabpanel' }, view.tab === 'logs' ? compare(t) : summary(t)));
+    const [summaryRoot, compareRoot] = reports;
+    const mobs = () => {
+      const box = el('input', { type: 'checkbox', class: 'seg-mobs' });
+      box.checked = view.mobs;
+      box.addEventListener('change', () => {
+        const where = box.closest('[data-view]');
+        view.mobs = box.checked;
+        view.more = {};
+        drawReport();
+        where?.querySelector('.seg-mobs')?.focus();
+      });
+      return el('label', { class: 'seg-check' }, box, 'Show mobs too');
+    };
+    const empty = () => el('p', { class: 'seg-empty' }, 'Nothing picked. Tick a raid, an attempt, a fight or a mob, or click Everything.');
+    if (summaryRoot) {
+      summaryRoot.hidden = false;
+      summaryRoot.replaceChildren(
+        el('div', { class: 'seg-report-head' }, el('h2', {}, 'Summary'), mobs()),
+        t.none ? empty() : el('div', { class: 'seg-report-body' }, summary(t)));
+    }
+    if (compareRoot) {
+      compareRoot.hidden = seg.logs.length < 2;
+      compareRoot.replaceChildren(...compareRoot.hidden ? [] : [
+        el('div', { class: 'seg-report-head' }, el('h2', {}, 'Compare logs'), mobs()),
+        t.none ? empty() : el('div', { class: 'seg-report-body' }, compare(t))]);
+    }
   }
 
   function summary(t) {
@@ -468,11 +580,18 @@
           `${count(sums[p.key])}`)),
         stat('deaths', 'Deaths', count(deaths.length), view.mobs ? 'mobs too' : 'players and pets')),
       el('div', { class: 'seg-panels' }, PANELS.map((p) => panel(p, t, sums[p.key])), deathPanel(deaths)),
-      el('p', { class: 'hint seg-note' }, 'Raw amounts from the merged log, as in the fight list below; pets are not folded ' +
+      el('p', { class: 'hint seg-note' }, 'Raw amounts from the merged log, as in the Logs tab\'s fight list; pets are not folded ' +
         'into their owners. Per second is over the picked time: whole fights, or a mob from its first damage to its last ' +
         'when only some of a fight\'s mobs are picked. Healing counts the whole of every fight with something picked.')
     ];
   }
+
+  // A panel's heading opens its own tab (tabs.js), where there's one.
+  const TAB_OF = { dealt: 'damageDone', healing: 'healing', taken: 'damageTaken', deaths: 'deaths' };
+  const tabLink = (key, text) => document.querySelector(`[role=tab][data-tab="${TAB_OF[key]}"]`)
+    ? el('button', { type: 'button', class: 'seg-tab-link', title: `Open the ${text} tab`,
+      onclick: () => document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: TAB_OF[key] } })) }, text, ' ›')
+    : text;
 
   function panel(p, t, total) {
     const rows = [...t[p.key].values()].filter((a) => shown(a.actor) && a.union > 0)
@@ -480,7 +599,7 @@
     const top = rows[0]?.union || 1;
     const limit = view.more[p.key] ? Infinity : PANEL_ROWS;
     return el('section', { class: `seg-panel ${p.key}`, 'data-metric': p.key },
-      el('header', {}, el('h4', {}, p.name),
+      el('header', {}, el('h4', {}, tabLink(p.key, p.name)),
         el('span', { class: 'seg-panel-total' }, `${count(total)} · ${count(total / t.seconds)} ${p.rate}`)),
       rows.length === 0 ? el('p', { class: 'seg-empty' }, 'None in the pick.') :
         el('table', { class: 'seg-bars' },
@@ -500,7 +619,7 @@
   function deathPanel(deaths) {
     const limit = view.more.deaths ? Infinity : PANEL_ROWS;
     return el('section', { class: 'seg-panel deaths', 'data-metric': 'deaths' },
-      el('header', {}, el('h4', {}, 'Deaths'), el('span', { class: 'seg-panel-total' }, plural(deaths.length, 'death'))),
+      el('header', {}, el('h4', {}, tabLink('deaths', 'Deaths')), el('span', { class: 'seg-panel-total' }, plural(deaths.length, 'death'))),
       deaths.length === 0 ? el('p', { class: 'seg-empty' }, 'Nobody died in the pick.') :
         el('table', { class: 'seg-bars seg-deaths' },
           el('thead', {}, el('tr', {},
@@ -546,7 +665,7 @@
         onclick: () => {
           view.sorts[p.key] = active ? { key: c.key, dir: -sort.dir } : { key: c.key, dir: c.num ? -1 : 1 };
           drawReport();
-          root.querySelector(`.seg-table th button.sort[data-key="${c.key}"]`)?.focus();
+          reports[1]?.querySelector(`.seg-table th button.sort[data-key="${c.key}"]`)?.focus();
         } },
       el('span', { class: 'heading' }, c.label),
       el('span', { class: 'arrow', 'aria-hidden': 'true' }, active ? (sort.dir > 0 ? '▲' : '▼') : '')));
@@ -585,5 +704,31 @@
       : f.leaves.flatMap((leaf, m) => picked[leaf] ? [m] : []) })) };
   const drill = (actor, tab, death) => window.ForgeViews.breakdown?.open({ ...breakdown(), actor: seg.actors[actor], tab, death });
 
-  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { segments: { show, clear, current, whole, breakdown, data: () => seg } });
+  // Damage by who hit whom over the pick ({ source, target, amount }, by name), and the mobs' names (meters.js).
+  function pairs() {
+    if (!latest) return null;
+    const sums = new Map();
+    for (const fight of latest.fights) {
+      for (const leaf of fight.leaves) {
+        if (!picked[leaf]) continue;
+        for (const h of model.leaves[leaf].mob.hits) {
+          const key = `${h[0]},${h[1]}`;
+          sums.set(key, (sums.get(key) ?? 0) + h[HIT]);
+        }
+      }
+    }
+    return [...sums].map(([key, amount]) => {
+      const [source, target] = key.split(',').map(Number);
+      return { source: seg.actors[source] ?? '', target: seg.actors[target] ?? '', amount };
+    });
+  }
+  const mobNames = () => model ? new Set([...model.mobs].map((i) => seg.actors[i].toLowerCase())) : new Set();
+  // The tab shell's counts: the players' and pets' deaths in the pick.
+  const stats = () => latest ? { deaths: latest.deaths.filter((d) => !model.mobs.has(d.dead)).length, seconds: latest.seconds } : null;
+
+  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { segments: {
+    show, clear, current, whole, breakdown, data: () => seg, get, set, ready: () => ready, stats, pairs, mobs: mobNames,
+    // expand(true/false) opens or folds the fight tree; expand() after the picker pins or unpins (tabs.js) folds it.
+    expand: (on) => expand(on === undefined ? false : on)
+  } });
 })();
