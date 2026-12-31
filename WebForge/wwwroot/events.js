@@ -472,7 +472,8 @@
     if (!described.has(name)) {
       described.set(name, Promise.resolve(window.ForgeSpells?.describe?.(name)).then((spell) => {
         if (!spell) return name;
-        const when = [spell.duration, spell.classes?.length ? spell.classes.join(', ') : ''].filter(Boolean).join(' · ');
+        const lasts = typeof spell.duration === 'number' ? (spell.duration ? `Lasts ${spell.duration} s` : '') : spell.duration ? `Lasts ${spell.duration}` : '';
+        const when = [lasts, [spell.classes ?? []].flat().join(', ')].filter(Boolean).join(' · ');
         return [spell.name || name, spell.description, when].filter(Boolean).join('\n');
       }, () => name));
     }
