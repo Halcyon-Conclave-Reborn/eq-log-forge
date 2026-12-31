@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Forge;
@@ -22,6 +23,8 @@ public sealed partial class MobSpeech
     private readonly HashSet<string> players = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> opponents = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> healed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly EqParser.HealWordings wordings;
+    private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> playerLookup;
     // One-word names the game itself shows as NPCs, and those seen with a monster's attack and whom they attacked.
     private readonly HashSet<string> npcs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> monsterAttacks = new(StringComparer.OrdinalIgnoreCase);
@@ -35,6 +38,8 @@ public sealed partial class MobSpeech
     {
         this.character = character;
         players.Add(character);
+        wordings = new(character, NothingElse);
+        playerLookup = players.GetAlternateLookup<ReadOnlySpan<char>>();
     }
 
     // One line of the window and what EqParser.Parse made of it without speakers.
@@ -63,24 +68,120 @@ public sealed partial class MobSpeech
         }
     }
 
-    // A line of the file outside the window: only a sign of a player counts there. Most lines are let through unparsed.
+    // A line of the file outside the window: only a sign of a player counts there. Most lines are let through unparsed,
+    // and so are most heals and pets' lines, which a whole log holds by the hundred thousand and which mostly repeat what
+    // is known: a heal worded like one already parsed is read from its wording, a passive heal is passed over
+    // (EqParser.HealWordings), and a pet's line is parsed only while it names an owner not yet known as a player.
     public void SeeElsewhere(DateTime time, int line, ReadOnlySpan<char> action)
     {
         if (finished) throw new InvalidOperationException("Finish was already called.");
-        if (!MaybePlayer(action)) return;
+        if (!MaybeShown(action)) return;
+        var heal = action.Contains(" healed ", StringComparison.OrdinalIgnoreCase);
+        var pet = action.Contains("`s ", StringComparison.Ordinal);
+        if (!pet || OwnersKnown(action))
+        {
+            if (heal && wordings.TryRead(action, out var healer, out var target, out var amount))
+            {
+                if (healer.Length > 0 && amount >= RaidSide.MinHeal) Pair(healed, healer, target);
+                return;
+            }
+            if (!heal && NothingElse(action)) return;
+        }
         var text = action.ToString();
-        Players(text, EqParser.Parse(time, line, character, text));
+        Players(text, wordings.Parse(time, line, text));
     }
 
-    private static bool MaybePlayer(ReadOnlySpan<char> action) =>
-        action.Contains(" tell", StringComparison.Ordinal) || action.Contains(" told you", StringComparison.Ordinal) ||
-        action.Contains(" out of character", StringComparison.Ordinal) || action.Contains(" auctions", StringComparison.Ordinal) ||
-        action.Contains(" healed ", StringComparison.OrdinalIgnoreCase) || action.Contains(" raid.", StringComparison.OrdinalIgnoreCase) ||
-        action.Contains(" group.", StringComparison.OrdinalIgnoreCase) || action.Contains("Targeted (", StringComparison.Ordinal) ||
-        action.Contains("'My leader is ", StringComparison.OrdinalIgnoreCase) || action.Contains("`s ", StringComparison.Ordinal) ||
-        action.Contains("] ", StringComparison.Ordinal) || action.Contains("You told ", StringComparison.OrdinalIgnoreCase) ||
-        action.Contains("invite", StringComparison.OrdinalIgnoreCase) || action.Contains(" not online", StringComparison.Ordinal) ||
-        EqParser.MaybeLoot(action);
+    // Words that may show a player: a heal, a pet's owner, player-only chat, a tell either way, a raid or group notice,
+    // "Targeted (", a pet's "My leader is", /who, an invitation, a tell to someone offline. AnyCase ones match in any
+    // case. Loot lines (EqParser.MaybeLoot) may too.
+    internal static readonly (string Word, bool AnyCase)[] Signs =
+    [
+        (" healed ", true), ("`s ", false), (" tell", false), (" told you", false), (" out of character", false),
+        (" auctions", false), (" raid.", true), (" group.", true), ("Targeted (", false), ("'My leader is ", true), ("] ", false),
+        ("You told ", true), ("invite", true), (" not online", false)
+    ];
+
+    // Whether the line holds one of Signs or may be loot.
+    internal static bool Shown(ReadOnlySpan<char> action)
+    {
+        foreach (var (word, anyCase) in Signs)
+            if (action.Contains(word, anyCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return true;
+        return EqParser.MaybeLoot(action);
+    }
+
+    // Shown in one pass over the line, for the millions of lines of a whole log, nearly all showing nothing. In ASCII a
+    // word can only start where the line has its first character (in either case for AnyCase words), or, for a word that
+    // starts with a space, a space followed by its second character; each is looked for there. Other lines go to Shown.
+    // Each of Signs and EqParser.LootWords must be here (MobSpeechTests checks).
+    internal static bool MaybeShown(ReadOnlySpan<char> action)
+    {
+        const StringComparison Exact = StringComparison.Ordinal, AnyCase = StringComparison.OrdinalIgnoreCase;
+        if (!Ascii.IsValid(action)) return Shown(action);
+        if (EqParser.LootStart(action)) return true;
+        for (var i = 0; i < action.Length; i++)
+        {
+            switch (action[i])
+            {
+                case ' ' when i + 1 < action.Length:
+                    var rest = action[i..];
+                    switch (action[i + 1] | 0x20)
+                    {
+                        case 'h': if (rest.StartsWith(" healed ", AnyCase) || rest.StartsWith(" hardy adventurers! ", Exact)) return true; break;
+                        case 't': if (rest.StartsWith(" tell", Exact) || rest.StartsWith(" told you", Exact)) return true; break;
+                        case 'o': if (rest.StartsWith(" out of character", Exact)) return true; break;
+                        case 'a': if (rest.StartsWith(" auctions", Exact)) return true; break;
+                        case 'r':
+                            if (rest.StartsWith(" raid.", AnyCase) || rest.StartsWith(" rolled a ", Exact) || rest.StartsWith(" roll on ", Exact))
+                                return true;
+                            break;
+                        case 'g':
+                            if (rest.StartsWith(" group.", AnyCase) || rest.StartsWith(" given to ", Exact) || rest.StartsWith(" grabbed ", Exact))
+                                return true;
+                            break;
+                        case 'n': if (rest.StartsWith(" not online", Exact)) return true; break;
+                        case 'd': if (rest.StartsWith(" delegated Raid Master Looter.", Exact)) return true; break;
+                    }
+                    break;
+                case '`': if (action[i..].StartsWith("`s ", Exact)) return true; break;
+                case 'T': if (action[i..].StartsWith("Targeted (", Exact)) return true; break;
+                case '\'': if (action[i..].StartsWith("'My leader is ", AnyCase)) return true; break;
+                case ']': if (action[i..].StartsWith("] ", Exact)) return true; break;
+                case 'y' or 'Y': if (action[i..].StartsWith("You told ", AnyCase)) return true; break;
+                case 'i' or 'I': if (action[i..].StartsWith("invite", AnyCase)) return true; break;
+            }
+        }
+        return false;
+    }
+
+    // Besides a heal and pets' names, nothing in the line can show a player. The same for lines that differ only in digits
+    // (EqParser.HealWordings keeps its answer for them).
+    private static bool NothingElse(ReadOnlySpan<char> action) => !ParsedSign(action) && !TextSign(action);
+
+    // What EqParser reads a player from besides heals and pets' names (raid and group notices, "Targeted (", a pet's "My
+    // leader is", loot), looked for as EqParser does.
+    private static bool ParsedSign(ReadOnlySpan<char> action) =>
+        action.Contains(" raid.", StringComparison.OrdinalIgnoreCase) || action.Contains(" group.", StringComparison.OrdinalIgnoreCase) ||
+        action.Contains("Targeted (", StringComparison.OrdinalIgnoreCase) ||
+        action.Contains("'My leader is ", StringComparison.OrdinalIgnoreCase) || EqParser.MaybeLoot(action);
+
+    // What Players reads from the text alone, besides pets' owners.
+    private static bool TextSign(ReadOnlySpan<char> action) =>
+        PlayerChat().IsMatch(action) || Outgoing().IsMatch(action) || Who().IsMatch(action);
+
+    // Whether every name just before a "`s " is a known player's, so the line can't show a new pet owner.
+    private bool OwnersKnown(ReadOnlySpan<char> action)
+    {
+        for (int from = 0, at; (at = action[from..].IndexOf("`s ", StringComparison.Ordinal)) >= 0; from += at + 3)
+        {
+            var end = from + at;
+            var start = end;
+            while (start > 0 && char.IsAsciiLetter(action[start - 1])) start--;
+            // The name patterns may take a letter beyond ASCII as one of theirs: such a name is left to the parser.
+            if (start > 0 && !char.IsAscii(action[start - 1]) ||
+                end - start is > 0 and <= 24 && !playerLookup.Contains(action[start..end])) return false;
+        }
+        return true;
+    }
 
     // Signs of a player: player-only chat, tells either way, invitations, /who, raid and group notices, "Targeted
     // (Player): Bob", "Fido says, 'My leader is Bob.'", loot lines, pet owners and heals (closed over in Finish).

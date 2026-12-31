@@ -16,15 +16,18 @@ public static partial class EqParser
     private static readonly Regex Taunt = Rule($@"(?:(?<actor>you) have failed|{Actor} failed) to taunt {Target}\.|" +
         $@"(?<improved>{Target} is focused on attacking {Actor} due to an improved taunt\.)");
 
+    private static Regex? MessageRule(ReadOnlySpan<char> action) =>
+        action.EndsWith(" is interrupted.", StringComparison.OrdinalIgnoreCase) ? Interrupt :
+        action.EndsWith("conscious again!", StringComparison.OrdinalIgnoreCase) ||
+        action.EndsWith(" knocked unconscious!", StringComparison.OrdinalIgnoreCase) ||
+        action.EndsWith(" falls unconscious.", StringComparison.OrdinalIgnoreCase) ? Unconscious :
+        action.Contains(" to taunt ", StringComparison.OrdinalIgnoreCase) ||
+        action.EndsWith(" due to an improved taunt.", StringComparison.OrdinalIgnoreCase) ? Taunt :
+        action.Contains(" activate", StringComparison.OrdinalIgnoreCase) ? Ability : null;
+
     private static Observation? Message(DateTime time, int line, string character, string action)
     {
-        var rule = action.EndsWith(" is interrupted.", StringComparison.OrdinalIgnoreCase) ? Interrupt :
-            action.EndsWith("conscious again!", StringComparison.OrdinalIgnoreCase) ||
-            action.EndsWith(" knocked unconscious!", StringComparison.OrdinalIgnoreCase) ||
-            action.EndsWith(" falls unconscious.", StringComparison.OrdinalIgnoreCase) ? Unconscious :
-            action.Contains(" to taunt ", StringComparison.OrdinalIgnoreCase) ||
-            action.EndsWith(" due to an improved taunt.", StringComparison.OrdinalIgnoreCase) ? Taunt :
-            action.Contains(" activate", StringComparison.OrdinalIgnoreCase) ? Ability : null;
+        var rule = MessageRule(action);
         if (rule is null || !Character.IsMatch(character) || Speech.IsMatch(action)) return null;
         var match = rule.Match(action);
         if (!match.Success) return null;

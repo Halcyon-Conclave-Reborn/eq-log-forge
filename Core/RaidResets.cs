@@ -21,13 +21,15 @@ public static class RaidResets
 
     // Every line is checked, so most are turned away by length before any lookup.
     private static readonly HashSet<int> Lengths = [.. Lines.Keys.Select(l => l.Length)];
+    private static readonly Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> ByText =
+        Lines.GetAlternateLookup<ReadOnlySpan<char>>();
 
     // One reset seen by several logs, after their clocks are aligned.
     private static readonly TimeSpan Same = TimeSpan.FromSeconds(30);
 
     // The raid a reset line belongs to, or null when the line isn't one.
-    public static string? RaidOf(string line) =>
-        Lengths.Contains(line.Length) && Lines.TryGetValue(line, out var raid) ? raid : null;
+    public static string? RaidOf(ReadOnlySpan<char> line) =>
+        Lengths.Contains(line.Length) && ByText.TryGetValue(line, out var raid) ? raid : null;
 
     // When the raid's events reset, on the reference clock: once per reset, however many logs saw it.
     public static DateTime[] Times(Raid raid)

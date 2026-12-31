@@ -33,6 +33,8 @@ public static partial class EqParser
         ["You are too frightened to fight"] = EventKind.Fear,
         ["You are no longer afraid"] = EventKind.FearEnd
     };
+    private static readonly Dictionary<string, EventKind>.AlternateLookup<ReadOnlySpan<char>> ObserverLookup =
+        ObserverMessages.GetAlternateLookup<ReadOnlySpan<char>>();
 
     private const string Name = @"[a-z][a-z0-9 '`,-]{0,78}?";
     private const string Actor = $"(?<actor>{Name})";
@@ -58,9 +60,11 @@ public static partial class EqParser
         $@"{Owner} (?<spell>thorns|flames|frost|fire|ice|spikes) for {Amount} points of non-melee damage[.!]{Tags}");
     private static readonly Regex ReverseShield = Rule($@"{Target} (?:was|are) chilled to the bone for {Amount} points of non-melee damage[.!]{Tags}");
     private static readonly Regex NonMelee = Rule($@"{Target} (?:was|were) hit by non-melee for {Amount} points of damage\.{Tags}");
+    // A heal's end, after its target: " for 500 (900) hit points by Elixir." HealWordings reads it on its own.
+    private const string HealEnd = $@" for (?<negative>-)?{Amount}(?: \((?<asked>[0-9]{{1,15}})\))? hit points(?: by {Spell})?\.{Tags}";
     private static readonly Regex Heal = Rule($@"(?:Your ward heals you as it breaks! |You are generously healed\. |{Name} glows with holy light\. |{Name}'s promised interposition is fulfilled |{Name} is soothed by Brell's Soothing Wave\. )?" +
-        $@"{Actor}(?: has| have)? healed {Target}(?<hot> over time)? for (?<negative>-)?{Amount}" +
-        $@"(?: \((?<asked>[0-9]{{1,15}})\))? hit points(?: by {Spell})?\.{Tags}");
+        $@"{Actor}(?: has| have)? healed {Target}(?<hot> over time)?" + HealEnd);
+    private static readonly Regex HealTail = Rule(HealEnd);
     private static readonly Regex Defense = Rule($@"{Actor} (?:try|tries) to (?<verb>{string.Join('|', Attacks)}|frenzy on) {Target}, but " +
         $@"(?:(?<miss>miss(?:es)?)|(?<defender>{Name}) (?<result>parry|parries|ripostes?|dodges?|blocks?|(?:is|are) INVULNERABLE)" +
         $@"(?: with (?:your|his|her|its|their) (?<item>shield|staff))?|(?<skin>your|{Name}'s) magical skin absorbs the blow)!{Tags}");
@@ -122,48 +126,18 @@ public static partial class EqParser
     public static Observation? Parse(DateTime time, int line, string character, string action)
     {
         if (action.Length is 0 or > 512) return null;
-        if (MaybeLoot(action) && Character.IsMatch(character) && ParseLoot(time, line, character, action) is { } loot)
-            return loot;
-        if (MaybeTask(action) && Character.IsMatch(character) && ParseTask(time, line, character, action) is { } task)
-            return task;
-        if (RaidResets.RaidOf(action) is { } reset && Character.IsMatch(character))
-            return new(time, line, EventKind.Reset, character, reset, 0,
-                FormattableString.Invariant($"{EventKind.Reset}|{action}").ToUpperInvariant(), action);
-        if (action.StartsWith("You regain ", StringComparison.OrdinalIgnoreCase) &&
-            ResurrectionXp.IsMatch(action) && Character.IsMatch(character))
-            return new(time, line, EventKind.Resurrection, character, "", 0, nameof(EventKind.Resurrection), action);
-        if ((action.StartsWith("You", StringComparison.OrdinalIgnoreCase) ||
-            action.StartsWith("Returning to Bind", StringComparison.OrdinalIgnoreCase)) &&
-            ObserverMessages.TryGetValue(action.TrimEnd('.', '!'), out var signal) && Character.IsMatch(character))
-            return new(time, line, signal, character, "", 0, signal.ToString(), action);
-        if (Message(time, line, character, action) is { } message) return message;
+        if (Early(action) && ParseEarly(time, line, character, action) is { } early) return early;
 
         // Spell landings: Core/SpellMessages.cs.
         Observation? Landing() => Character.IsMatch(character) ? SpellTable.Game.Landing(time, line, character, action) : null;
-        bool Has(string fragment) => action.Contains(fragment, StringComparison.OrdinalIgnoreCase);
-        var rule = Has("'My leader is ") ? PetLeader :
-            Has("The gods have healed ") ? DivineHeal :
-            Has(" points of damage.") || Has(" point of damage.") ? (Has(" hit by non-melee ") ? NonMelee : Melee) :
-            Has(" damage by ") && (Has(" points of ") || Has(" point of ")) ? Direct :
-            Has(" taken ") ? Tick :
-            Has(" points of non-melee damage") ? (Has(" chilled to the bone ") ? ReverseShield : Shield) :
-            Has(" healed ") ? Heal :
-            Has(", but ") ? Defense :
-            Has(" magical skin absorbs the damage of ") ? Absorb :
-            Has(" slain ") || Has(" died.") ? Death :
-            Has(" begin") ? Cast :
-            Has(" raid.") || Has(" group.") ? Raid :
-            Has("Targeted (") ? Frame :
-            Has("You have entered ") ? Zone : null;
+        var rule = RuleOf(action);
         if (rule is null)
             return action.Equals("LOADING, PLEASE WAIT...", StringComparison.OrdinalIgnoreCase) && Character.IsMatch(character)
                 ? new(time, line, EventKind.Loading, character, "", 0, "LOADING", "LOADING, PLEASE WAIT...")
                 : Landing();
 
         if (!Character.IsMatch(character) || rule != PetLeader && Speech.IsMatch(action)) return null;
-        // Passive ticks have no healer; "over time" is not the name of a recipient.
-        if (rule == Heal && (Has(" been healed ") || Has(" is healed ") || Has(" are healed ") || Has(" was healed ")))
-            return Landing();
+        if (rule == Heal && Passive(action)) return Landing();
         var match = rule.Match(action);
         if (!match.Success) return Landing();
         string Field(string key) => match.Groups[key].Value;
@@ -300,14 +274,74 @@ public static partial class EqParser
         return Emit(EventKind.Zone, "zone", $"You have entered {target}.");
     }
 
-    internal static bool MaybeLoot(ReadOnlySpan<char> action) =>
+    // Whether the line may be one Parse reads before its rules (ParseEarly, which looks for nothing beyond this).
+    // HealWordings relies on it.
+    private static bool Early(ReadOnlySpan<char> action) =>
+        MaybeLoot(action) || MaybeTask(action) || RaidResets.RaidOf(action) is not null ||
+        action.StartsWith("You regain ", StringComparison.OrdinalIgnoreCase) || ObserverSignal(action) is not null ||
+        MessageRule(action) is not null;
+
+    private static Observation? ParseEarly(DateTime time, int line, string character, string action)
+    {
+        if (MaybeLoot(action) && Character.IsMatch(character) && ParseLoot(time, line, character, action) is { } loot)
+            return loot;
+        if (MaybeTask(action) && Character.IsMatch(character) && ParseTask(time, line, character, action) is { } task)
+            return task;
+        if (RaidResets.RaidOf(action) is { } reset && Character.IsMatch(character))
+            return new(time, line, EventKind.Reset, character, reset, 0,
+                FormattableString.Invariant($"{EventKind.Reset}|{action}").ToUpperInvariant(), action);
+        if (action.StartsWith("You regain ", StringComparison.OrdinalIgnoreCase) &&
+            ResurrectionXp.IsMatch(action) && Character.IsMatch(character))
+            return new(time, line, EventKind.Resurrection, character, "", 0, nameof(EventKind.Resurrection), action);
+        if (ObserverSignal(action) is { } signal && Character.IsMatch(character))
+            return new(time, line, signal, character, "", 0, signal.ToString(), action);
+        return Message(time, line, character, action);
+    }
+
+    private static EventKind? ObserverSignal(ReadOnlySpan<char> action) =>
+        (action.StartsWith("You", StringComparison.OrdinalIgnoreCase) ||
+            action.StartsWith("Returning to Bind", StringComparison.OrdinalIgnoreCase)) &&
+        ObserverLookup.TryGetValue(action.TrimEnd(".!"), out var signal) ? signal : null;
+
+    // The rule a line is read by, from the words it holds.
+    private static Regex? RuleOf(ReadOnlySpan<char> action) =>
+        Has(action, "'My leader is ") ? PetLeader :
+        Has(action, "The gods have healed ") ? DivineHeal :
+        Has(action, " points of damage.") || Has(action, " point of damage.") ? (Has(action, " hit by non-melee ") ? NonMelee : Melee) :
+        Has(action, " damage by ") && (Has(action, " points of ") || Has(action, " point of ")) ? Direct :
+        Has(action, " taken ") ? Tick :
+        Has(action, " points of non-melee damage") ? (Has(action, " chilled to the bone ") ? ReverseShield : Shield) :
+        Has(action, " healed ") ? Heal :
+        Has(action, ", but ") ? Defense :
+        Has(action, " magical skin absorbs the damage of ") ? Absorb :
+        Has(action, " slain ") || Has(action, " died.") ? Death :
+        Has(action, " begin") ? Cast :
+        Has(action, " raid.") || Has(action, " group.") ? Raid :
+        Has(action, "Targeted (") ? Frame :
+        Has(action, "You have entered ") ? Zone : null;
+
+    // Passive ticks have no healer; "over time" is not the name of a recipient.
+    private static bool Passive(ReadOnlySpan<char> action) =>
+        Has(action, " been healed ") || Has(action, " is healed ") || Has(action, " are healed ") || Has(action, " was healed ");
+
+    private static bool Has(ReadOnlySpan<char> action, string fragment) => action.Contains(fragment, StringComparison.OrdinalIgnoreCase);
+
+    // Words one of which a loot line holds, unless it starts as LootStart says.
+    internal static readonly string[] LootWords =
+        [" rolled a ", " roll on ", " given to ", " grabbed ", " hardy adventurers! ", " delegated Raid Master Looter."];
+
+    internal static bool MaybeLoot(ReadOnlySpan<char> action)
+    {
+        if (LootStart(action)) return true;
+        foreach (var word in LootWords)
+            if (action.Contains(word, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    internal static bool LootStart(ReadOnlySpan<char> action) =>
         action.StartsWith("--", StringComparison.Ordinal) && action.EndsWith(".--", StringComparison.Ordinal) ||
-        action.Contains(" rolled a ", StringComparison.Ordinal) || action.Contains(" roll on ", StringComparison.Ordinal) ||
         action.StartsWith("No one was interested in the ", StringComparison.Ordinal) ||
-        action.StartsWith("**A Magic Die is rolled by ", StringComparison.Ordinal) ||
-        action.Contains(" given to ", StringComparison.Ordinal) || action.Contains(" grabbed ", StringComparison.Ordinal) ||
-        action.Contains(" hardy adventurers! ", StringComparison.Ordinal) ||
-        action.Contains(" delegated Raid Master Looter.", StringComparison.Ordinal);
+        action.StartsWith("**A Magic Die is rolled by ", StringComparison.Ordinal);
 
     private static Observation? ParseTask(DateTime time, int line, string character, string action) =>
         ReadTask(character, action) is (var type, var task)
@@ -315,7 +349,7 @@ public static partial class EqParser
                 FormattableString.Invariant($"{EventKind.Task}|{type}|{character}|{task}").ToUpperInvariant(), action)
             : null;
 
-    private static bool MaybeTask(string action) =>
+    private static bool MaybeTask(ReadOnlySpan<char> action) =>
         action.Contains(" task", StringComparison.Ordinal) || action.StartsWith("You have received a replay timer for ", StringComparison.Ordinal);
 
     // A line about the log owner's own task: its kind ("assigned", "removed", "ended" or "timer") and the task's name.

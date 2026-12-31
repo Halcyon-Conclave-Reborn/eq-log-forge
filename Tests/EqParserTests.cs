@@ -235,4 +235,48 @@ public class EqParserTests
         Assert.AreEqual(60, book.Find("Stone Balm Rk. II")?.DurationSeconds);
         Assert.IsNull(book.Find("Light"));
     }
+
+    [TestMethod]
+    public void HealWordingsAnswerWhatParseReads()
+    {
+        // In order, as MobSpeech feeds them: read from an earlier line's wording, no heal at all, or left to Parse.
+        (string Line, string Answer)[] cases =
+        [
+            ("Bob healed Ann for 500 hit points by Elixir.", "parse"),
+            ("Bob healed Ann for 700 hit points by Elixir.", "read"),
+            ("Bob healed Ann for 90000 (120000) hit points by Elixir. (Lucky Critical)", "read"),
+            ("Bob healed Ann over time for 25 hit points by Regen.", "parse"),
+            ("Bob healed Ann over time for 31 hit points by Regen.", "read"),
+            ("You healed yourself for 25 (50) hit points by Remedy.", "parse"),
+            ("You healed yourself for 99 (50) hit points by Remedy.", "read"),
+            ("Cal has been healed for 500 (900) hit points by Aura of Renewal.", "none"),
+            ("Cal is healed by the preservation of Marr.", "none"),
+            ("Bob healed Ann for 500 hit points by Says Hello.", "none"),
+            // Read by other rules, checked before them, or not the heal's shape.
+            ("Bob healed Ann for 500 hit points by Bob Taken Bar.", "parse"),
+            ("Bob healed Ann for 500 hit points by Foo activates Bar.", "parse"),
+            ("Bob healed Ann for 500 hit points. (Bogus)", "parse"),
+            ("Bob healed Ann over time for -5 hit points by Regen.", "parse"),
+            ("Bob healed Ann for 300000000000000 hit points by Elixir.", "parse"),
+            // The rule could end the names elsewhere: at "FOR 5", or at a later " healed ".
+            ("Bob healed Ann FOR 5 hit points by X for 500 hit points.", "parse"),
+            ("Bob healed Ann FOR 5 hit points by X for 700 hit points.", "parse"),
+            ("Bob healed 5Ann Cal healed for 500 hit points by X for 7 hit points.", "parse"),
+            ("Bob healed 5Ann Cal healed for 500 hit points by X for 9 hit points.", "parse")
+        ];
+        var wordings = new EqParser.HealWordings("Aria");
+        foreach (var (line, answer) in cases)
+        {
+            var parsed = EqParser.Parse(default, 1, "Aria", line);
+            var read = wordings.TryRead(line, out var healer, out var healed, out var amount);
+            Assert.AreEqual(answer, !read ? "parse" : healer.Length > 0 ? "read" : "none", line);
+            if (answer == "read")
+            {
+                Assert.AreEqual(EventKind.Heal, parsed?.Kind, line);
+                Assert.AreEqual((parsed!.Actor, parsed.Target, parsed.Amount), (healer, healed, amount), line);
+            }
+            if (answer == "none") Assert.AreNotEqual(EventKind.Heal, parsed?.Kind, line);
+            if (!read) wordings.Parse(default, 1, line);
+        }
+    }
 }

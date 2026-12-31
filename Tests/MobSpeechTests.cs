@@ -183,4 +183,48 @@ public sealed class MobSpeechTests
         var again = RaidClip.Save([RaidClip.Filter(shared, shared.Entry!)], Path.Combine(folder, "again"));
         Assert.AreEqual(text, Text(again.Path));
     }
+
+    [TestMethod]
+    public void AHealOutsideTheWindowShowsAPlayerWhetherParsedOrReadFromItsWording()
+    {
+        string Before(int hours, string action) =>
+            Start.AddHours(-hours).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + action;
+        var log = Log("Aria",
+            Before(5, "Sorna has joined the raid."),
+            // The first heal worded so is parsed, too small to count; the next is read from its wording.
+            Before(4, "Sorna healed Raven for 5 hit points by Kron's Maelstrom."),
+            Before(3, "Sorna healed Raven for 700 hit points by Elixir."),
+            // No healer, so no player.
+            Before(2, "Jinx has been healed for 900 hit points by Aura of Renewal."),
+            Before(2, "Jinx is healed by the preservation of Marr."),
+            Line(0, "Raven hits Sorna for 300 points of damage."),
+            Line(1, "Raven says, 'secret raven'"),
+            Line(2, "Jinx hits Sorna for 300 points of damage."),
+            Line(3, "Jinx says, 'Die.'"));
+        CollectionAssert.AreEqual(new[] { "Jinx says, 'Die.'" },
+            LogReader.Read(log, Start, Start.AddMinutes(1), default).Events.Where(e => e.Kind == EventKind.Speech).Select(e => e.Text).ToList());
+    }
+
+    [TestMethod]
+    public void MaybeShownFindsWhatEachWordFinds()
+    {
+        var words = MobSpeech.Signs.Select(s => s.Word).Concat(EqParser.LootWords).ToList();
+        foreach (var word in words) Assert.IsTrue(MobSpeech.MaybeShown($"Bob {word} end"), word);
+        var lines = new List<string> { "--Bob has looted a Gem.--", "--Bob has looted a Gem.", "No one was interested in the 1 item(s): Gem.",
+            "**A Magic Die is rolled by Bob.", "Bob hits a bat for 5 points of damage.", "" };
+        foreach (var word in words)
+            foreach (var form in new[] { word, word.ToUpperInvariant(), word.ToLowerInvariant(), word[..^1], word[1..] })
+                foreach (var (before, after) in new[] { ("", ""), ("Bob", "x"), ("a ", " b."), ("\u0131", "\u017F") })
+                    lines.Add(before + form + after);
+        // Lines of pieces of the words, other text and letters beyond ASCII, in mixed case.
+        var pieces = words.SelectMany(w => new[] { w, w[..(w.Length / 2)], w[(w.Length / 2)..] })
+            .Concat([" ", "a", "Bob", "for 5", "'", "]", "`", "\u0131nvite", "\u212A", "\u00E9"]).ToArray();
+        var random = new Random(7);
+        for (var i = 0; i < 20000; i++)
+        {
+            var line = string.Concat(Enumerable.Range(0, random.Next(1, 8)).Select(_ => pieces[random.Next(pieces.Length)]));
+            lines.Add(string.Concat(line.Select(c => random.Next(4) == 0 && char.IsAsciiLetter(c) ? (char)(c ^ 0x20) : c)));
+        }
+        foreach (var line in lines) Assert.AreEqual(MobSpeech.Shown(line), MobSpeech.MaybeShown(line), line);
+    }
 }
