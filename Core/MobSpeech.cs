@@ -2,15 +2,16 @@ using System.Text.RegularExpressions;
 
 namespace Forge;
 
-// Which speakers in one log's window are surely mobs, so their says, shouts and emotes can be kept as Speech. A player's
-// /say, /shout and /em look exactly like a mob's, and a charmed raider fights raiders like a mob, so a line is kept only
-// when its speaker is a name no player can have (several words, a backtick, an apostrophe or a digit), or a one-word name
-// the window proves is a mob: it targets it as an NPC, announces it "defeated by a group of hardy adventurers" or shows
-// it rending, mauling, goring or stinging a raider. Fighting raiders alone proves nothing. Even then any sign of a
-// player by that name anywhere in the log drops it: in the raid or group, invited, targeted as a player, in /who, in a
-// loot line, named as a pet's leader or owner, in player-only chat or a tell either way, or healed by a player. Feed every line of the window to See and every other line of the
-// file to SeeElsewhere, call Finish, then pass this to EqParser.Parse for the lines it found nothing in. Tells are never
-// kept, and a speaker naming a player is never kept.
+// Which speakers in one log's window are mobs, so their says, shouts and emotes can be kept as Speech. A player's /say,
+// /shout and /em look exactly like a mob's, so a line is kept only when its speaker is a name no player can have (several
+// words, a backtick, an apostrophe or a digit) that fought a raider, or a one-word name the window shows as a mob: it
+// targets it as an NPC, announces it "defeated by a group of hardy adventurers", shows it rending, mauling, goring or
+// stinging a raider, or shows it fighting raiders. Even then any sign of a player by that name anywhere in the log drops
+// it: in the raid or group, invited, targeted as a player, in /who, looting, rolling or winning loot, named as a pet's
+// leader or owner, in player-only chat or a tell either way, or healed by a player. A raider charmed by a mob fights the
+// raid like one, so their says could slip in from a log that never shows them as a player. Feed every line of the window
+// to See and every other line of the file to SeeElsewhere, call Finish, then pass this to EqParser.Parse for the lines
+// it found nothing in. Tells and chat channels are never kept, and a speaker naming a player is never kept.
 public sealed partial class MobSpeech
 {
     private const int MaxEmoteSpeakers = 2;
@@ -92,7 +93,9 @@ public sealed partial class MobSpeech
         if (parsed is null) return;
         switch (parsed.Kind)
         {
-            case EventKind.Heal when parsed.Actor.Length > 0 && parsed.Target.Length > 0:
+            // Wild magic nukes now and then heal the mob they hit, so those heals say nothing about the target.
+            case EventKind.Heal when parsed.Actor.Length > 0 && parsed.Target.Length > 0 &&
+                !action.Contains(" by Wild", StringComparison.Ordinal):
                 Pair(healed, parsed.Actor, parsed.Target);
                 break;
             case EventKind.Identity when parsed.Signature.Contains("|PLAYER|", StringComparison.Ordinal) ||
@@ -120,7 +123,7 @@ public sealed partial class MobSpeech
                 foreach (var target in targets)
                     if (players.Add(target)) queue.Enqueue(target);
         foreach (var (name, others) in opponents)
-            if (!IsRaider(name) && others.Any(IsRaider) && !OneWord().IsMatch(name)) mobs.Add(name);
+            if (!IsRaider(name) && others.Any(IsRaider)) mobs.Add(name);
         foreach (var name in npcs.Concat(monsterAttacks.Where(a => a.Value.Any(IsRaider)).Select(a => a.Key)))
             if (OneWord().IsMatch(name) && !IsRaider(name)) mobs.Add(name);
         // Words that follow a raider, a name the window doesn't know as a mob, or more than two mobs are a spell's message

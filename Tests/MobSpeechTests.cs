@@ -71,32 +71,42 @@ public sealed class MobSpeechTests
     }
 
     [TestMethod]
-    public void FightingRaidersMakesNoOneAMob()
+    public void AOneWordNameThatFightsTheRaidIsAMob()
     {
-        // A charmed raider hits the owner or is hit by the owner; a boss mauls the owner.
-        CollectionAssert.AreEqual(new[] { "Innoruuk says, 'Die.'" }, Speech(
-            "Innoruuk mauls YOU for 100 points of damage.",
-            "You hit Brakk for 300 points of damage.",
-            "Brakk says, 'secret one'",
-            "Brakk shouts, 'secret two'",
-            "Innoruuk says, 'Die.'"));
+        // A boss that only hits raiders is a mob.
+        CollectionAssert.AreEqual(new[] { "Anagorn says, 'You will not evade me, Sorna!'" }, Speech(
+            "Sorna has joined the raid.",
+            "Anagorn hits Sorna for 900 points of damage.",
+            "Anagorn says, 'You will not evade me, Sorna!'"));
+        // A raider in the raid stays a player while charmed.
         CollectionAssert.AreEqual(Array.Empty<string>(), Speech(
+            "Brakk has joined the raid.",
             "Brakk hits YOU for 300 points of damage.",
             "Brakk says, 'secret three'"));
-        // A whole file with no sign of the charmed raider as a player, beside a boss that only hits.
-        CollectionAssert.AreEqual(Array.Empty<string>(), Speech(
-            "Anagorn hits YOU for 900 points of damage.",
-            "Raven hits YOU for 300 points of damage.",
-            "Raven says, 'secret'",
-            "Anagorn says, 'secret anagorn'"));
-        // A player's say naming the boss as a pet's leader casts doubt on the boss, and never makes a raider a mob.
-        CollectionAssert.AreEqual(Array.Empty<string>(), Speech(
-            "Prankster says, 'My leader is Innoruuk.'",
-            "Innoruuk hits Brakk for 300 points of damage.",
-            "Brakk says, 'secret four'",
-            "Innoruuk says, 'secret five'"));
+        // Looting a corpse names the looter, not the mob, and a wild magic nuke's heal on the mob proves nothing.
+        var log = Log("Aria",
+            Start.AddHours(-3).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + "--Sorna has looted a Thorn from Thornbustle's corpse.--",
+            Line(0, "Sorna healed Thornbustle for 2 hit points by Wildmana Barrage Rk. II. (Critical)"),
+            Line(1, "Sorna hits Thornbustle for 300 points of damage."),
+            Line(2, "Thornbustle says, 'Grow, my children.'"));
+        CollectionAssert.AreEqual(new[] { "Thornbustle says, 'Grow, my children.'" },
+            LogReader.Read(log, Start, Start.AddMinutes(1), default).Events.Where(e => e.Kind == EventKind.Speech).Select(e => e.Text).ToList());
     }
 
+    [TestMethod]
+    public void ACharmedRaiderTheLogNeverShowsAsAPlayerSpeaksAsAMob()
+    {
+        // The accepted gap: nothing in this file shows Raven as a player, and she fights the owner like a mob.
+        CollectionAssert.AreEqual(new[] { "Raven says, 'omw'" }, Speech(
+            "Anagorn hits YOU for 900 points of damage.",
+            "Raven hits YOU for 300 points of damage.",
+            "Raven says, 'omw'"));
+        // Tells and chat channels never are, whoever sends them.
+        CollectionAssert.AreEqual(Array.Empty<string>(), Speech(
+            "Raven hits YOU for 300 points of damage.",
+            "Raven tells you, 'secret tell'",
+            "Raven tells the raid,  'secret raid'"));
+    }
     [TestMethod]
     public void APlayerAnywhereInTheLogIsNoMob()
     {
