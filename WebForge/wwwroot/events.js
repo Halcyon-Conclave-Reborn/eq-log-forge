@@ -342,7 +342,7 @@
       total !== lines && !scope.some((s) => s.ranges) ? ` of ${count(lines)}` : '',
       ` · ${what}`,
       range ? el('button', { type: 'button', class: 'link ev-whole', onclick: () => { range = null; refresh(); } },
-        pick ? 'Show the whole pick' : 'Show every fight') : null);
+        pick ? 'Show the whole pick' : 'Show every fight') : '');
   }
 
   function label(number) {

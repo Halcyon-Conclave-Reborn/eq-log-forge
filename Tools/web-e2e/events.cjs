@@ -4,7 +4,10 @@
 // - opening a fight at a moment ('forge:open' { tab: 'events', fight, at }) must show all its rows, few of them drawn (the
 //   list is virtual), and mark the first row at or after that moment;
 // - an actor and kind filter must show only that kind, and without pets only that actor; a text search must show exactly
-//   the fight's lines holding the text; a time range from another view must show exactly the lines in it;
+//   the fight's lines holding the text; a time range from another view must show exactly the lines in it, and the button
+//   under it go back to the whole pick;
+// - the status line over the list must name the lines and what they're from, never a missing piece ("null"): on the pick,
+//   on a range and back on the whole pick;
 // - clicking a time must pick the 10 seconds either side ('forge:select-range'), and a name must open its breakdown;
 // - hovering a spell must show what it does (from spells.js, or a stand-in when the page has none);
 // - screenshots events-1280.png and events-1920.png.
@@ -100,6 +103,15 @@ async function checkEvents(page, folder, master, { race = false } = {}) {
   }
   if (race) r.race = await checkRace(page.context(), race, fights, problems);
 
+  // The status line names the lines and what they're from, and nothing missing ("· 30 fightsnull").
+  const status = async (when) => {
+    const text = (await page.locator('#events-view .ev-status').innerText().catch(() => '')).trim();
+    if (!text || text.includes('null')) problems.push(`the Events status ${when} says ${JSON.stringify(text)}`);
+    return text;
+  };
+  await page.locator('#events-view .ev-status .ev-count').waitFor({ timeout: 300000 }).catch(() => {});
+  r.status = [await status('on the pick')];
+
   // Every fight's rows against the master log's lines over its time.
   const lines = masterLines(master);
   r.masterLines = lines.length;
@@ -175,6 +187,13 @@ async function checkEvents(page, folder, master, { race = false } = {}) {
   const inRange = within(lines, biggest.start, end).length;
   r.range = { start: biggest.start, end, total: c.total, expected: inRange };
   if (c.total !== inRange) problems.push(`the range ${biggest.start} – ${end} shows ${c.total} lines, not ${inRange}`);
+  r.status.push(await status('on a range'));
+  // Back to the whole pick: no range, so no button.
+  const whole = page.locator('#events-view .ev-status .ev-whole');
+  if (await whole.count()) {
+    c = await after(c.drawn, () => whole.click());
+    r.status.push(await status('back on the whole pick'));
+  } else problems.push('the Events status has no button back to the whole pick on a range');
 
   // Clicking a time picks 10 seconds either side; clicking a name opens the breakdown.
   c = await open({ fight: biggest.number, at });
