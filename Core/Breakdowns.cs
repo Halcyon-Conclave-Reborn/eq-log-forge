@@ -31,17 +31,23 @@ public static class Breakdowns
         if (segments.Fights.Length != view.Periods.Count) throw new ArgumentException("The segments are of another merge.");
         var side = RaidSide.Of(view.Raid);
         var spelling = Spelling(view.Raid);
-        var leaders = Leaders(view.Raid, side);
-        string? Owner(string name)
+        var owner = Owners(view.Raid, side);
+        return [.. view.Periods.Select((period, i) => Fight(view, period, i + 1, segments.Actors, segments.Fights[i], side,
+            spelling, owner))];
+    }
+
+    // Each pet's owner (null for anyone not a pet): the leader it named, else the player it is named after.
+    internal static Func<string, string?> Owners(Raid raid, RaidSide side)
+    {
+        var leaders = Leaders(raid, side);
+        return name =>
         {
             if (!side.Pet(name)) return null;
             if (leaders.TryGetValue(name, out var leader)) return leader;
             var at = name.IndexOf("`s ", StringComparison.Ordinal);
             if (at < 0) at = name.IndexOf("'s ", StringComparison.Ordinal);
             return at > 0 ? name[..at] : null;
-        }
-        return [.. view.Periods.Select((period, i) => Fight(view, period, i + 1, segments.Actors, segments.Fights[i], side,
-            spelling, Owner))];
+        };
     }
 
     private static BreakdownFight Fight(Analysis view, Period period, int number, string[] actors, SegmentFight segment,

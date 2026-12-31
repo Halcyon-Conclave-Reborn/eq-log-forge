@@ -43,7 +43,7 @@
 // send the clip to the offered page, leave its master log as it was and make no page. Then the same from the merge
 // page (Save zip, Start a raid page with it), which must make no request off its own site, and raids.html's offer of
 // it, which must not load the engine, is offered the raid's pages (declined) and is forgotten once started.
-// Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, add-my-log/*.png, start-from-log/*.png.
+// Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, graphs-*.png, add-my-log/*.png, start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -58,6 +58,7 @@ const { cases } = config.webForge;
 const sendConfig = config.send;
 const { clipper, unzip, raidLine } = require('./clipper.cjs');
 const { checkSegments } = require('./segments.cjs');
+const { checkGraphs } = require('./graphs.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
@@ -341,6 +342,7 @@ function native(reference, start, end, clips, folder) {
       got['fight-0'] = await call('fight', { start: got.fights.start, end: got.fights.end });
       for (const f of got.fights.fights) got[`fight-${f.number}`] = await call('fight', { start: f.start, end: f.end });
       for (const f of got.fights.fights) got[`breakdown-${f.number}`] = await call('breakdown', { number: f.number });
+      for (const f of got.fights.fights) got[`graphs-${f.number}`] = await call('graphs', { number: f.number });
       got.loot = await call('loot', { settings: JSON.stringify({ everything: true }) });
       got.lootSettings = [];
       for (const s of lootSettings) got.lootSettings.push(await call('loot', { settings: JSON.stringify(s) }));
@@ -370,6 +372,14 @@ function native(reference, start, end, clips, folder) {
       const raw = await read(`breakdown-${f.number}.json`, false);
       if (!same(JSON.parse(raw.toString('utf8')), engine[`breakdown-${f.number}`])) problem(`breakdown-${f.number}.json differs from the engine's answer`);
       Object.assign(r.breakdowns, { files: r.breakdowns.files + 1, bytes: r.breakdowns.bytes + raw.length, largest: Math.max(r.breakdowns.largest, raw.length) });
+    }
+    // Each fight's graphs.
+    if (!manifest.graphs) problem('the manifest doesn\'t say the graphs are stored');
+    r.graphs = { files: 0, bytes: 0, largest: 0 };
+    for (const f of engine.fights.fights) {
+      const raw = await read(`graphs-${f.number}.json`, false);
+      if (!same(JSON.parse(raw.toString('utf8')), engine[`graphs-${f.number}`])) problem(`graphs-${f.number}.json differs from the engine's answer`);
+      Object.assign(r.graphs, { files: r.graphs.files + 1, bytes: r.graphs.bytes + raw.length, largest: Math.max(r.graphs.largest, raw.length) });
     }
     if (manifest.fights !== engine.fights.fights.length) problem(`the manifest lists ${manifest.fights} fights, the engine ${engine.fights.fights.length}`);
     // What the raid fought: the case's bosses, and the name they suggest kept beside the creator's title, never over it.
@@ -486,6 +496,9 @@ function native(reference, start, end, clips, folder) {
     const segments = await checkSegments(page, folder);
     r.page.segments = segments.r;
     for (const p of segments.problems) problem(`raid.html's segments: ${p}`);
+    const graphs = await checkGraphs(page, folder);
+    r.page.graphs = graphs.r;
+    for (const p of graphs.problems) problem(`raid.html's graphs: ${p}`);
     if (r.page.download !== stored + manifest.fileName) problem(`the download link is ${r.page.download}`);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(folder, 'raid.png'), fullPage: true });
