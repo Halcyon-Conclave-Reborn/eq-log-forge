@@ -1559,3 +1559,44 @@ button.gr-sum[aria-pressed="false"] .gr-sum-amount { color: var(--muted); }
   button.gr-sum { padding: 7px 9px 8px; }
   .gr-sum-amount { font-size: 1.15rem; }
 }
+
+/* deaths list columns and buff uptime strips (deaths.js, buffs.js) */
+.dt-list th .dt-over { display: block; text-transform: none; letter-spacing: 0; font-weight: 400; }
+/* With Last hits and the two totals the list is wider than the card: long names wrap, and the fight (named in full on
+   hover) is cut shorter, instead of the list scrolling sideways. */
+.dt-list td.blow, .dt-list td.killer, .dt-list td.hits { white-space: normal; overflow-wrap: break-word; }
+.dt-list td.blow { min-width: 7em; max-width: 14em; }
+.dt-list td.killer { min-width: 9em; max-width: 12em; }
+.dt-list td.hits { min-width: 7em; max-width: 15em; }
+.dt-list td.fight { max-width: 9em; }
+.dt-list td.taken { color: var(--red); }
+.dt-list td.healed { color: #7ee2a8; }
+
+.bf-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.bf-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.bf-key { display: inline-block; width: 18px; height: 10px; border-radius: 2px; }
+.bf-key.mark { width: 3px; height: 14px; border-radius: 1px; background: var(--text); }
+.bf-key.mark.bad { background: var(--red); }
+.ac-table th.bf-strip-head { width: 34%; }
+.ac-table td.bf-strip-cell { width: 34%; padding-top: 6px; padding-bottom: 6px; }
+.bf-strip { position: relative; min-width: 160px; height: 12px; cursor: crosshair; }
+.bf-s { position: absolute; top: 0; bottom: 0; display: block; }
+.bf-s.up, .bf-key.up { background: rgba(184, 194, 214, 0.6); }
+.bf-strip.buff .bf-s.up, .bf-key.up.buff { background: rgba(127, 209, 199, 0.8); }
+.bf-strip.debuff .bf-s.up, .bf-key.up.debuff { background: rgba(169, 184, 255, 0.8); }
+.bf-s.gap, .bf-key.gap { background: var(--red); }
+.bf-s.gap { min-width: 2px; z-index: 1; }
+.bf-s.down, .bf-key.down { background: rgba(240, 128, 128, 0.35); }
+.bf-s.before, .bf-key.before { background: rgba(255, 255, 255, 0.07); }
+.bf-s.there, .bf-key.there { background: rgba(184, 194, 214, 0.22); }
+.bf-s.dead, .bf-key.dead { background: repeating-linear-gradient(135deg, rgba(184, 194, 214, 0.4) 0 2px, transparent 2px 5px); }
+.bf-s.away, .bf-key.away {
+  background: linear-gradient(rgba(154, 166, 186, 0.4), rgba(154, 166, 186, 0.4)) center / 100% 1px no-repeat;
+}
+.bf-m { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--text); z-index: 2; }
+.bf-m.bad { background: var(--red); }
+.bf-s.hot, .bf-m.hot { outline: 2px solid rgba(255, 255, 255, 0.9); z-index: 3; }
+.ac-gaps li[data-gap]:hover { color: var(--text); }
+.ac-gaps li[data-gap]:hover b { text-decoration: underline; }
+/* A debuff's bar in the chart above the strips takes the strips' debuff colour: red there means down or wore off. */
+.ac-bar.debuff { fill: rgba(169, 184, 255, 0.45); }

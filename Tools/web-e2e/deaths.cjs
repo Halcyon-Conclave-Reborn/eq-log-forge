@@ -7,9 +7,12 @@
 //   in the death's own second every row is a line of the log; the killing blow is a hit of the last 10 seconds by the
 //   killer; other raiders' deaths are lines of the log (rows marked own log, DeathTimelines.Own, come from the victim's own
 //   log alone and are never in the master log, so they aren't checked against it);
+// - the list's Last hits (the last three hits, newest first, grouped "A, B ×2"), Damage taken and Healing received are
+//   the data's over 20 seconds and, picked in "Totals over", over 60, in the list and in the cells drawn;
 // - opening a death ('forge:open' at it) shows its timeline, the window buttons show that many seconds, and the filters
 //   (first N of each fight, one player) narrow the list, and a spell name says what it does on hover (window.ForgeSpells).
-// Screenshots: deaths.png (the list and a death) and deaths-detail.png (the busiest death over 60 seconds).
+// Screenshots: deaths.png (the list and a death), deaths-list.png (the list) and deaths-detail.png (the busiest death
+// over 60 seconds).
 const path = require('path');
 const { showView } = require('./views.cjs');
 
@@ -129,6 +132,82 @@ const settled = (page, first, player) => page.waitForFunction(([f, p]) => {
   return c && c.first === f && c.player === p;
 }, [first, player], { timeout: 30000 }).catch(() => {});
 
+// What the list should say of a death over w seconds: its last three hits (newest first, an ability hitting more than
+// once counted once: "Flame Nova, Crushing Waters ×2"), and the damage taken and healing received in those seconds.
+function expected(fight, d, w) {
+  const groups = [];
+  for (const row of d.rows.filter((x) => x[1] === HIT).slice(-3).reverse()) {
+    const name = row[4] >= 0 ? fight.names[row[4]] : 'A hit';
+    const g = groups.find((x) => x.name === name);
+    if (g) g.n++;
+    else groups.push({ name, n: 1 });
+  }
+  const total = (values) => values.slice(0, w + 1).reduce((n, a) => n + a, 0);
+  return { hits: groups.map((g) => g.n > 1 ? `${g.name} ×${g.n}` : g.name).join(', '), taken: total(d.taken), healed: total(d.healed) };
+}
+
+// The list's Last hits, Damage taken and Healing received against the data, over the first 20 seconds and then, picked in
+// "Totals over", 60; the first rows' cells as drawn. Screenshot: deaths-list.png (over 20 seconds).
+async function checkColumns(page, fights, shown, label, r, folder) {
+  const problems = [];
+  const number = (n) => n ? n.toLocaleString('en-US') : 'None';
+  const windowed = (w) => page.waitForFunction((x) => window.ForgeViews.deaths.current()?.window === x, w, { timeout: 30000 }).catch(() => {});
+  r.columns = {};
+  for (const w of [20, 60]) {
+    if (shown.window !== w) {
+      await page.locator('#deaths-view select.dt-totals').selectOption(String(w));
+      await windowed(w);
+    }
+    const now = await page.evaluate(() => window.ForgeViews.deaths.current());
+    if (now.window !== w) {
+      problems.push(`${label}"Totals over" didn't change the list to ${w} s`);
+      continue;
+    }
+    let wrong = 0, hits = 0, taken = 0, healed = 0;
+    for (const x of now.listed) {
+      const fight = fights[x.fight - 1];
+      const want = expected(fight, fight.deaths[x.index], w);
+      if (x.hits !== want.hits || x.taken !== want.taken || x.healed !== want.healed) {
+        if (++wrong <= 3) problems.push(`${label}fight ${x.fight}'s death ${x.index} (${x.who}) lists "${x.hits}", ${x.taken} taken, ` +
+          `${x.healed} healed over ${w} s; the data has "${want.hits}", ${want.taken}, ${want.healed}`);
+      }
+      if (want.hits) hits++;
+      taken += want.taken;
+      healed += want.healed;
+    }
+    const cells = await page.locator('#deaths-view tr.dt-row').evaluateAll((rows) => rows.slice(0, 12).map((row) => ({
+      death: row.dataset.death, hits: row.querySelector('td.hits')?.textContent, taken: row.querySelector('td.taken')?.textContent,
+      healed: row.querySelector('td.healed')?.textContent })));
+    for (const c of cells) {
+      const [n, i] = c.death.split('/').map(Number);
+      const want = expected(fights[n - 1], fights[n - 1].deaths[i], w);
+      const text = [want.hits || 'None seen', number(want.taken), number(want.healed)].join(' | ');
+      if ([c.hits, c.taken, c.healed].join(' | ') !== text) {
+        problems.push(`${label}death ${c.death}'s cells over ${w} s read "${[c.hits, c.taken, c.healed].join(' | ')}", not "${text}"`);
+        break;
+      }
+    }
+    const head = await page.locator('#deaths-view table.dt-list thead').textContent().catch(() => '');
+    if (now.listed.length && (!head.includes('Last hits') || !head.includes(`last ${w} s`))) problems.push(`${label}the list's header over ${w} s reads "${head}"`);
+    const first = now.listed[0];
+    r.columns[w] = { withHits: hits, taken, healed, cells: cells.length, first: first && `${first.who}: ${first.hits} | ${first.taken} | ${first.healed}` };
+  }
+  if (r.columns[60] && r.columns[20] && (r.columns[60].taken < r.columns[20].taken || r.columns[60].healed < r.columns[20].healed)) {
+    problems.push(`${label}the totals over 60 s are less than over 20 s`);
+  }
+  await page.locator('#deaths-view select.dt-totals').selectOption('20').catch(() => {});
+  await windowed(20);
+  // From the top of the page, so the pinned fight picker doesn't cover the list.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const box = await page.locator('#deaths-view').boundingBox().catch(() => null);
+  const list = await page.locator('#deaths-view .dt-scroll').first().boundingBox().catch(() => null);
+  if (box && list) {
+    await page.screenshot({ path: path.join(folder, 'deaths-list.png'), fullPage: true,
+      clip: { x: box.x, y: box.y, width: box.width, height: list.y + list.height + 16 - box.y } }).catch(() => {});
+  }
+  return problems;
+}
+
 // The tab on the current pick (everything), and every listed death against the master log.
 async function checkDeaths(page, folder, master, label = '') {
   const problems = [];
@@ -165,6 +244,7 @@ async function checkDeaths(page, folder, master, label = '') {
   const got = shown.listed.map((d) => `${d.fight}/${d.index}`).sort();
   r.listed = got.length;
   if (want.join() !== got.join()) problems.push(`${label}the Deaths tab lists ${got.length} deaths, the pick has ${want.length}`);
+  problems.push(...await checkColumns(page, data.fights, shown, label, r, folder));
   if (!busiest) return { r, problems };
 
   // A death opened with forge:open, then the window buttons.
