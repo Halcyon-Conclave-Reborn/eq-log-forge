@@ -240,7 +240,14 @@
       if (!root || !visible) return;
       dirty = false;
       const mine = ++token;
-      const pick = window.ForgeViews?.segments?.breakdown?.();
+      const segments = window.ForgeViews?.segments;
+      const pick = segments?.breakdown?.();
+      if (!pick && segments?.ready && !segments.ready()) {
+        // The picker is still loading; its first pick ('forge:segments-pick') draws this.
+        dirty = true;
+        loading('Waiting for the fight picker…');
+        return;
+      }
       if (!pick || !pick.fights.length) {
         // A raid page built before these tabs: say so rather than wait for a pick.
         const stored = call ? await Promise.resolve(call('actions', { number: 1 })).then((d) => d !== null, () => true) : true;
@@ -288,7 +295,10 @@
         if (box && !root.hidden && (box.bottom < 0 || box.top > window.innerHeight)) root.scrollIntoView({ block: 'start' });
       });
     };
-    document.addEventListener('forge:select-segments', onPick);
+    // Every pick, the first (whole raid) one included, which sends no 'forge:select-segments'; and a picker with nothing to
+    // pick (a raid page built before it), which sends no pick at all.
+    document.addEventListener('forge:segments-pick', onPick);
+    document.addEventListener('forge:segments-ready', (event) => { if (!event.detail?.ok) onPick(); });
     document.addEventListener('forge:open', onOpen);
 
     return {

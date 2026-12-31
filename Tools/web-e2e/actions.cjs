@@ -16,6 +16,8 @@
 //   player's abilities) and forward to it again (a fresh raid page opening it too); another tab and back must keep the
 //   comparison and its address; a Same class pick must compare players all guessed that class. The class guessed for
 //   each raider comes back for the report;
+// - a fresh raid page on raid.html?tab=abilities and ?tab=buffs (a copied link to the tab, or a reload on it), with the
+//   whole raid picked, must draw that tab;
 // - the Buffs & Debuffs tab must say uptime is an estimate, and its targets' landings add up to every landing in the data
 //   (or, with none, say so); the target with the most gaps must have an up-and-down strip per effect, each drawing the
 //   gaps its table counts, all over the same time, and hovering a gap must say when it was down.
@@ -141,15 +143,17 @@ const showing = (page) => page.evaluate(() => {
   return `${view.querySelector('button.ac-mode[aria-pressed="true"]')?.dataset.mode} (${view.querySelectorAll('.ac-chip').length} players, ` +
     `${view.querySelector('.ac-who h3')?.textContent ?? 'the list'}) on tab=${query.get('tab')}, compare=${query.get('compare')}`;
 });
-// The address opened on a fresh page, as a copied link: whether test (run in the page with arg) comes true.
-async function freshly(page, test, arg) {
+// The address (or url) opened on a fresh page, as a copied link: whether test (run in the page with arg) comes true, and
+// what view (abilities if not given) shows.
+async function freshly(page, test, arg, { url = page.url(), view = 'abilities' } = {}) {
   const fresh = await page.context().newPage();
   await fresh.setViewportSize(page.viewportSize());
-  await fresh.goto(page.url());
+  await fresh.goto(url);
   const ok = await fresh.waitForFunction(test, arg, { timeout: 180000 }).then(() => true, () => false);
   const players = await fresh.locator('[data-view="abilities"] .ac-chip').evaluateAll((list) => list.map((c) => c.dataset.player).join(','));
+  const text = await fresh.locator(`[data-view="${view}"]`).innerText().then((t) => t.replace(/\s+/g, ' ').trim().slice(0, 200), () => '');
   await fresh.close();
-  return { ok, players };
+  return { ok, players, text };
 }
 
 // Compare on the current pick: the top three raiders (two when that's all there are), added one by one from its list.
@@ -305,6 +309,18 @@ async function checkCompare(page, folder, label, suffix, problems, r) {
       document.querySelector('[data-view="abilities"] tr[data-ability]'), names.length);
     out.fresh = got.ok && got.players === names.join(',');
     if (!out.fresh) problems.push(`${label}: the compare address opened on a fresh page compares "${got.players}"`);
+    // A copied link to the tab itself (or a reload on it), on the whole raid: the picker's first pick must draw it.
+    out.freshTabs = {};
+    for (const [tab, mark] of [['abilities', '.ac-modes'], ['buffs', '.caveat']]) {
+      const url = new URL(page.url());
+      url.search = `?tab=${tab}`;
+      const got = await freshly(page, ([tab, mark]) => {
+        const view = document.querySelector(`[data-view="${tab}"]`);
+        return !!view?.querySelector(mark) && !view.querySelector('.ac-loading');
+      }, [tab, mark], { url: url.href, view: tab });
+      out.freshTabs[tab] = got.ok;
+      if (!got.ok) problems.push(`${label}: raid.html?tab=${tab} on a fresh page didn't draw the tab: "${got.text}"`);
+    }
   }
 
   // Same class: everyone guessed one class.
