@@ -12,6 +12,7 @@
       { "name": "Clip zip", "reference": "Orlen", "startOver": true,
         "files": ["C:\\path\\to\\eqlog_Orlen+Maelis_teek_raid_2026-12-17_1536.zip"] },
       { "name": "Three logs, one renamed", "reference": "Orlen", "cancel": true,
+        "mobSpeakers": ["A goblin warder", "Vorak"],
         "files": ["C:\\path\\to\\EverQuest\\Logs\\eqlog_Orlen_teek.txt", "C:\\path\\to\\renamed-raid.txt",
           "C:\\path\\to\\eqlog_Durn_teek-selected.txt"],
         "identities": { "renamed-raid.txt": { "character": "Quillon", "server": "teek" } },

@@ -26,14 +26,16 @@ public sealed class MobSpeechTests
     [
         "Vorak says, 'You will not evade me, Brakk!'",
         "A goblin warder shouts, 'Intruders!'",
-        "Vorak shows its fangs as it leaps to the attack!"
+        "Vorak shows its fangs as it leaps to the attack!",
+        "Innoruuk says, 'Kneel before me.'"
     ];
 
     private LogSource Raid(string owner) => Log(owner,
         Line(0, "You have joined the raid."),
         Line(1, "Brakk has joined the raid."),
         Line(1, "Sorna has joined the raid."),
-        Line(2, "Vorak hits Brakk for 100 points of damage."),
+        // Only a monster rends, so Vorak is surely one.
+        Line(2, "Vorak rends Brakk for 100 points of damage."),
         Line(3, "You slash Vorak for 50 points of damage."),
         Line(4, Kept[0]),
         // Brakk is charmed and fights the raid, then speaks.
@@ -54,7 +56,38 @@ public sealed class MobSpeechTests
         Line(16, "Vorak quivers as a bolt of energy surges through them."),
         Line(17, "Sorna quivers as a bolt of energy surges through them."),
         Line(18, ":~ Sorna secret emote."),
-        Line(19, "Vorak has been slain by Brakk!"));
+        Line(19, "Vorak has been slain by Brakk!"),
+        // A name on the NPC list speaks without fighting; one that is also a raider's never does.
+        Line(20, Kept[3]),
+        Line(21, "Lodizal has joined the raid."),
+        Line(22, "Lodizal says, 'secret lodizal'"));
+
+    private List<string> Speech(params string[] lines)
+    {
+        var log = Log("Aria", [.. lines.Select((line, i) => Line(i, line))]);
+        return [.. LogReader.Read(log, Start, Start.AddMinutes(1), default).Events.Where(e => e.Kind == EventKind.Speech).Select(e => e.Text)];
+    }
+
+    [TestMethod]
+    public void FightingRaidersMakesNoOneAMob()
+    {
+        // A charmed raider hits the owner or is hit by the owner; a boss hits the owner.
+        CollectionAssert.AreEqual(new[] { "Innoruuk says, 'Die.'" }, Speech(
+            "Innoruuk hits YOU for 100 points of damage.",
+            "You hit Brakk for 300 points of damage.",
+            "Brakk says, 'secret one'",
+            "Brakk shouts, 'secret two'",
+            "Innoruuk says, 'Die.'"));
+        CollectionAssert.AreEqual(Array.Empty<string>(), Speech(
+            "Brakk hits YOU for 300 points of damage.",
+            "Brakk says, 'secret three'"));
+        // A player's say naming the boss as a pet's leader casts doubt on the boss, and never makes a raider a mob.
+        CollectionAssert.AreEqual(Array.Empty<string>(), Speech(
+            "Prankster says, 'My leader is Innoruuk.'",
+            "Innoruuk hits Brakk for 300 points of damage.",
+            "Brakk says, 'secret four'",
+            "Innoruuk says, 'secret five'"));
+    }
 
     [TestMethod]
     public void OnlyMobsSpeakAndRaidersNeverDo()

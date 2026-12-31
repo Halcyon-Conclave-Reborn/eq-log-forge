@@ -3,19 +3,27 @@ using System.Text.RegularExpressions;
 namespace Forge;
 
 // Which speakers in one log's window are surely mobs, so their says, shouts and emotes can be kept as Speech. A player's
-// /say, /shout and /em look exactly like a mob's, so a line is kept only when its speaker is a name no player can have
-// (several words, a backtick, an apostrophe or a digit) or a one-word name that the same window shows fighting raiders
-// and never shows as a raider. Raiders are the owner and anyone the window shows as a player: in the raid or group,
-// targeted as a player, in a loot line, naming a pet, in player-only chat, or healed by a raider. Feed every line of
-// the window to See, call Finish, then pass this to EqParser.Parse for the lines it found nothing in. Tells are never
-// kept, and a speaker naming a raider is never kept.
+// /say, /shout and /em look exactly like a mob's, and a charmed raider fights raiders like a mob, so a line is kept only
+// when its speaker is a name no player can have (several words, a backtick, an apostrophe or a digit), or a one-word name
+// with proof a player can't fake: it is on EQLogParser's NPC list (Data/npcs.txt), the window targets it as an NPC,
+// announces it "defeated by a group of hardy adventurers", or shows it rending, mauling, goring or stinging a raider.
+// Even then any sign of a player drops it. Players are the owner and anyone the window shows as one: in the raid or
+// group, targeted as a player, in a loot line, named as a pet's leader or owner, in player-only chat, or healed by a
+// player. Feed every line of the window to See, call Finish, then pass this to EqParser.Parse for the lines it found
+// nothing in. Tells are never kept, and a speaker naming a player is never kept.
 public sealed partial class MobSpeech
 {
     private const int MaxEmoteSpeakers = 2;
+    // Attacks seen only from monsters. Players with an illusion bite, claw and smash, so those prove nothing.
+    private static readonly string[] MonsterAttacks = ["rend", "maul", "gore", "sting"];
+    private static readonly Lazy<HashSet<string>> Npcs = new(LoadNpcs);
     private readonly string character;
     private readonly HashSet<string> players = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> opponents = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> healed = new(StringComparer.OrdinalIgnoreCase);
+    // One-word names the game itself shows as NPCs, and those seen with a monster's attack and whom they attacked.
+    private readonly HashSet<string> npcs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<string>> monsterAttacks = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> emoteLines = [];
     private readonly HashSet<string> mobs = new(StringComparer.OrdinalIgnoreCase);
     // Accepted emote lines and the mob that starts each.
@@ -43,6 +51,7 @@ public sealed partial class MobSpeech
             case EventKind.Damage or EventKind.Defense or EventKind.Death when parsed.Actor.Length > 0 && parsed.Target.Length > 0:
                 Pair(opponents, parsed.Actor, parsed.Target);
                 Pair(opponents, parsed.Target, parsed.Actor);
+                if (parsed.Kind != EventKind.Death && IsMonsterAttack(parsed.Signature)) Pair(monsterAttacks, parsed.Actor, parsed.Target);
                 break;
             case EventKind.Heal when parsed.Actor.Length > 0 && parsed.Target.Length > 0:
                 Pair(healed, parsed.Actor, parsed.Target);
@@ -52,8 +61,15 @@ public sealed partial class MobSpeech
                 parsed.Signature.Contains("|PET LEADER|", StringComparison.Ordinal):
                 players.Add(parsed.Target);
                 break;
-            case EventKind.Identity when parsed.Actor.Length > 0 && !parsed.Signature.Contains("|NPC|", StringComparison.Ordinal):
+            case EventKind.Identity when parsed.Signature.Contains("|NPC|", StringComparison.Ordinal):
+                if (parsed.Actor.Length == 0) npcs.Add(parsed.Target);
+                break;
+            case EventKind.Identity when parsed.Actor.Length > 0:
                 players.Add(parsed.Actor);
+                break;
+            case EventKind.Loot when parsed.Loot is { Action: LootAction.Defeated } defeated:
+                npcs.Add(defeated.Source);
+                if (defeated.Player.Length > 0) players.Add(defeated.Player);
                 break;
             case EventKind.Loot when parsed.Loot is { Player.Length: > 0 } loot:
                 players.Add(loot.Player);
@@ -73,7 +89,9 @@ public sealed partial class MobSpeech
                 foreach (var target in targets)
                     if (players.Add(target)) queue.Enqueue(target);
         foreach (var (name, others) in opponents)
-            if (!IsRaider(name) && others.Any(IsRaider)) mobs.Add(name);
+            if (!OneWord().IsMatch(name) && !IsRaider(name) && others.Any(IsRaider)) mobs.Add(name);
+        foreach (var name in npcs.Concat(monsterAttacks.Where(a => a.Value.Any(IsRaider)).Select(a => a.Key)))
+            if (OneWord().IsMatch(name) && !IsRaider(name)) mobs.Add(name);
 
         // Words that follow a raider, a name the window doesn't know as a mob, or more than two mobs are a spell's message
         // landing on whoever it hits, not an emote. Two allows a pair of bosses sharing their lines.
@@ -85,14 +103,16 @@ public sealed partial class MobSpeech
             var rest = line[(subject.Length + 1)..];
             if (!subjects.TryGetValue(rest, out var seen)) subjects[rest] = seen = new(StringComparer.OrdinalIgnoreCase);
             if (seen is null) continue;
-            if (!mobs.Contains(subject) || seen.Add(subject) && seen.Count > MaxEmoteSpeakers) subjects[rest] = null;
+            if (!IsMob(subject) || seen.Add(subject) && seen.Count > MaxEmoteSpeakers) subjects[rest] = null;
             else if (!StateVerb().IsMatch(rest)) found.Add((line, subject, rest));
         }
         foreach (var (line, subject, rest) in found)
             if (subjects[rest] is not null) emotes[line] = subject;
     }
 
-    public bool IsMob(string name) => finished ? mobs.Contains(name) : throw new InvalidOperationException("Call Finish first.");
+    // A one-word name only with the game's own word for it and no sign of a player; a longer one if it fought a raider.
+    public bool IsMob(string name) => !finished ? throw new InvalidOperationException("Call Finish first.") :
+        mobs.Contains(name) || OneWord().IsMatch(name) && Npcs.Value.Contains(name) && !IsRaider(name);
 
     // A line worth holding until Finish: a say or shout, or a sentence that may be an emote.
     public static bool MaybeSpeech(string action) => Said().IsMatch(action) || MaybeEmote(action);
@@ -128,7 +148,23 @@ public sealed partial class MobSpeech
     {
         // A crafted emote ("Bob the Great says, 'hi'") starts with its player's name.
         if (Words().Matches(actor).Any(w => players.Contains(w.Value))) return false;
-        return OneWord().IsMatch(actor) ? mobs.Contains(actor) : true;
+        return OneWord().IsMatch(actor) ? IsMob(actor) : true;
+    }
+
+    private static bool IsMonsterAttack(string signature)
+    {
+        var type = signature.Split('|') is { Length: > 3 } fields ? fields[3] : "";
+        return MonsterAttacks.Any(attack => type.StartsWith(attack, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static HashSet<string> LoadNpcs()
+    {
+        using var stream = typeof(MobSpeech).Assembly.GetManifestResourceStream("Forge.npcs.txt") ??
+            throw new InvalidOperationException("The NPC list is missing.");
+        using var reader = new StreamReader(stream);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (reader.ReadLine() is { } name) if (name.Length > 0) names.Add(name);
+        return names;
     }
 
     private bool IsRaider(string name) =>
@@ -147,7 +183,7 @@ public sealed partial class MobSpeech
         for (int at = line.IndexOf(' '); at > 0; at = line.IndexOf(' ', at + 1))
         {
             var name = line[..at];
-            if (mobs.Contains(name) || players.Contains(name)) best = name;
+            if (IsMob(name) || players.Contains(name)) best = name;
         }
         return best ?? line[..line.IndexOf(' ')];
     }

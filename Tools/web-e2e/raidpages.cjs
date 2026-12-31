@@ -158,39 +158,22 @@ function uploads(c, folder) {
   return sent;
 }
 
-// Lines a clip must never hold: tells, says, group/guild/raid/channel chat, auctions, out-of-character. A mob's say or
-// shout may stay: one whose speaker no player can be named (more than one word of letters), or a one-word speaker the
-// clip shows fighting a raider and never as a raider.
+// Lines a clip must never hold: tells, says, group/guild/raid/channel chat, auctions, out-of-character. The only says and
+// shouts allowed are those of the case's "mobSpeakers", a fixed list checked by hand, so the check doesn't trust the
+// rule it checks.
 const CHAT = / (tells you|tell you|says?|shouts?|auctions?|tells (the )?(group|guild|raid)|tells \w+:\d+|says out of character)[,:]? '/;
-const SAID = /^\[[^\]]+\] ([A-Za-z][A-Za-z0-9 '`-]*?) (says|shouts), ['"]/;
-const HIT = /^\[[^\]]+\] (.+?) (?:hits?|slash(?:es)?|bash(?:es)?|crush(?:es)?|punch(?:es)?|smash(?:es)?|backstabs?|bites?|claws?|cleaves?|gores?|kicks?|mauls?|pierces?|reaves?|rends?|shoots?|slams?|slices?|smites?|stabs?|stings?|strikes?|sweeps?|frenz(?:y|ies) on) (.+?) for \d+ points? of damage\./;
-const RAIDER = /^\[[^\]]+\] (?:--)?([A-Za-z]+) (?:has joined|joined|has left|is now the leader of your raid|rolled a|has looted|won the)|^\[[^\]]+\] Targeted \(Player\): ([A-Za-z]+)/;
+const SAID = /^\[[^\]]+\] (.+?) (?:says|shouts), '/;
 
-function chatIn(zip, folder) {
+function chatIn(zip, folder, speakers = []) {
   fs.rmSync(folder, { recursive: true, force: true });
   execFileSync('pwsh', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${folder}'`]);
+  const mobs = new Set(speakers);
   const found = [];
   for (const name of fs.readdirSync(folder)) {
-    const lines = fs.readFileSync(path.join(folder, name), 'utf8').split('\n');
-    const raiders = new Set([name.split('_')[1].toLowerCase()]);
-    for (const line of lines) {
-      const m = RAIDER.exec(line);
-      if (m) raiders.add((m[1] ?? m[2]).toLowerCase());
-    }
-    const raider = (who) => raiders.has(who.toLowerCase()) || who.toLowerCase() === 'you';
-    const fought = new Set();
-    for (const line of lines) {
-      const m = HIT.exec(line);
-      if (m && raider(m[2])) fought.add(m[1].toLowerCase());
-      if (m && raider(m[1])) fought.add(m[2].toLowerCase());
-    }
-    const mob = (who) => /^[A-Za-z]+$/.test(who)
-      ? fought.has(who.toLowerCase()) && !raider(who)
-      : !who.split(/[^A-Za-z]+/).some((word) => raiders.has(word.toLowerCase()));
-    for (const line of lines) {
+    for (const line of fs.readFileSync(path.join(folder, name), 'utf8').split('\n')) {
       if (!CHAT.test(line)) continue;
       const said = SAID.exec(line);
-      if (!said || !mob(said[1])) found.push(line.slice(0, 27));
+      if (!said || !mobs.has(said[1])) found.push(line.slice(0, 27));
     }
   }
   return found;
@@ -327,7 +310,7 @@ function native(reference, start, end, clips, folder) {
 
     // The server's re-filtered clips: no chat, and the same merge as the command-line Forge.
     const clean = helper('fetch', CONNECTION, id, path.join(clipRoot, String(index)), ...ready.map((u) => u.id));
-    r.chat = Object.fromEntries(clean.map((zip) => [path.basename(zip), chatIn(zip, path.join(folder, 'unzipped', path.basename(zip))).length]));
+    r.chat = Object.fromEntries(clean.map((zip) => [path.basename(zip), chatIn(zip, path.join(folder, 'unzipped', path.basename(zip)), c.mobSpeakers).length]));
     for (const [zip, n] of Object.entries(r.chat)) if (n) problem(`${zip} still holds ${n} chat lines`);
     if (manifest.exportable) {
       const expected = native(manifest.reference, manifest.start, manifest.end, clean, path.join(folder, 'native'));
