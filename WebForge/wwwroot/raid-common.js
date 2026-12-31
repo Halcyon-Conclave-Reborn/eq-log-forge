@@ -76,7 +76,53 @@
   // Raid times are 'yyyy-MM-dd HH:mm:ss' on the reference character's clock, shown as written.
   const when = (stamp) => stamp ? `${MONTHS[Number(stamp.slice(5, 7)) - 1]} ${Number(stamp.slice(8, 10))}, ${stamp.slice(0, 4)} ` +
     stamp.slice(11, 16) : '';
-  const span = (start, end) => start ? `${when(start)}–${end?.slice(11, 16) ?? ''}` : 'Times not set yet';
+  const asWritten = (start, end) => `${when(start)}–${end?.slice(11, 16) ?? ''}`;
+
+  // A merged raid's clock has a time zone (utcOffset: minutes east of UTC, from the senders' browsers, Server/RaidTimeZone.cs)
+  // when the server knows it: its times are then shown in the reader's own, and the raid's own clock is a hover away.
+  const known = (offset) => Number.isInteger(offset);
+  const instant = (stamp, offset) => new Date(Date.UTC(Number(stamp.slice(0, 4)), Number(stamp.slice(5, 7)) - 1,
+    Number(stamp.slice(8, 10)), Number(stamp.slice(11, 13)), Number(stamp.slice(14, 16)), Number(stamp.slice(17, 19)) || 0) -
+    offset * 60000);
+  const DAY = { month: 'short', day: 'numeric', year: 'numeric' };
+  const HOUR = { hour: 'numeric', minute: '2-digit' };
+  const zoneName = (date) => new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(date)
+    .find((part) => part.type === 'timeZoneName')?.value ?? '';
+  const utc = (offset) => {
+    const minutes = Math.abs(offset);
+    return `UTC${offset < 0 ? '−' : '+'}${Math.floor(minutes / 60)}${minutes % 60 ? `:${String(minutes % 60).padStart(2, '0')}` : ''}`;
+  };
+
+  // A raid's start and end: in the reader's own time when its clock's time zone is known, else as written.
+  function span(start, end, offset) {
+    if (!start) return 'Times not set yet';
+    if (!known(offset)) return asWritten(start, end);
+    const from = instant(start, offset);
+    const to = end ? instant(end, offset) : null;
+    const day = (date) => date.toLocaleDateString(undefined, DAY);
+    const hour = (date) => date.toLocaleTimeString(undefined, HOUR);
+    const until = !to ? '' : day(to) === day(from) ? hour(to) : `${day(to)} ${hour(to)}`;
+    return `${day(from)} ${hour(from)}–${until} ${zoneName(to ?? from)}`.trim();
+  }
+
+  // The raid's own clock, for a hover over span(): "On Linar's clock: Dec 30, 2026 16:50–19:25 (UTC−8)".
+  const spanTitle = (start, end, offset, reference) => start && known(offset)
+    ? `On ${reference ? `${reference}'s` : "the raid's"} clock: ${asWritten(start, end)} (${utc(offset)})` : null;
+
+  // Whose clock the raid's own times (its fights, deaths, loot) are on, and how it compares with the reader's:
+  // "Linar's clock (UTC−8, 3 hours behind yours)".
+  function clock(reference, offset, at) {
+    const name = `${reference}'s clock`;
+    if (!known(offset)) return name;
+    const mine = -(at ? instant(at, offset) : new Date()).getTimezoneOffset();
+    const apart = offset - mine;
+    const hours = Math.abs(apart) / 60;
+    const how = apart === 0 ? 'the same as yours'
+      : `${Number.isInteger(hours) ? hours : hours.toFixed(2).replace(/0$/, '')} ${hours === 1 ? 'hour' : 'hours'} ` +
+        `${apart < 0 ? 'behind' : 'ahead of'} yours`;
+    return `${name} (${utc(offset)}, ${how})`;
+  }
+
   // Created stamps are UTC; these show in the reader's own time.
   const created = (iso) => new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   const count = (n) => n.toLocaleString('en-US');
@@ -125,11 +171,17 @@
 
   // Sends a clip to a raid: a ticket from the server, the zip straight to storage, then the server checks it.
   // progress(part) gets 0..1 while the zip goes up, checking() once it's there. Aborting the signal stops it before the
-  // server is told it's there.
-  async function upload(raid, file, { name, fileName, progress = () => {}, checking = () => {}, signal = null }) {
+  // server is told it's there. The ticket asks with this computer's time zone (the server works out the raid clock's from
+  // the senders'), as it was when the clip's raid began if `at` gives that ('yyyy-MM-dd HH:mm:ss' on this computer's
+  // clock), so a raid sent after a daylight saving change still gets its own.
+  async function upload(raid, file, { name, fileName, at = null, progress = () => {}, checking = () => {}, signal = null }) {
     if (file.size > MAX_BYTES) throw new Error('That clip is over 25 MB, more than a raid page takes.');
     const uploads = `raids/${encodeURIComponent(raid)}/uploads`;
-    const ticket = await api('POST', uploads, { name, fileName, size: file.size });
+    const local = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(at ?? '')
+      ? new Date(Number(at.slice(0, 4)), Number(at.slice(5, 7)) - 1, Number(at.slice(8, 10)), Number(at.slice(11, 13)),
+        Number(at.slice(14, 16)))
+      : new Date();
+    const ticket = await api('POST', uploads, { name, fileName, size: file.size, utcOffset: -local.getTimezoneOffset() });
     if (signal?.aborted) throw aborted();
     await put(ticket.url, file, progress, signal);
     if (signal?.aborted) throw aborted();
@@ -137,5 +189,6 @@
     await api('POST', `${uploads}/${encodeURIComponent(ticket.id)}/confirm`, {});
   }
 
-  window.ForgeRaidsUi = { config, el, api, store, raidLink, editLink, when, span, created, count, size, STATUS, copy, upload };
+  window.ForgeRaidsUi = { config, el, api, store, raidLink, editLink, when, span, spanTitle, clock, created, count, size, STATUS,
+    copy, upload };
 })();

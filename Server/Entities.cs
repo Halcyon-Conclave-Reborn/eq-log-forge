@@ -34,6 +34,8 @@ public sealed class RaidEntity : ITableEntity
     public string? BuiltTitle { get; set; }
     // Who was on the raid (Manifest.Roster), comma-separated: what POST raids/match compares with, for listed raids only.
     public string? BuiltRoster { get; set; }
+    // The time zone of BuiltReference's clock in minutes east of UTC (RaidTimeZone), as text; empty when unknown.
+    public string? BuiltUtcOffset { get; set; }
     public string? FailedSignature { get; set; }
     public string? FailedMessage { get; set; }
     public string? Building { get; set; }
@@ -64,6 +66,8 @@ public sealed class UploadEntity : ITableEntity
     public int Attempts { get; set; }
     // Who asked for the upload link: the hashed address the rate limiter counts, never the address itself.
     public string? Sender { get; set; }
+    // The sender's time zone, in minutes east of UTC, as their browser gave it (UploadRequest.UtcOffset).
+    public int? UtcOffset { get; set; }
 }
 
 public static class UploadState

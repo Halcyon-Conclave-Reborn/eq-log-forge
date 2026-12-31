@@ -146,7 +146,8 @@ public sealed class RaidApi(Storage storage, Limiter limiter, IConfiguration con
         var upload = new UploadEntity
         {
             PartitionKey = raid.RowKey, RowKey = Tokens.NewId(), Name = Rules.Uploader(body.Name), FileName = Rules.FileName(body.FileName),
-            Size = Rules.Size(body.Size), State = UploadState.Waiting, Created = DateTimeOffset.UtcNow, Sender = Limiter.Key(request)
+            Size = Rules.Size(body.Size), State = UploadState.Waiting, Created = DateTimeOffset.UtcNow, Sender = Limiter.Key(request),
+            UtcOffset = Rules.UtcOffset(body.UtcOffset)
         };
         var existing = await storage.UploadsOf(id, token);
         var now = DateTimeOffset.UtcNow;

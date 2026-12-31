@@ -1,8 +1,10 @@
-// The Timeline tab: Damage Done, Healing and Damage Taken per second over the fights picked in the segment picker
+// The graph at the top of the Damage Done, Healing and Damage Taken tabs (tabs.js moves it into whichever is open, and
+// it draws that tab's measure): per second over the fights picked in the segment picker
 // (segments.js), as a raid total and a line for each chosen actor, with deaths, kills, wipes, resets, fight starts and
 // ends and what mobs said marked above. Several fights share one axis with the time between them folded away (a zigzag
 // marks each fold). Dragging over the graph zooms in and announces the stretch with 'forge:select-range'; the table
-// under the graph adds up the zoomed stretch, and the graph follows ranges other views announce.
+// in the fold under the graph (where the lines to draw are picked) adds up the zoomed stretch, while the tab's own table
+// below keeps the whole pick. The graph follows ranges other views announce.
 //   ForgeViews.graphs.show(call, result, options) / clear()
 //   ForgeViews.graphs.table(): what the table shows (for the end-to-end checks, Tools/web-e2e/graphs.cjs).
 // The data is one graphs-N.json per fight (Core/RaidGraphs.cs): bucket i covers Step seconds from the fight's Start;
@@ -12,9 +14,9 @@
 
   const NS = 'http://www.w3.org/2000/svg';
   const METRICS = [
-    { key: 'dealt', name: 'Damage Done', rate: 'DPS' },
-    { key: 'healing', name: 'Healing', rate: 'HPS' },
-    { key: 'taken', name: 'Damage Taken', rate: 'DTPS' }
+    { key: 'dealt', tab: 'damageDone', name: 'Damage Done', rate: 'DPS' },
+    { key: 'healing', tab: 'healing', name: 'Healing', rate: 'HPS' },
+    { key: 'taken', tab: 'damageTaken', name: 'Damage Taken', rate: 'DTPS' }
   ];
   const SMOOTHING = [{ s: 0, label: 'Off' }, { s: 5, label: '5 s' }, { s: 10, label: '10 s' }, { s: 30, label: '30 s' }];
   const PALETTE = ['#62e8c2', '#87cefa', '#e69f00', '#cc79a7', '#f0e442', '#d55e00', '#56b4e9', '#b8f28c', '#f4a3c0', '#c3a6ff'];
@@ -75,6 +77,7 @@
   let pick = null;          // ForgeViews.segments.breakdown()
   let fights = null;        // the picked fights' graphs, in time order (see prepare)
   let old = false;          // a raid merged before the graphs
+  let failed = false;       // the last load failed (a tab switch tries again)
   let busy = false;         // loading a new pick
   let loads = 0;
   let zoom = null;          // [from, to) in axis seconds (each fight's seconds, one after another)
@@ -82,7 +85,12 @@
   let drag = null;
   const loaded = new WeakMap();   // the merge's key -> Map(fight number -> Promise of its graphs)
   const parts = {};
-  const view = { metric: 'dealt', smooth: 5, pets: false, total: true, mobs: false, chosen: {}, more: false };
+  // open: the fold with the table, as the reader left it unzoomed; zoomOpen: the same while zoomed (opened by each zoom).
+  const view = { metric: 'dealt', smooth: 5, pets: false, total: true, mobs: false, chosen: {}, more: false, open: false, zoomOpen: true };
+
+  // The measure of the tab the graph is in.
+  const docked = () => METRICS.find((m) => m.tab === root?.closest('[data-panel]')?.dataset.panel) ?? null;
+  const title = () => `${(docked() ?? METRICS.find((m) => m.key === view.metric)).name} per second`;
 
   function show(engineCall, result, options = {}) {
     clear();
@@ -91,10 +99,10 @@
     if (!root) return;
     const mine = token;
     root.hidden = false;
-    root.replaceChildren(el('div', { class: 'gr-head' }, el('h2', {}, 'Timeline'),
-      el('p', { class: 'hint' }, 'Damage, healing and damage taken each second over the fights you picked above. ' +
-        'Drag over the graph to zoom in; the table adds up what\'s shown.')),
-    parts.body = el('div', { class: 'gr-body' }, el('p', { class: 'hint gr-wait' }, 'The graphs load when you scroll to them.')));
+    root.replaceChildren(el('div', { class: 'gr-head' }, parts.title = el('h2', {}, title()),
+      el('p', { class: 'hint' }, 'Each second over the fights you picked above. Hover for who did the most at that moment; ' +
+        'drag over the graph to zoom in.')),
+    parts.body = el('div', { class: 'gr-body' }, el('p', { class: 'hint gr-wait' }, 'The graph loads when you scroll to it.')));
     observer = new IntersectionObserver((entries) => {
       const now = entries.some((e) => e.isIntersecting);
       if (now && !visible && mine === token) { visible = true; refresh(); }
@@ -112,7 +120,7 @@
     observer = resizer = waiting = null;
     visible = false;
     pick = fights = zoom = pending = drag = null;
-    old = busy = false;
+    old = busy = failed = false;
     hideTip();
     if (root) {
       root.hidden = true;
@@ -134,7 +142,7 @@
     }
     if (!next.fights.length) {
       loads++;
-      busy = false;
+      busy = failed = false;
       pick = next;
       fights = [];
       zoom = null;
@@ -149,12 +157,16 @@
     } catch (error) {
       if (mine !== token || ticket !== loads) return;
       busy = false;
+      // The earlier pick's graphs are no longer this pick's: nothing is drawn from them until a load works.
+      failed = true;
+      pick = fights = zoom = null;
+      delete parts.rows;
       parts.body.removeAttribute('aria-busy');
       parts.body.replaceChildren(el('p', { class: 'notice error' }, `The graphs couldn't be loaded: ${error.message || error}`));
       return;
     }
     if (mine !== token || ticket !== loads) return;
-    busy = false;
+    busy = failed = false;
     parts.body.removeAttribute('aria-busy');
     old = got.some((g) => !g);
     pick = next;
@@ -263,13 +275,15 @@
   function draw() {
     if (!root || !parts.body) return;
     hideTip();
+    view.metric = docked()?.key ?? view.metric;
+    if (parts.title) parts.title.textContent = title();
     if (old) {
-      parts.body.replaceChildren(el('p', { class: 'notice gr-old' }, 'This raid was merged before the Timeline graphs existed — ' +
+      parts.body.replaceChildren(el('p', { class: 'notice gr-old' }, 'This raid was merged before the timeline graphs existed — ' +
         'they will appear after the next merge.'));
       return;
     }
     if (!fights?.length) {
-      parts.body.replaceChildren(el('p', { class: 'hint gr-empty' }, 'Pick a fight above to see its graphs.'));
+      parts.body.replaceChildren(el('p', { class: 'hint gr-empty' }, 'Pick a fight above to see its graph.'));
       return;
     }
     const m = METRICS.find((x) => x.key === view.metric);
@@ -278,13 +292,17 @@
         onchange: (e) => { view[key] = e.target.checked; draw(); } }), label);
     parts.chart = el('div', { class: 'gr-chart' });
     parts.table = el('div', { class: 'gr-table-box' });
+    parts.foldHead = el('summary', {});
+    parts.fold = el('details', { class: 'gr-picks' }, parts.foldHead, parts.table);
+    const fold = parts.fold;
+    fold.addEventListener('toggle', () => {
+      if (fold !== parts.fold) return;
+      if (zoom) view.zoomOpen = fold.open; else view.open = fold.open;
+    });
     parts.zoomed = el('span', { class: 'gr-zoomed' });
     parts.clear = el('button', { type: 'button', class: 'link gr-clear', hidden: true, onclick: () => unzoom(true) }, 'Clear zoom');
     parts.body.replaceChildren(
       el('div', { class: 'gr-bar' },
-        el('div', { class: 'gr-tabs', role: 'tablist' }, METRICS.map((x) => el('button', { type: 'button', role: 'tab',
-          class: x.key === view.metric ? 'on' : null, 'aria-selected': x.key === view.metric ? 'true' : 'false', 'data-metric': x.key,
-          onclick: () => { view.metric = x.key; draw(); } }, x.name))),
         el('label', { class: 'gr-smooth' }, 'Smoothing ', el('select', { 'data-option': 'smooth',
           onchange: (e) => { view.smooth = +e.target.value; drawChart(); } },
         SMOOTHING.map((s) => el('option', { value: s.s, selected: s.s === view.smooth ? true : null }, s.label)))),
@@ -294,7 +312,7 @@
       el('div', { class: 'gr-zoom' }, parts.zoomed, parts.clear),
       parts.chart,
       el('p', { class: 'hint gr-legend' }, legend()),
-      parts.table);
+      parts.fold);
     parts.lines = series();
     parts.lines.actors.forEach((a) => { a.sum = a.fights.reduce((n, v) => n + (v ? v.reduce((x, y) => x + y, 0) : 0), 0); });
     parts.lines.actors.sort((a, b) => b.sum - a.sum || (a.name < b.name ? -1 : 1));
@@ -602,7 +620,10 @@
 
   function zoomTo(from, to, announce) {
     const whole = span();
-    zoom = from <= 0 && to >= whole ? null : [from, to];
+    const next = from <= 0 && to >= whole ? null : [from, to];
+    // Each new zoom opens the stretch's table.
+    if (next && (!zoom || next[0] !== zoom[0] || next[1] !== zoom[1])) view.zoomOpen = true;
+    zoom = next;
     drawChart();
     if (announce) {
       const r = range(zoom ?? [0, whole]);
@@ -649,7 +670,8 @@
       return;
     }
     const r = range(zoom);
-    parts.zoomed.textContent = `Zoomed to ${clock(parse(r.start))} – ${clock(parse(r.end))} (${duration(seconds(...zoom))}).`;
+    parts.zoomed.textContent = `Zoomed to ${clock(parse(r.start))} – ${clock(parse(r.end))} (${duration(seconds(...zoom))}). ` +
+      'This stretch\'s totals are just under the graph; the table below still covers the whole pick.';
     parts.clear.hidden = false;
   }
 
@@ -718,6 +740,12 @@
     const rate = parts.metric.rate;
     parts.rows = { metric: view.metric, seconds: time, range: zoom ? range(zoom) : null, raid,
       rows: rows.map((r) => ({ actor: r.a.name, amount: r.amount })) };
+    const drawnCount = rows.filter((r) => pickSet.has(r.a.name)).length;
+    parts.foldHead.textContent = zoom
+      ? `Totals for the zoomed stretch, and the lines to draw (${drawnCount} drawn)`
+      : `Choose the lines to draw (${drawnCount} of ${count(rows.length)} drawn)`;
+    const open = zoom ? view.zoomOpen : view.open;
+    if (parts.fold.open !== open) parts.fold.open = open;
     const toggle = (name, on) => {
       const key = `${view.metric}/${view.pets}/${view.mobs}`;
       const set = new Set(chosen(actors));
@@ -764,9 +792,17 @@
 
   document.addEventListener('forge:open', (event) => {
     const d = event.detail ?? {};
-    if (d.tab !== 'graphs' || !root || !call) return;
-    if (METRICS.some((m) => m.key === d.metric)) { view.metric = d.metric; if (fights) draw(); }
-    if (typeof d.start === 'string' && typeof d.end === 'string') follow(d.start, d.end);
+    if (!METRICS.some((m) => m.tab === d.tab) || !root || !call) return;
+    // After the tab shell has moved the graph into the tab (its own listener may come later).
+    queueMicrotask(() => {
+      if (!root) return;
+      if (failed) {
+        if (parts.title) parts.title.textContent = title();
+        refresh();
+      } else if (fights && docked() && docked().key !== view.metric) draw();
+      else if (parts.title) parts.title.textContent = title();
+      if (typeof d.start === 'string' && typeof d.end === 'string') follow(d.start, d.end);
+    });
   });
 
   // What the table shows: the metric, the seconds its rates use, the zoomed range (null for everything), every row.

@@ -905,9 +905,10 @@
   };
 
   // The zip, made exactly as the Windows clipper makes it: the chosen character, then the boxed characters still ticked.
+  // raidStart: when its raid began, on this computer's clock (a raid page asks for the time zone it was in then).
   async function makeClip() {
     const clip = await call('sendSave', { characters: boxedTicked().join(',') });
-    return { ...clip, characters: characters(), lastModified: Date.now() };
+    return { ...clip, characters: characters(), lastModified: Date.now(), raidStart: state.raid?.start ?? null };
   }
 
   // A destination that needs the zip before it's delivered (raid-start.js names a new raid page from it) gets it whenever
@@ -1029,7 +1030,7 @@
       return;
     }
     const clip = state.clip;
-    await handoff.put({ raid, name: clip.name, size: clip.size, characters: clip.characters,
+    await handoff.put({ raid, name: clip.name, size: clip.size, characters: clip.characters, raidStart: clip.raidStart,
       bytes: new Blob([clip.bytes], { type: 'application/zip' }) });
     location.href = `raid.html#${raid}`;
   }
@@ -1042,7 +1043,7 @@
     const start = await call('startView', { zip: clip.bytes, reference: state.main.character, start: state.raid.start,
       end: state.raid.end });
     await handoff.put({ raid: handoff.NEW, name: clip.name, size: clip.size, characters: clip.characters, start,
-      bytes: new Blob([clip.bytes], { type: 'application/zip' }) });
+      raidStart: clip.raidStart, bytes: new Blob([clip.bytes], { type: 'application/zip' }) });
     location.href = 'raids.html#start';
   }
 

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const { el, api, store, raidLink, editLink, span, created, STATUS, copy } = window.ForgeRaidsUi;
+  const { el, api, store, raidLink, editLink, span, spanTitle, created, STATUS, copy } = window.ForgeRaidsUi;
   const $ = (id) => document.getElementById(id);
 
   async function list() {
@@ -15,7 +15,8 @@
         el('td', {}, el('a', { href: `raid.html#${r.id}` }, r.title),
           store.editToken(r.id) ? el('span', { class: 'tag' }, ' yours') : null,
           r.fought ? el('div', { class: 'fought' }, r.fought) : null),
-        el('td', {}, r.start ? span(r.start, r.end) : `Started ${created(r.created)}`),
+        el('td', { class: 'when', title: spanTitle(r.start, r.end, r.utcOffset, r.reference) },
+          r.start ? span(r.start, r.end, r.utcOffset) : `Started ${created(r.created)}`),
         el('td', {}, r.server ?? ''),
         el('td', { class: 'num' }, String(r.uploads)),
         el('td', {}, STATUS[r.status] ?? r.status))));

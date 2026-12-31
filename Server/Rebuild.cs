@@ -1,3 +1,4 @@
+using System.Globalization;
 using Azure;
 using Azure.Data.Tables;
 using Azure.Storage.Blobs.Models;
@@ -62,7 +63,7 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
             if (ready.Count == 0)
             {
                 await Commit(id, null, new() { ["BuiltSignature"] = null, ["BuiltFought"] = null, ["BuiltTitle"] = null,
-                    ["BuiltRoster"] = null, ["Uploads"] = 0, ["Server"] = null }, token);
+                    ["BuiltRoster"] = null, ["BuiltUtcOffset"] = null, ["Uploads"] = 0, ["Server"] = null }, token);
                 return;
             }
             if (signature == raid.BuiltSignature || signature == raid.FailedSignature)
@@ -119,11 +120,13 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
                 }, token);
             }
             if (BeforeCommit != null) await BeforeCommit();
+            var clock = RaidTimeZone.Offset(ready, manifest.Shifts, manifest.Reference);
             if (await Commit(id, signature, new()
                 {
                     ["BuiltSignature"] = signature, ["BuiltReference"] = manifest.Reference, ["BuiltStart"] = manifest.Start,
                     ["BuiltEnd"] = manifest.End, ["BuiltAt"] = DateTimeOffset.UtcNow, ["BuiltFought"] = manifest.Fought,
-                    ["BuiltTitle"] = manifest.Title, ["BuiltRoster"] = string.Join(",", manifest.Roster), ["Building"] = null,
+                    ["BuiltTitle"] = manifest.Title, ["BuiltRoster"] = string.Join(",", manifest.Roster),
+                    ["BuiltUtcOffset"] = clock?.ToString(CultureInfo.InvariantCulture), ["Building"] = null,
                     ["FailedSignature"] = null, ["FailedMessage"] = null, ["Uploads"] = ready.Count
                 }, token))
                 log.LogInformation("Raid {Raid} merged from {Count} clips ({Signature})", id, ready.Count, signature);

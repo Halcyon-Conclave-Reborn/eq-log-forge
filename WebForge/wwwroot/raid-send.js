@@ -74,7 +74,7 @@
       try {
         const sending = `Sending ${clip.name} (${size(clip.size)}) to this raid…`;
         working(sending, 0, 100);
-        await page.upload(blob(clip.bytes), { name: who, fileName: clip.name, signal: controller.signal,
+        await page.upload(blob(clip.bytes), { name: who, fileName: clip.name, at: clip.raidStart, signal: controller.signal,
           progress: (part) => working(sending, Math.round(part * 100), 100),
           checking: () => working('The server is checking the clip…') });
       } finally {
@@ -138,7 +138,7 @@
       for (const control of $('handoff').querySelectorAll('button, input')) control.disabled = true;
       try {
         say('Sending…');
-        await page.upload(entry.bytes, { name: who, fileName: entry.name,
+        await page.upload(entry.bytes, { name: who, fileName: entry.name, at: entry.raidStart,
           progress: (part) => say(`Sending… ${Math.round(part * 100)}%`), checking: () => say('Checking…') });
         await send.handoff.clear();
         $('handoff-question').hidden = true;

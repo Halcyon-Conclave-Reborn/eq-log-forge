@@ -24,7 +24,7 @@ public static class RaidMatcher
             .OrderByDescending(r => r.Overlap.Shared).ThenBy(r => r.Line!.Cost).ThenBy(r => r.Raid.Created)
             .Take(Most)
             .Select(r => new RaidMatch(r.Raid.RowKey, r.Raid.Title, Rules.Stamp(r.From), Rules.Stamp(r.To), r.Overlap.Shared,
-                r.Overlap.Mine, r.Overlap.Theirs))
+                r.Overlap.Mine, r.Overlap.Theirs, RaidState.Clock(r.Raid)))
     ];
 
     // Who the asker says was on their raid: real character names only, at most MaxCharacters of them.

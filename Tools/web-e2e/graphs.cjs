@@ -1,5 +1,7 @@
-// The Timeline tab's end-to-end checks (WebForge/wwwroot/graphs.js), run by forge.cjs (the merge page) and raidpages.cjs
+// The timeline graph's end-to-end checks (WebForge/wwwroot/graphs.js), run by forge.cjs (the merge page) and raidpages.cjs
 // (a shared raid page), after segments.cjs has picked everything again:
+// - the graph sits at the top of the Damage Done, Healing and Damage Taken tabs, above the tab's table, drawing that tab's
+//   measure; opening the old Timeline tab ('graphs', with a metric) opens the matching one;
 // - each fight's graphs (graphs-N.json) add up, over the whole fight, exactly to every actor's row in the Fights view's
 //   detail of that fight, and mob by mob to the segment picker's rows;
 // - the table under the graph, unzoomed, equals the Summary (ForgeViews.segments.current()) for every metric, also for
@@ -16,14 +18,37 @@ const path = require('path');
 const { showView, showPicker } = require('./views.cjs');
 
 const METRICS = ['dealt', 'taken', 'healing'];
+const TABS = { dealt: 'damageDone', healing: 'healing', taken: 'damageTaken' };
 
 const ready = (page) => page.waitForFunction(() => window.ForgeViews?.graphs?.ready?.(), null, { timeout: 120000 });
+
+// The tab of a measure opened; the graph then draws it.
+async function metricTab(page, metric) {
+  await showView(page, TABS[metric]);
+  await page.waitForFunction((m) => window.ForgeViews.graphs.table()?.metric === m, metric, { timeout: 60000 }).catch(() => {});
+}
+
+// Where the graph is with the tab open: at the top of its panel, right above the tab's table, drawing its measure.
+async function docking(page, metric) {
+  await metricTab(page, metric);
+  await ready(page);
+  return page.evaluate(({ metric, tab }) => {
+    const graph = document.getElementById('graphs-view');
+    const panel = document.getElementById(`panel-${tab}`);
+    const views = [...panel.querySelectorAll(':scope > [data-view], :scope > [data-views]')];
+    const out = { inPanel: graph.parentNode === panel, first: views[0] === graph, above: graph.nextElementSibling?.id ?? null,
+      metric: window.ForgeViews.graphs.table()?.metric ?? null, title: graph.querySelector('.gr-head h2')?.textContent ?? '',
+      shown: !graph.hidden && graph.getBoundingClientRect().height > 0 };
+    out.ok = out.inPanel && out.first && out.above === `${tab}-view` && out.metric === metric && out.shown;
+    return out;
+  }, { metric, tab: TABS[metric] });
+}
 
 // The table against the Summary, for each metric (all in the page; only the differences come back).
 async function againstSummary(page, label) {
   const out = [];
   for (const metric of METRICS) {
-    await page.locator(`#graphs-view .gr-tabs [data-metric="${metric}"]`).click();
+    await metricTab(page, metric);
     await ready(page);
     const found = await page.evaluate((metric) => {
       const t = window.ForgeViews.graphs.table();
@@ -87,12 +112,24 @@ async function checkGraphs(page, folder) {
   const problems = [];
   const r = {};
   if (!await page.evaluate(() => !!window.ForgeViews?.segments?.breakdown?.())) return { r, problems: ['nothing picked'] };
-  await showView(page, 'graphs');
+  await showView(page, 'damageDone');
   await page.locator('#graphs-view').scrollIntoViewIfNeeded();
   await ready(page);
   if (await page.evaluate(() => window.ForgeViews.graphs.isOld())) return { r, problems: ['the graphs say the raid was merged before them'] };
   // Start from everything, whatever another view picked before.
   if (await page.locator('#graphs-view .gr-clear').isVisible()) await page.locator('#graphs-view .gr-clear').click();
+
+  // At the top of each of its tabs, and the old Timeline tab opening the one its metric names.
+  r.docking = {};
+  for (const metric of METRICS) {
+    const d = await docking(page, metric);
+    r.docking[metric] = d.title;
+    if (!d.ok) problems.push(`on the ${TABS[metric]} tab the graph is ${JSON.stringify(d)}`);
+  }
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: 'graphs', metric: 'taken' } })));
+  const alias = await page.evaluate(() => ({ tab: window.ForgeViews.tabs.current(), address: new URLSearchParams(location.search).get('tab') }));
+  if (alias.tab !== 'damageTaken' || alias.address !== 'damageTaken') problems.push(`opening the old Timeline tab gave ${JSON.stringify(alias)}`);
+  await metricTab(page, 'dealt');
 
   // Each fight's files against the Fights detail and the picker's mob rows.
   const files = await page.evaluate(async () => {
@@ -160,7 +197,7 @@ async function checkGraphs(page, folder) {
   if (counted.folds !== counted.fights - 1) problems.push(`${counted.folds} folds between ${counted.fights} fights`);
 
   // Pets with their owners: the same total.
-  await page.locator('#graphs-view .gr-tabs [data-metric="dealt"]').click();
+  await metricTab(page, 'dealt');
   const apart = await page.evaluate(() => window.ForgeViews.graphs.table().rows.reduce((n, x) => n + x.amount, 0));
   await option('pets').check();
   const together = await page.evaluate(() => window.ForgeViews.graphs.table());
@@ -233,7 +270,7 @@ async function checkGraphs(page, folder) {
   else {
     r.zoom = { start: range.start, end: range.end };
     for (const metric of METRICS) {
-      await page.locator(`#graphs-view .gr-tabs [data-metric="${metric}"]`).click();
+      await metricTab(page, metric);
       const table = await page.evaluate(() => window.ForgeViews.graphs.table());
       if (JSON.stringify(table.range) !== JSON.stringify({ start: range.start, end: range.end })) {
         problems.push(`after the drag the table covers ${JSON.stringify(table.range)}, not the range sent`);
@@ -257,7 +294,7 @@ async function checkGraphs(page, folder) {
     await page.evaluate((f) => document.dispatchEvent(new CustomEvent('forge:select-range',
       { detail: { start: f.start, end: f.end, source: 'e2e' } })), fight);
     for (const metric of METRICS) {
-      await page.locator(`#graphs-view .gr-tabs [data-metric="${metric}"]`).click();
+      await metricTab(page, metric);
       const got = await page.evaluate(async ({ f, metric }) => {
         const table = window.ForgeViews.graphs.table();
         const detail = await window.ForgeViews.segments.breakdown().call('fight', { start: f.start, end: f.end });
@@ -272,7 +309,7 @@ async function checkGraphs(page, folder) {
       problems.push(...compareSums(`fight ${fight.number}'s ${metric}`, { rows: got.table.rows.map((x) => ({ actor: x.actor.toLowerCase(), amount: x.amount })) }, lower(got.want)));
     }
     r.followed = fight.number;
-    await page.locator('#graphs-view .gr-tabs [data-metric="healing"]').click();
+    await metricTab(page, 'healing');
     await page.locator('#graphs-view').screenshot({ path: path.join(folder, 'graphs-healing.png') });
   }
 
@@ -298,7 +335,7 @@ async function checkGraphs(page, folder) {
     await page.locator('.seg [data-chip="all"]').click();
     await page.waitForTimeout(200);
   }
-  await page.locator('#graphs-view .gr-tabs [data-metric="dealt"]').click();
+  await metricTab(page, 'dealt');
   await option('mobs').uncheck();
   if (size) await page.setViewportSize(size);
   return { r, problems };

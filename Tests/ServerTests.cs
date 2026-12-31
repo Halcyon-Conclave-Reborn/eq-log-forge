@@ -126,6 +126,30 @@ public sealed class ServerTests
         Assert.ThrowsExactly<RuleException>(() => Rules.Window("2026-12-27 19:00", null));
         Assert.ThrowsExactly<RuleException>(() => Rules.Window("2026-12-27 19:00", "2026-12-27 18:00"));
         Assert.ThrowsExactly<RuleException>(() => Rules.Window("2026-12-27 19:00", "2026-12-28 19:01"));
+        // A browser's time zone: whole quarter hours from 12 behind UTC to 14 ahead, anything else ignored.
+        CollectionAssert.AreEqual(new int?[] { -480, 330, 840, -720, null, null, null, null },
+            new int?[] { -480, 330, 840, -720, 845, -721, 7, null }.Select(Rules.UtcOffset).ToArray());
+    }
+
+    // A raid's clock is in the time zone its senders' browsers read it in, each through how far their log's clock is from it.
+    [TestMethod]
+    public void ARaidsClockIsTheTimeZoneMostSendersReadItIn()
+    {
+        UploadEntity Sent(string characters, int? utcOffset) => new() { Characters = characters, UtcOffset = utcOffset };
+        // Linar keeps the raid's clock (Pacific); Vespyr's log is on Eastern time, three hours (and a second) ahead of it.
+        var shifts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+            { ["Linar"] = 0, ["Cerindar"] = 0, ["Vespyr"] = -10_801, ["Borin"] = 1 };
+        Assert.AreEqual(-480, RaidTimeZone.Offset([Sent("Cerindar,Linar", -480)], shifts, "Linar"));
+        Assert.AreEqual(-480, RaidTimeZone.Offset([Sent("Vespyr", -300)], shifts, "Linar"));
+        // Borin sent his Pacific log from a computer on Central time: outvoted, and outweighed by the reference's own sender.
+        Assert.AreEqual(-480, RaidTimeZone.Offset([Sent("Borin", -360), Sent("Vespyr", -300), Sent("Cerindar", -480), Sent("Linar", null)],
+            shifts, "Linar"));
+        Assert.AreEqual(-480, RaidTimeZone.Offset([Sent("Borin", -360), Sent("linar", -480)], shifts, "Linar"));
+        Assert.AreEqual(-360, RaidTimeZone.Offset([Sent("Borin", -360), Sent("Vespyr", -300)], shifts, "Borin"));
+        // No sender said, or none of their logs was merged, or what they said can't be one: unknown.
+        Assert.IsNull(RaidTimeZone.Offset([Sent("Linar", null), Sent("Paek", -300)], shifts, "Linar"));
+        Assert.IsNull(RaidTimeZone.Offset([Sent("Vespyr", -720)], shifts, "Linar"));
+        Assert.IsNull(RaidTimeZone.Offset([], shifts, "Linar"));
     }
 
     [TestMethod]
@@ -173,6 +197,11 @@ public sealed class ServerTests
         // Borin's clock runs a second ahead, and his raid begins when he joined.
         Assert.AreEqual(("Borin", "2026-12-27 19:00:01", false, true), (manifest.Reference, manifest.Start, manifest.ChosenWindow,
             manifest.Exportable));
+        // So Aria's times are a second behind his (what RaidTimeZone reads the raid's time zone through); manifest.json leaves
+        // that out.
+        Assert.AreEqual((0, 1), (manifest.Shifts["Borin"], manifest.Shifts["aria"]));
+        var manifestText = File.ReadAllText(Path.Combine(output, Builder.ManifestFile));
+        Assert.IsFalse(manifestText.Contains("shift", StringComparison.OrdinalIgnoreCase));
         // What `Forge.Cli Borin <start> <end> <out> <clips...>` writes for the same window.
         var cli = Forge.Raid.Build(LogReader.Discover(clips), "Borin", Rules.Time(manifest.Start), Rules.Time(manifest.End));
         var expected = Path.Combine(folder, cli.FileName);
@@ -221,15 +250,15 @@ public sealed class ServerTests
         {
             RowKey = id, Title = id, Listed = listed, BuiltStart = Rules.Stamp(Start.AddHours(hours)),
             BuiltEnd = Rules.Stamp(Start.AddHours(hours + 3)), BuiltRoster = string.Join(",", roster),
-            Created = DateTimeOffset.UnixEpoch.AddMinutes(minutes)
+            Created = DateTimeOffset.UnixEpoch.AddMinutes(minutes), BuiltUtcOffset = hours == -3 ? "-480" : ""
         };
         // The raider's log: most of the east-coast guild's raid, on their own clock.
         var mine = east[..20];
 
-        // Started on a west-coast raider's clock, three hours behind: still the same raid.
+        // Started on a west-coast raider's clock, three hours behind: still the same raid, offered in the asker's own time.
         var found = RaidMatcher.Find([Page("west", east, hours: -3)], Start, Start.AddHours(3), mine);
         Assert.AreEqual(1, found.Length);
-        Assert.AreEqual(("west", 20, 20, 30), (found[0].Id, found[0].Shared, found[0].Mine, found[0].Raiders));
+        Assert.AreEqual(("west", 20, 20, 30, -480), (found[0].Id, found[0].Shared, found[0].Mine, found[0].Raiders, found[0].UtcOffset));
         // The same people unlisted: link-only, never offered. Another guild (or the other half of a split raid) at the
         // same time: not the same people. The same people the next night: not the same time.
         Assert.AreEqual(0, RaidMatcher.Find([
@@ -366,12 +395,12 @@ public sealed class ServerTests
 
     private int sent;
 
-    private async Task<UploadEntity> Send(Storage storage, RaidEntity raid, string zip, int attempts = 0)
+    private async Task<UploadEntity> Send(Storage storage, RaidEntity raid, string zip, int attempts = 0, int? utcOffset = null)
     {
         var upload = new UploadEntity
         {
             PartitionKey = raid.RowKey, RowKey = Tokens.NewId(), Name = "Someone", FileName = "clip.zip", Size = new FileInfo(zip).Length,
-            State = UploadState.Checking, Created = DateTimeOffset.UtcNow.AddSeconds(sent++), Attempts = attempts
+            State = UploadState.Checking, Created = DateTimeOffset.UtcNow.AddSeconds(sent++), Attempts = attempts, UtcOffset = utcOffset
         };
         var blob = storage.Clips.GetBlobClient(Storage.Incoming(raid.RowKey, upload.RowKey));
         upload.BlobETag = (await blob.UploadAsync(zip, overwrite: true)).Value.ETag.ToString();
@@ -472,6 +501,24 @@ public sealed class ServerTests
         Assert.AreEqual((UploadState.Ready, 1), (uploads[good.RowKey].State, uploads[good.RowKey].Attempts));
         Assert.AreEqual(Builder.Signature([good.RowKey], new BuildSettings(null, null, null)),
             (await storage.Raid(raid.RowKey, default))!.BuiltSignature);
+    }
+
+    // A merged raid's clock gets the time zone its senders' browsers gave (RaidTimeZone), for the list, the raid and matches.
+    [TestMethod]
+    public async Task AMergedRaidKnowsItsClocksTimeZoneFromItsSenders()
+    {
+        var storage = await Azurite();
+        var raid = await NewRaid(storage);
+        var (aria, borin) = RaidZips();
+        await Send(storage, raid, aria, utcOffset: -300);
+        await Send(storage, raid, borin);
+
+        await new Rebuild(storage, NullLogger<Rebuild>.Instance).Process(raid.RowKey, 1, default);
+
+        var after = (await storage.Raid(raid.RowKey, default))!;
+        Assert.AreEqual("-300", after.BuiltUtcOffset);
+        Assert.AreEqual(-300, RaidState.Item(after).UtcOffset);
+        Assert.AreEqual(-300, RaidState.View(after, await storage.UploadsOf(raid.RowKey, default), false, storage).Results!.UtcOffset);
     }
 
     [TestMethod]

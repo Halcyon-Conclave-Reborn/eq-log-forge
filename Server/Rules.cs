@@ -66,6 +66,13 @@ public static partial class Rules
 
     public static string Stamp(DateTime time) => time.ToString(TimeFormat, CultureInfo.InvariantCulture);
 
+    // Time zones run from 12 hours behind UTC to 14 ahead, in whole quarter hours.
+    public const int MinUtcOffset = -12 * 60, MaxUtcOffset = 14 * 60;
+
+    // A browser's time zone, in minutes east of UTC, or null for anything that can't be one.
+    public static int? UtcOffset(int? minutes) =>
+        minutes is >= MinUtcOffset and <= MaxUtcOffset && minutes % 15 == 0 ? minutes : null;
+
     private static string Text(string? value, int max, string message)
     {
         var spaced = Spaces().Replace(value ?? "", " ");

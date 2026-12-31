@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const { el, api, store, editLink, span, created, count, size, STATUS, copy } = window.ForgeRaidsUi;
+  const { el, api, store, editLink, span, spanTitle, clock, created, count, size, STATUS, copy } = window.ForgeRaidsUi;
   const $ = (id) => document.getElementById(id);
   const MAX_BYTES = 25 * 1024 * 1024;
   const POLL_MS = 4000;
@@ -39,10 +39,13 @@
     const files = new Map();
     const get = (name) => {
       if (!files.has(name)) {
-        files.set(name, fetch(base + name, { credentials: 'omit' }).then((r) => {
+        const file = fetch(base + name, { credentials: 'omit' }).then((r) => {
           if (!r.ok) throw new Error(`The raid's results couldn't be read (${r.status}). Reload the page.`);
           return r.json();
-        }));
+        });
+        files.set(name, file);
+        // A failed read is asked again next time (the graph tries again when its tab is opened).
+        file.catch(() => { if (files.get(name) === file) files.delete(name); });
       }
       return files.get(name);
     };
@@ -205,9 +208,15 @@
     const r = state.raid;
     document.title = `${r.title} · EQ Log Forge`;
     $('raid-title').textContent = r.title;
-    const when = r.results ? span(r.results.start, r.results.end) : r.start ? span(r.start, r.end) : `Started ${created(r.created)}`;
-    $('raid-meta').textContent = [when, r.server, r.results ? `${r.results.reference}'s clock` : null,
+    const results = r.results;
+    const when = results ? span(results.start, results.end, results.utcOffset) : r.start ? span(r.start, r.end)
+      : `Started ${created(r.created)}`;
+    // Shown in the reader's own time when the raid clock's time zone is known; the raid's own times (fights, deaths, loot)
+    // stay on its clock, so the line says how far that is from the reader's.
+    const own = results ? clock(results.reference, results.utcOffset, results.start) : null;
+    $('raid-meta').textContent = [when, r.server, own && Number.isInteger(results.utcOffset) ? `times in the raid on ${own}` : own,
       r.listed ? null : 'Unlisted'].filter(Boolean).join(' · ');
+    $('raid-meta').title = (results && spanTitle(results.start, results.end, results.utcOffset, results.reference)) ?? '';
     $('uploads').hidden = false;
     $('raid-status').textContent = statusText(r);
     $('raid-status').className = r.status === 'failed' ? 'notice error' : 'notice';
@@ -352,8 +361,8 @@
     store.saveName(name);
     try {
       say('Starting…');
-      await upload(file, { name, fileName: file.name, progress: (part) => say(`Sending… ${Math.round(part * 100)}%`),
-        checking: () => say('Checking…') });
+      await upload(file, { name, fileName: file.name, at: raidWindow()?.start,
+        progress: (part) => say(`Sending… ${Math.round(part * 100)}%`), checking: () => say('Checking…') });
       say('Thanks! Your clip is in; the raid is merged again in a moment.');
       $('clip').value = '';
     } catch (e) {

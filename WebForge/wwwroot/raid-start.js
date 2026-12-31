@@ -132,8 +132,8 @@
         match.replaceChildren(
           el('p', {}, el('strong', {}, 'This raid already has a raid page: '),
             el('a', { href: `raid.html#${target.id}`, target: '_blank', rel: 'noopener', id: `${prefix}-match-link` }, target.title),
-            ` (${span(target.start, target.end)}). ${target.shared} of your ${target.mine} raiders are on it. Add your log ` +
-            "there, so the raid's logs are merged on one page."),
+            ` (${span(target.start, target.end, target.utcOffset)}). ${target.shared} of your ${target.mine} raiders are on it. ` +
+            "Add your log there, so the raid's logs are merged on one page."),
           ...matches.filter((m) => m !== target).map((m) => el('button', { type: 'button', class: 'link',
             onclick: () => aim(m) }, `It's “${m.title}” (${m.shared} of your ${m.mine} raiders are on it)`)),
           el('button', { type: 'button', id: `${prefix}-match-new`, onclick: () => aim(null) },
@@ -182,7 +182,7 @@
   function starter() {
     let pending = null;  // { made, key }: created for the clip `key`, which hasn't got through yet
     const forget = () => { pending = null; };
-    async function start(values, file, fileName, { progress, checking, creating, signal }) {
+    async function start(values, file, fileName, { progress, checking, creating, signal, at = null }) {
       const key = `${fileName}|${file.size ?? file.byteLength}`;
       if (pending && pending.key !== key) pending = null;
       if (!pending) {
@@ -196,7 +196,7 @@
       }
       const { made } = pending;
       try {
-        await upload(made.id, file, { name: values.name, fileName, progress, checking, signal });
+        await upload(made.id, file, { name: values.name, fileName, at, progress, checking, signal });
       } catch (error) {
         const again = ' The raid page is made: press the button again to send your clip to it.';
         error.message = error.aborted ? `Cancelled.${again}` : error.message + again;
@@ -289,7 +289,7 @@
         try {
           const sending = `Sending ${clip.name} (${size(clip.size)}) to “${target.title}”…`;
           working(sending, 0, 100);
-          await upload(target.id, asBlob(clip.bytes), { name, fileName: clip.name, signal: controller.signal,
+          await upload(target.id, asBlob(clip.bytes), { name, fileName: clip.name, at: clip.raidStart, signal: controller.signal,
             progress: (part) => working(sending, Math.round(part * 100), 100),
             checking: () => working('The server is checking the clip…') });
         } finally {
@@ -303,6 +303,7 @@
         const sending = `Sending ${clip.name} (${size(clip.size)}) to the new raid page…`;
         made = await startRaid.start(values, new Blob([clip.bytes], { type: 'application/zip' }), clip.name, {
           signal: controller.signal,
+          at: clip.raidStart,
           creating: () => working('Creating the raid page…'),
           progress: (part) => working(sending, Math.round(part * 100), 100),
           checking: () => working('The server is checking the clip…')
@@ -369,10 +370,11 @@
       try {
         if (target) {
           say('Sending…');
-          await upload(target.id, asBlob(entry.bytes), { name: values.name, fileName: entry.name,
+          await upload(target.id, asBlob(entry.bytes), { name: values.name, fileName: entry.name, at: entry.raidStart,
             progress: (part) => say(`Sending… ${Math.round(part * 100)}%`), checking: () => say('Checking…') });
         }
         const made = target ? null : await startHanded.start(values, entry.bytes, entry.name, {
+          at: entry.raidStart,
           creating: () => say('Creating the raid page…'),
           progress: (part) => say(`Sending… ${Math.round(part * 100)}%`),
           checking: () => say('Checking…')

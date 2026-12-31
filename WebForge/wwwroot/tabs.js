@@ -2,9 +2,12 @@
 // at the top with the tabs under it, and every view's root ([data-view="<tab>"] in index.html and raid.html) is moved
 // into its tab's panel. Inactive panels stay laid out (out of sight, inert), so a view can measure its width and an
 // IntersectionObserver on its root sees it only while its tab is open.
+// A view shared by several tabs ([data-views="<tab> <tab>…"], the graph of graphs.js) moves to the top of whichever of
+// them is open, above that tab's own views.
 // The address keeps the report: ?tab=<tab>, the 'forge:open' params (actor=…, fight=…) and pick=<the pick, see
 // segments.js get()>, so a copied link opens the same view, and Back/Forward step through the tabs and views opened.
-// Hashes are left alone (raid.html#<id>, index.html#send).
+// Hashes are left alone (raid.html#<id>, index.html#send). The old Timeline tab's address (?tab=graphs&metric=…)
+// opens the table tab its graph now tops.
 //   ForgeViews.tabs.show() after a merge, clear() before the next; count(tab, n) puts a number on a tab (null removes it).
 // Any view can open a tab: document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab, ...params } })).
 (function () {
@@ -19,13 +22,15 @@
     { key: 'deaths', name: 'Deaths', soon: 'Each death with what led up to it: the hits, heals and effects in the last seconds.' },
     { key: 'abilities', name: 'Abilities', soon: 'Every ability and spell used in the pick: who used it, on whom, and how often.' },
     { key: 'buffs', name: 'Buffs & Debuffs', soon: 'Which buffs and debuffs were up, on whom, and for how long.' },
-    { key: 'graphs', name: 'Timeline', soon: 'Damage, healing and deaths over the picked time.' },
     { key: 'events', name: 'Events', soon: 'Every event of the pick, one line each, to read through or filter.' },
     { key: 'loot', name: 'Loot' },
     { key: 'logs', name: 'Logs' }
   ];
   const KEYS = new Set(TABS.map((t) => t.key));
   const FIRST = 'summary';
+  // The Timeline tab's graph is at the top of these now (graphs.js metrics).
+  const GRAPHS = { dealt: 'damageDone', healing: 'healing', taken: 'damageTaken' };
+  const graphsTab = (metric) => GRAPHS[metric] ?? GRAPHS.dealt;
 
   function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
@@ -113,6 +118,22 @@
       const panel = parts.panels[node.dataset.view];
       if (panel && node.parentNode !== panel) panel.append(node);
     }
+    dock();
+  }
+
+  // Each shared view at the top of the open tab when it's one of its own; otherwise it stays in the last one (out of
+  // sight with it), or goes to its first.
+  function dock() {
+    for (const node of document.querySelectorAll('[data-views]')) {
+      const tabs = node.dataset.views.split(/\s+/).filter((key) => parts.panels[key]);
+      if (!tabs.length) continue;
+      const home = tabs.includes(current) ? current : tabs.includes(node.parentNode?.dataset?.panel) ? null : tabs[0];
+      if (!home) continue;
+      const panel = parts.panels[home];
+      const first = panel.querySelector(':scope > [data-view]');
+      if (node.parentNode === panel && (first === null || node.nextElementSibling === first)) continue;
+      panel.insertBefore(node, first);
+    }
   }
 
   function notes() {
@@ -152,6 +173,7 @@
       parts.panels[t.key].classList.toggle('on', on);
       parts.panels[t.key].inert = !on;
     }
+    dock();
     // The tab in sight in the strip (narrow screens scroll it sideways).
     const tab = parts.tabs[current];
     const strip = parts.list;
@@ -173,6 +195,10 @@
     const out = { tab: query.get('tab') ?? FIRST, pick: query.get('pick') ?? '', params: {} };
     for (const [key, value] of query) {
       if (key !== 'tab' && key !== 'pick') out.params[key] = /^-?\d{1,9}$/.test(value) ? Number(value) : value;
+    }
+    if (out.tab === 'graphs') {
+      out.tab = graphsTab(out.params.metric);
+      delete out.params.metric;
     }
     return out;
   }
@@ -211,6 +237,11 @@
 
   document.addEventListener('forge:open', (event) => {
     const { tab, ...rest } = event.detail ?? {};
+    if (tab === 'graphs') {
+      const { metric, ...others } = rest;
+      open(graphsTab(metric), others);
+      return;
+    }
     if (!KEYS.has(tab) || !build()) return;
     params = Object.fromEntries(Object.entries(rest).filter(([key]) => key !== 'source'));
     select(tab);

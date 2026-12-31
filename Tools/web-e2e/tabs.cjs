@@ -211,6 +211,12 @@ async function checkAddress(page, context, base, id, folder) {
   const old = await fresh.waitForFunction(() => document.getElementById('report')?.hidden === false &&
     window.ForgeViews?.tabs?.current() === 'summary', null, { timeout: 120000 }).then(() => true, () => false);
   if (!old) problems.push(`raid.html#${id} didn't open the report on its Summary`);
+  // The old Timeline tab's address opens the tab its graph now tops, with the graph there.
+  await fresh.goto(`${base}raid.html?tab=graphs&metric=healing#${id}`);
+  const timeline = await fresh.waitForFunction(() => window.ForgeViews?.tabs?.current() === 'healing' &&
+    document.getElementById('graphs-view')?.parentNode?.id === 'panel-healing', null, { timeout: 120000 }).then(() => true, () => false);
+  r.oldTimeline = await fresh.evaluate(() => ({ tab: window.ForgeViews?.tabs?.current(), address: location.search }));
+  if (!timeline) problems.push(`the old Timeline address opened ${JSON.stringify(r.oldTimeline)}`);
   await fresh.evaluate(() => { window.forgeMark = 1; });
   await showView(fresh, 'loot');
   await showView(fresh, 'logs');

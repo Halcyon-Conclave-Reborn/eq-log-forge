@@ -1212,6 +1212,59 @@ function native(reference, start, end, clips, folder) {
   await page.waitForSelector('#raids:not([hidden])', { timeout: 30000 }).catch(() => problems.push('raids.html shows no list'));
   results.list = await page.locator('#raids tbody tr').evaluateAll((rows) => rows.map((row) => row.innerText.replace(/\s+/g, ' ').trim()));
   await page.screenshot({ path: path.join(out, 'raids.png'), fullPage: true });
+
+  // Time zones: every upload came from this machine's browser, so each merged raid's clock is this machine's time zone
+  // at the raid (RaidTimeZone), and a reader in New York sees the list and a raid page in their own time.
+  const items = (await api('GET', 'raids')).raids.filter((x) => x.start);
+  const here = (stamp) => -new Date(stamp.replace(' ', 'T')).getTimezoneOffset();
+  const zoned = items.filter((x) => Number.isInteger(x.utcOffset));
+  results.timeZones = items.map((x) => ({ title: x.title, start: x.start, utcOffset: x.utcOffset ?? null }));
+  if (!zoned.length) problems.push('time zones: no merged raid on the list knows its clock\'s time zone');
+  for (const x of zoned) {
+    if (x.utcOffset !== here(x.start)) problems.push(`time zones: ${x.title} has utcOffset ${x.utcOffset}, this machine ${here(x.start)}`);
+  }
+  if (zoned.length) {
+    const raid = zoned[0];
+    const zone = 'America/New_York';
+    const eastern = await browser.newContext({ viewport: { width: 1100, height: 900 }, locale: 'en-US', timezoneId: zone });
+    const reader = await eastern.newPage();
+    const tidy = (s) => (s ?? '').replace(/[\s\u202f]+/g, ' ').trim();
+    const at = (stamp) => new Date(Date.UTC(+stamp.slice(0, 4), +stamp.slice(5, 7) - 1, +stamp.slice(8, 10), +stamp.slice(11, 13),
+      +stamp.slice(14, 16), +stamp.slice(17, 19) || 0) - raid.utcOffset * 60000);
+    const day = (d) => d.toLocaleDateString('en-US', { timeZone: zone, month: 'short', day: 'numeric', year: 'numeric' });
+    const hour = (d) => d.toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' });
+    const name = (d) => new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'short' }).formatToParts(d)
+      .find((p) => p.type === 'timeZoneName').value;
+    // New York's minutes east of UTC at that moment.
+    const eastOf = (d) => {
+      const m = /GMT([+-])(\d\d):(\d\d)/.exec(new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })
+        .formatToParts(d).find((p) => p.type === 'timeZoneName').value);
+      return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+    };
+    const from = at(raid.start), to = raid.end ? at(raid.end) : null;
+    const want = tidy(`${day(from)} ${hour(from)}–${!to ? '' : day(to) === day(from) ? hour(to) : `${day(to)} ${hour(to)}`} ${name(to ?? from)}`);
+    await reader.goto(base + 'raids.html');
+    await reader.waitForSelector('#raids:not([hidden])', { timeout: 30000 }).catch(() => {});
+    const row = reader.locator(`#raids tbody tr:has(a[href$="#${raid.id}"])`).first();
+    const cell = await row.locator('td.when').evaluate((td) => ({ text: td.innerText, title: td.title })).catch(() => null);
+    const apart = (raid.utcOffset - eastOf(from)) / 60;
+    results.newYork = { raid: raid.title, want, list: cell && { text: tidy(cell.text), title: cell.title } };
+    if (!cell || tidy(cell.text) !== want) problems.push(`time zones: in New York the list shows ${JSON.stringify(cell)}, expected "${want}"`);
+    else if (!cell.title.includes(raid.start.slice(11, 16))) problems.push(`time zones: the list's hover "${cell.title}" doesn't give the raid's own clock`);
+    await reader.screenshot({ path: path.join(out, 'raids-new-york.png'), fullPage: true });
+    await reader.goto(`${base}raid.html#${raid.id}`);
+    const meta = await reader.waitForFunction(() => {
+      const text = document.getElementById('raid-meta')?.textContent ?? '';
+      return /clock/.test(text) && text;
+    }, null, { timeout: 60000 }).then((h) => h.jsonValue(), () => null);
+    results.newYork.page = meta && tidy(meta);
+    // Eastern is three hours ahead of Pacific; the raid's clock is this machine's.
+    const behind = apart ? `${Math.abs(apart)} hour${Math.abs(apart) === 1 ? '' : 's'} ${apart < 0 ? 'behind' : 'ahead of'} yours` : 'the same as yours';
+    if (!meta || !tidy(meta).startsWith(want) || !tidy(meta).includes(behind)) {
+      problems.push(`time zones: in New York the raid page says "${meta}", expected "${want}" and "${behind}"`);
+    }
+    await eastern.close();
+  }
   await browser.close();
   server.close();
   console.log(JSON.stringify({ results, problems }, null, 2));

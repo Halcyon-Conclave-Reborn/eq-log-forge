@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Forge;
 
 namespace ForgeServer;
@@ -31,6 +32,10 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // And every fight's actions-N.json, the Abilities and Buffs & Debuffs tabs' casts and effects: not for raids built
     // before them, nor when they failed.
     public bool Actions { get; init; }
+    // How far each merged log's clock is from the reference's, in seconds to add to its times (Alignment.Offset), by
+    // character: what RaidTimeZone reads the raid's time zone from. Not stored in manifest.json.
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, int> Shifts { get; init; } = new Dictionary<string, int>();
 }
 
 public static class Builder
@@ -203,12 +208,15 @@ public static class Builder
             foreach (var file in Directory.EnumerateFiles(output, "actions-*.json")) File.Delete(file);
             skipped?.Invoke("actions-N.json", e);
         }
+        var shifts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var alignment in raid.Result.Alignments)
+            if (alignment.Offset is int shift) shifts[alignment.Character] = shift;
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
             encounters.Fought, RaidRoster.Of(raid))
         {
             Segments = segments is not null, Breakdown = breakdowns, Events = events, Deaths = deaths, Graphs = graphs,
-            Actions = actions,
+            Actions = actions, Shifts = shifts
         };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
