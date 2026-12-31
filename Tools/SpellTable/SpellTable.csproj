@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Writes Core/SpellTable.bin and the web pages' spell catalog from a raider's own EverQuest spell files.
+       eqspellparser/ is rumstil/eqspellparser's decoder (Apache-2.0, see eqspellparser/LICENSE.txt), used only here. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);CS0168;CS0169;CS0219;CS0414;CS0649;CA1416;SYSLIB1045</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\Forge.Core.csproj" />
+  </ItemGroup>
+</Project>

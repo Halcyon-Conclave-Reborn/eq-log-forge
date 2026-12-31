@@ -89,6 +89,7 @@ public static partial class LogReader
             if (time >= start) events.Add(e);
             else if (e.Kind is EventKind.Zone or EventKind.Loading) priorZone = e;
         });
+        SpellTable.Game.AttributeCasters(events);
         return new Capture(source, events) { PriorZone = priorZone, FirstStamp = first, LastStamp = last };
     }
 

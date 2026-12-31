@@ -1,0 +1,8 @@
+EQ Log Forge's spell table generator uses these files from rumstil/eqspellparser
+(https://github.com/rumstil/eqspellparser, commit 7a0b6d7e02cb60e010e659218ae0db88c70dbf5d), licensed under the
+Apache License 2.0 (LICENSE.txt in this folder). Copyright (c) Rumstil.
+
+Files: SpellParser.cs, SpellParserCurrent.cs, SpellData.cs, SpellEnums.cs (from core/).
+Changes: SpellParser.ParseSpell always uses the current file layout, because the parsers for older layouts were not
+copied. Spell.CasterLevel (default MAX_LEVEL) sets the level durations and effects are worked out at, and
+CalcValueRange passes the spell's id and that level when it works out a range's final value. Nothing else was changed.

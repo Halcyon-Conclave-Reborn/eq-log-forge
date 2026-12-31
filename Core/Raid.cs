@@ -9,6 +9,9 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
 {
     public string FileName => $"eqlog_Raidmaster_{Server}_{Start:yyyyMMdd_HHmmss}.txt";
     public IReadOnlyDictionary<string, FileSpan> FileSpans { get; init; } = new Dictionary<string, FileSpan>();
+    // Spells landing on an observer that others had no message for, and spells wearing off an observer: each seen only
+    // by that observer's log, so never in the master log.
+    public IReadOnlyList<OwnEffect> OwnEffects { get; init; } = [];
     public int Observers => Sources.Select(s => s.Character).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
     public static Raid Build(IReadOnlyList<LogSource> sources, string reference, DateTime start, DateTime end,
@@ -54,9 +57,64 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
                 result.Alignments.Single(a => a.Character == name).Offset is int shift)
                 spans[name] = new(first.AddSeconds(shift), last.AddSeconds(shift));
         }
-        return new(primary.First().Server, primary.Key, start, end, sources.ToArray(), result,
-            GetBoundaries(captures, result, start, end))
-        { FileSpans = spans };
+        var boundaries = GetBoundaries(captures, result, start, end);
+        (result, var own) = GetOwnEffects(captures, result, start, end, SpellTable.Game);
+        return new(primary.First().Server, primary.Key, start, end, sources.ToArray(), result, boundaries)
+        { FileSpans = spans, OwnEffects = own };
+    }
+
+    // Spell effects only their log's owner saw (Observation.Local), on the reference clock. An owner's landing whose
+    // spells others see in different words ("You feel replenished.") joins, as a witness, the line another observer wrote
+    // for it within two seconds, so it is counted once.
+    internal static (Reconstruction Result, OwnEffect[] Own) GetOwnEffects(IEnumerable<Capture> captures, Reconstruction result,
+        DateTime start, DateTime end, SpellTable spells)
+    {
+        var effects = new List<OwnEffect>();
+        var events = result.Events.ToArray();
+        Dictionary<(string Target, long Second), List<int>>? rows = null;
+        var joined = false;
+        foreach (var capture in captures)
+        {
+            var character = capture.Source.Character;
+            if (result.Alignments.Single(a => a.Character == character).Offset is not int shift) continue;
+            foreach (var e in capture.Events)
+            {
+                if (e is not { Kind: EventKind.Effect, Local: true }) continue;
+                var time = e.Time.AddSeconds(shift);
+                if (time < start || time > end) continue;
+                if (e.Amount > 0 && spells.SeenByOthers(e))
+                {
+                    rows ??= EffectRows(events);
+                    var second = time.Ticks / TimeSpan.TicksPerSecond;
+                    var match = Enumerable.Range(-2, 5).OrderBy(Math.Abs)
+                        .SelectMany(d => rows.GetValueOrDefault((character.ToUpperInvariant(), second + d)) ?? [])
+                        .Where(i => !events[i].Witnesses.Any(w => w.Character == character) &&
+                            spells.SeenAs(e, character, events[i].Representative))
+                        .DefaultIfEmpty(-1).First();
+                    if (match >= 0)
+                    {
+                        events[match] = events[match] with { Witnesses = [.. events[match].Witnesses, new Witness(character, e)] };
+                        joined = true;
+                        continue;
+                    }
+                }
+                effects.Add(new(character, time, e.Spell, e.Amount, e.Text));
+            }
+        }
+        return (joined ? result with { Events = events } : result, [.. effects.OrderBy(e => e.Time)]);
+    }
+
+    private static Dictionary<(string Target, long Second), List<int>> EffectRows(UnionEvent[] events)
+    {
+        var rows = new Dictionary<(string, long), List<int>>();
+        for (var i = 0; i < events.Length; i++)
+            if (events[i].Representative is { Kind: EventKind.Effect, Local: false } e)
+            {
+                var key = (e.Target.ToUpperInvariant(), events[i].Time.Ticks / TimeSpan.TicksPerSecond);
+                if (!rows.TryGetValue(key, out var list)) rows[key] = list = [];
+                list.Add(i);
+            }
+        return rows;
     }
 
     // Within one observer every file shares a clock. For each second keep the fullest file's lines, then add
@@ -112,7 +170,7 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
             if (result.Alignments.Single(a => a.Character == character).Offset is not int shift) continue;
             var prior = capture.PriorZone;
             var boundaryAtStart = false;
-            foreach (var e in capture.Events.Where(e => !e.Exportable && e.Kind != EventKind.Identity))
+            foreach (var e in capture.Events.Where(e => !e.Exportable && e.Kind is not (EventKind.Identity or EventKind.Effect)))
             {
                 var time = e.Time.AddSeconds(shift);
                 // Other observers were read with clock padding. Resolve the last zone only after alignment.
@@ -275,4 +333,8 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
 }
 
 public sealed record Boundary(string Character, DateTime Time, string Text, EventKind Kind);
+
+// Character's own log shows Spell landing on them (Amount 1) or wearing off (Amount 0); Text is the line as written.
+public sealed record OwnEffect(string Character, DateTime Time, string? Spell, long Amount, string Text);
+
 public sealed record RaidZone(DateTime Time, string Text, IReadOnlyList<string> Observers);
