@@ -3,7 +3,8 @@
 // - every fight's actions (Core/RaidActions.cs) must be well formed: names, spells, uses, interrupts, effects, fades and
 //   deaths and fighters pointing at real names, times inside the fight (a landing carried in from before it at a negative time);
 // - each fight's spells begun must be, exactly, the master log's "begins casting" and "begins singing" lines in it
-//   (countLog, given the downloaded or stored master log);
+//   (countLog, given the downloaded or stored master log). Landings and wear-offs only a log's owner saw (Raid.OwnEffects)
+//   are in the effects and fades but never in the master log, so only spells begun are compared;
 // - with everything picked and mobs included, the Abilities table's uses must add up to every use in the data; clicking
 //   a player must list their abilities adding up to their uses; By ability, clicking the top one must list its users
 //   adding up to its uses; 'forge:open' must open a named player;

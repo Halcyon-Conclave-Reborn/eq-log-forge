@@ -4,8 +4,10 @@
 // gaps when it was down (a buff missing 40 seconds on the main tank, say): a landing lasts until the earliest of its
 // duration, the next landing, a wear-off message or the target's death (Core/RaidActions.cs). Uptime and gaps are measured
 // only over the picked fights the target took part in, and not after its death until it acts or something lands on it
-// again. Without a known duration only the landings are known. EverQuest shows a landing only to players nearby, so uptime
-// is an estimate. Spells the spell catalog doesn't mark as a buff or a debuff count as "other". Ranks count as one effect.
+// again. Without a known duration only the landings are known. EverQuest shows a landing only to players nearby, and a
+// wear-off only in its target's own log (Raid.OwnEffects), so only for raiders who sent one: uptime is an estimate.
+// Spells the spell catalog doesn't mark as a buff or a debuff count as "other". Ranks count as one effect; "A / B" (a
+// message several spells share) is an effect of its own.
 //
 //   ForgeViews.buffs.show(call, result) / clear()
 //   'forge:open' with { tab: 'buffs', target, effect } selects that target (and highlights the effect).
@@ -164,8 +166,9 @@
         el('p', { class: 'ac-scope' }, `${plural(got.fights.length, 'fight')} · ${duration(got.seconds)} picked` +
           (got.whole ? '' : ' · only the picked mobs\' stretches'))));
     const caveat = el('p', { class: 'caveat ac-caveat' }, el('b', {}, 'Uptime is an estimate. '),
-      'EverQuest shows a spell landing only to players near enough to see it, and no log says when an effect is still ' +
-      'running. Forge counts a landing as up until the spell\'s full duration, the next landing, a "wore off" message or ' +
+      'EverQuest shows a spell landing only to players near enough to see it, and a "wore off" message only to the one it ' +
+      'wore off, so wear-offs are seen only for raiders who sent a log. No log says when an effect is still running. ' +
+      'Forge counts a landing as up until the spell\'s full duration, the next landing, a "wore off" message or ' +
       'the target\'s death, whichever comes first. Uptime and gaps count only the picked fights the target took part in, ' +
       'and not the time after it died until it acts or something lands on it again. When a spell\'s duration isn\'t known, ' +
       'only its landings are shown.');
