@@ -23,7 +23,7 @@
   const TOP = 5;              // actors drawn until the reader picks their own
   const LIMIT = 25;           // table rows until Show all
   const H = { labels: 20, lane: 22, plot: 260, axis: 22 };
-  const LEFT = 56, RIGHT = 14;
+  const LEFT = 56, RIGHT = 56;
 
   const pad = (n) => String(n).padStart(2, '0');
   const count = (n) => Math.round(n).toLocaleString('en-US');
@@ -374,8 +374,10 @@
     if (view.total) lines.push({ name: 'Raid total', color: '#e8b85a', total: true, per: total.map((v, i) => rates(v, fights[i])) });
     for (const a of drawn) lines.push({ name: a.name, color: a.color, per: a.fights.map((v, i) => v ? rates(v, fights[i]) : null) });
     parts.drawn = lines;
-    // A point per pixel at most (the bucket values in a pixel averaged); the scale fits what's drawn.
-    let max = 0;
+    // A point per pixel at most (the bucket values in a pixel averaged); the scale fits what's drawn. With players'
+    // lines drawn, the raid total gets its own axis on the right, so it doesn't flatten them.
+    const split = view.total && lines.length > 1;
+    let max = 0, most = 0;
     for (const line of lines) {
       line.pieces = L.pieces.map((p) => {
         const v = line.per[fights.indexOf(p.f)], f = p.f, pts = [];
@@ -391,7 +393,7 @@
         }
         if (n) pts.push([px, sum / n]);
         if (pts.length === 1) pts.push([pts[0][0] + 1, pts[0][1]]);
-        for (const [, value] of pts) max = Math.max(max, value);
+        for (const [, value] of pts) if (split && line.total) most = Math.max(most, value); else max = Math.max(max, value);
         return pts;
       });
     }
@@ -399,6 +401,8 @@
     const top = ticks[ticks.length - 1] || 1;
     const y0 = H.labels + H.lane, y1 = y0 + H.plot;
     const y = (v) => y1 - (v / top) * H.plot;
+    const right = split ? niceTicks(most) : null;
+    const yTotal = split ? (v) => y1 - (v / (right[right.length - 1] || 1)) * H.plot : y;
     const height = y1 + H.axis;
     const g = svg('svg', { width, height, viewBox: `0 0 ${width} ${height}`, class: 'gr-svg', role: 'img',
       'aria-label': `${parts.metric.name} per second over time` });
@@ -408,6 +412,16 @@
       const label = svg('text', { x: LEFT - 6, y: y(t) + 4, 'text-anchor': 'end' });
       label.textContent = compact(t);
       grid.append(label);
+    }
+    for (const t of right ?? []) {
+      const label = svg('text', { class: 'gr-right', x: width - RIGHT + 6, y: yTotal(t) + 4, 'text-anchor': 'start' });
+      label.textContent = compact(t);
+      grid.append(label);
+    }
+    if (right) {
+      const name = svg('text', { class: 'gr-right', x: width - 4, y: y0 - 4, 'text-anchor': 'end' });
+      name.textContent = 'Raid total';
+      grid.append(name);
     }
     g.append(grid);
     // Fights: a band each, their start and end, the name above and the clock below.
@@ -457,12 +471,13 @@
       let d = '', area = '';
       for (const pts of line.pieces) {
         if (!pts.length) continue;
-        const path = pts.map(([x, value], k) => `${k ? 'L' : 'M'}${x} ${y(value).toFixed(1)}`).join('');
+        const at = line.total ? yTotal : y;
+        const path = pts.map(([x, value], k) => `${k ? 'L' : 'M'}${x} ${at(value).toFixed(1)}`).join('');
         d += path;
         if (line.total) area += `${path}L${pts[pts.length - 1][0]} ${y1}L${pts[0][0]} ${y1}Z`;
       }
-      if (line.total) plot.append(svg('path', { class: 'gr-area', d: area }));
-      const node = svg('path', { class: `gr-line${line.total ? ' total' : ''}`, d, stroke: line.color, 'data-name': line.name });
+      if (line.total) plot.append(svg('path', { class: `gr-area${split ? ' own' : ''}`, d: area }));
+      const node = svg('path', { class: `gr-line${line.total ? ' total' : ''}${line.total && split ? ' own' : ''}`, d, stroke: line.color, 'data-name': line.name });
       plot.append(node);
     }
     g.append(plot);

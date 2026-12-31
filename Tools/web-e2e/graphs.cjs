@@ -8,7 +8,8 @@
 //   that range added up here from the raw files;
 // - a range another view announces (one fight) is followed: the table equals that fight's Fights detail; Clear zoom
 //   goes back to everything;
-// - one death or kill mark per Summary death, one fold between each two fights, and a tooltip on hover.
+// - one death or kill mark per Summary death, one fold between each two fights, and a tooltip on hover;
+// - with players' lines drawn, the raid total has its own right-hand scale and the players' lines fill the left one.
 // Screenshots: graphs-1280.png, graphs-1920.png (everything), graphs-hover.png (a tooltip), graphs-zoom.png (after the drag),
 // graphs-healing.png (one fight followed).
 const path = require('path');
@@ -182,7 +183,23 @@ async function checkGraphs(page, folder) {
   const plot = page.locator('#graphs-view .gr-hit');
   await plot.scrollIntoViewIfNeeded();
   const box = await plot.boundingBox();
-  // Hover the raid total's highest point (the x in the svg's own pixels), or the middle when there's no line.
+  // Players' lines and the raid total: the total on its own right-hand scale, and the left scale fits the players
+  // (their highest point in the top half of the plot).
+  const scales = await page.evaluate(() => {
+    const view = document.querySelector('#graphs-view');
+    const hit = view.querySelector('.gr-hit');
+    const top = +hit.getAttribute('y'), height = +hit.getAttribute('height');
+    let high = Infinity;
+    for (const line of view.querySelectorAll('.gr-line:not(.total)'))
+      for (const [, , y] of (line.getAttribute('d') || '').matchAll(/[ML]([\d.]+) ([\d.]+)/g)) high = Math.min(high, +y);
+    return { players: view.querySelectorAll('.gr-line:not(.total)').length, right: view.querySelectorAll('.gr-right').length,
+      own: !!view.querySelector('.gr-line.total.own'), reach: Number.isFinite(high) ? (top + height - high) / height : null };
+  });
+  r.scales = scales;
+  if (scales.players) {
+    if (!scales.own || !scales.right) problems.push('the raid total is not on its own scale beside the players\' lines');
+    if (scales.reach !== null && scales.reach < 0.5) problems.push(`the players' highest point reaches only ${Math.round(scales.reach * 100)}% of the plot`);
+  }  // Hover the raid total's highest point (the x in the svg's own pixels), or the middle when there's no line.
   const peak = await page.evaluate(() => {
     const d = document.querySelector('#graphs-view .gr-line.total')?.getAttribute('d') || '';
     let best = null;
