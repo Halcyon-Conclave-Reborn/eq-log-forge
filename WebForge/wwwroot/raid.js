@@ -98,10 +98,11 @@
     const ignores = (item) => patterns.some((p) => p.test(item));
     const groups = [];
     const ignored = [];
-    let hiddenGroups = 0, hiddenItems = 0, ignoredItems = 0;
+    let hiddenGroups = 0, hiddenItems = 0, ignoredItems = 0, hiddenUnseen = 0;
     for (const group of all.groups) {
       if (!settings.everything && group.place !== 'Chest' && group.place !== 'Boss') {
         hiddenGroups++;
+        if (group.place === 'Unknown') hiddenUnseen++;
         hiddenItems += group.items.length;
         continue;
       }
@@ -136,7 +137,8 @@
         trashNeed: trashNeeds.filter((t) => upper(t.player) === key).length };
     }).sort((a, b) => b.need - a.need || b.items - a.items || byName(a.player, b.player));
     return { id: all.id, reference: all.reference, start: all.start, end: all.end, settings, groups, players: rows, ignored,
-      hiddenGroups, hiddenItems, ignoredItems, masterLooters: all.masterLooters, trashNeeds };
+      hiddenGroups, hiddenItems, ignoredItems, masterLooters: all.masterLooters, trashNeeds,
+      hiddenUnseen };
   }
 
   // LootLedger.Holders for this raid alone.

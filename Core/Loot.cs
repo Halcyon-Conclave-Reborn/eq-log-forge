@@ -79,11 +79,12 @@ public sealed record LootTrashNeed(string Id, DateTime Time, string Item, int Co
 
 // What the Loot view shows for one raid with the reader's settings. Ignored lists the shown items that match the
 // ignore list, which only happens when everything is shown. TrashNeeds lists every need win on trash, even hidden or
-// ignored ones.
+// ignored ones. HiddenGroups counts every hidden chest-less group: trash corpses and, HiddenUnseen of them, loot whose
+// source no log saw.
 public sealed record LootView(string Id, string Reference, DateTime Start, DateTime End, LootSettings Settings,
     IReadOnlyList<LootGroup> Groups, IReadOnlyList<LootPlayer> Players, IReadOnlyList<string> Ignored,
     int HiddenGroups, int HiddenItems, int IgnoredItems, IReadOnlyList<LootMasterLooter> MasterLooters,
-    IReadOnlyList<LootTrashNeed> TrashNeeds);
+    IReadOnlyList<LootTrashNeed> TrashNeeds, int HiddenUnseen);
 
 public sealed record LootHolder(string Item, string Player, int Count, LootMethod Method, DateTime Time, string Source,
     string Raid, string AwardId)
@@ -406,12 +407,13 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
         var ignores = settings.Ignores();
         List<LootGroup> shown = [];
         List<string> ignored = [];
-        int hiddenGroups = 0, hiddenItems = 0, ignoredItems = 0;
+        int hiddenGroups = 0, hiddenItems = 0, ignoredItems = 0, hiddenUnseen = 0;
         foreach (var group in Groups)
         {
             if (!settings.Everything && !group.Wanted)
             {
                 hiddenGroups++;
+                if (group.Place == LootPlace.Unknown) hiddenUnseen++;
                 hiddenItems += group.Items.Count;
                 continue;
             }
@@ -449,7 +451,7 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
             })
             .OrderByDescending(p => p.Need).ThenByDescending(p => p.Items).ThenBy(p => p.Player, Names).ToArray();
         return new(Id, Reference, Start, End, settings, shown, players, ignored, hiddenGroups, hiddenItems, ignoredItems,
-            MasterLooters, trashNeeds);
+            MasterLooters, trashNeeds, hiddenUnseen);
     }
 
     // Who has an item, across several raids. The query matches part of a name, or a whole name with * wildcards.

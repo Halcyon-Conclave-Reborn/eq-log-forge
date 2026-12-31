@@ -97,6 +97,8 @@ public sealed class LootTests
         // Trash is hidden, yet its need wins are listed and counted, and an ignored item is still flagged.
         var view = ledger.View(new(1, ["spider*"]));
         Assert.AreEqual(1, view.Groups.Count);
+        // Eve's need win was never seen looted, so its group is hidden but isn't counted as a trash corpse.
+        Assert.AreEqual((3, 1, 4), (view.HiddenGroups, view.HiddenUnseen, view.HiddenItems));
         CollectionAssert.AreEqual(new[]
         {
             new LootTrashNeed(tail.Id, tail.Time, "Rat Tail", 1, "Cal", "A rat's corpse"),

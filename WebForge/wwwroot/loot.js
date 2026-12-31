@@ -238,9 +238,20 @@
             el('td', { class: trashy && i === 1 && n ? 'num trash-need' : 'num' }, n ? count(n) : el('span', { class: 'muted' }, '0'))))))))];
   }
 
+  // "2 trash corpses and 1 with its source not seen": loot no log saw looted isn't known to be trash.
+  function hiddenGroups(view, the = '') {
+    const unseen = view.hiddenUnseen ?? 0, corpses = view.hiddenGroups - unseen;
+    const parts = [];
+    if (corpses) parts.push(`${the}${plural(corpses, 'trash corpse')}`);
+    const its = unseen === 1 ? 'its' : 'their';
+    if (unseen) parts.push(corpses ? `${count(unseen)} with ${its} source not seen`
+      : `${the}${plural(unseen, 'group')} of loot with ${its} source not seen`);
+    return parts.join(' and ');
+  }
+
   function note(view) {
     const parts = [];
-    if (view.hiddenGroups) parts.push(`${plural(view.hiddenGroups, 'trash corpse')} (${plural(view.hiddenItems, 'item')}) hidden`);
+    if (view.hiddenGroups) parts.push(`${hiddenGroups(view)} (${plural(view.hiddenItems, 'item')}) hidden`);
     if (view.ignoredItems) parts.push(view.settings.everything
       ? `${plural(view.ignoredItems, 'ignored item')} shown dimmed` : `${plural(view.ignoredItems, 'ignored item')} hidden`);
     const masters = [...new Set(view.masterLooters.filter((m) => m.delegated).map((m) => m.player))];
@@ -340,7 +351,7 @@
       note(view),
       trashNeeds(view),
       empty ? el('p', { class: 'notice' }, view.hiddenGroups
-        ? `No chest loot in this raid. Tick "Show everything" to see the ${plural(view.hiddenGroups, 'trash corpse')}.`
+        ? `No chest loot in this raid. Tick "Show everything" to see ${hiddenGroups(view, 'the ')}.`
         : view.ignoredItems ? 'Every chest item in this raid is on the ignored list.'
           : 'No loot in this raid: no log recorded rolls, hand-outs or looted items. Clips made by the web clipper, or by '
             + 'EQLogClipper before it kept loot, leave loot out; merge the full logs or fresh clips to see it.') : null,
