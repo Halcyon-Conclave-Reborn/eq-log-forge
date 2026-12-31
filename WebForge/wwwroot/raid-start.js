@@ -320,18 +320,23 @@
     }
   };
 
+  // The card (#start) shows while it has something to show: these steps, or a clip handed over (style.css).
   let mounted = false;
   function begin() {
-    if (mounted) return;
-    mounted = true;
-    send.mount($('send-view'), { destination: toNewRaid, title: 'Start the raid page', about: 'raid' });
+    if (!mounted) {
+      mounted = true;
+      send.mount($('send-view'), { destination: toNewRaid, title: 'Start the raid page', about: 'raid' });
+    }
     $('send-view').hidden = false;
-    $('start-begin').hidden = true;
   }
 
   $('start-open').addEventListener('click', () => {
     begin();
-    $('send-view').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('start').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  // Folds the steps away again, as they are: the button above opens them again.
+  $('start-close').addEventListener('click', () => {
+    $('send-view').hidden = true;
   });
   // Logs dragged onto the page start it too; send.js takes the drop.
   document.addEventListener('dragenter', (event) => {
@@ -402,7 +407,10 @@
     });
   }
 
+  // raids.html#start opens the card: with the clip handed over, if there is one, else with the steps.
   offer().then(() => {
-    if (location.hash === '#start') $('start').scrollIntoView({ block: 'start' });
+    if (location.hash !== '#start') return;
+    if ($('start-handoff').hidden) begin();
+    $('start').scrollIntoView({ block: 'start' });
   });
 })();
