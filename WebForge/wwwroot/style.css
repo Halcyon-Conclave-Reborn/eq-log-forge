@@ -1477,6 +1477,89 @@ details.card#create { padding: 14px 22px; }
   .raids-intro { flex: none; }
 }
 
+/* raid layout */
+/* raid.html reads like a report (raid.js): a slim header with the raid's actions, the report right under it, and the
+   Logs card and the raid's settings in the Logs tab once there is a report. */
+.raid-head { align-items: center; gap: 10px 18px; padding-top: 24px; padding-bottom: 4px; }
+.raid-head .logo { width: 44px; height: 44px; }
+.raid-head-text { flex: 1 1 auto; min-width: 0; }
+.hero.raid-head h1 { font-size: 1.55rem; line-height: 1.25; overflow-wrap: anywhere; }
+.hero.raid-head p.raid-head-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 3px 0 0; font-size: 0.92rem; }
+.raid-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.raid-actions button, .raid-actions a.button { padding: 6px 14px; font-size: 0.9rem; }
+button.raid-state {
+  padding: 1px 10px; border-radius: 999px; font-size: 0.8rem; line-height: 1.6; color: #8fe0b8;
+  background: rgba(126, 226, 168, 0.08); border-color: rgba(126, 226, 168, 0.35);
+}
+button.raid-state.busy { color: var(--gold-2); background: rgba(232, 184, 90, 0.08); border-color: rgba(232, 184, 90, 0.5); animation: raid-busy 1.6s ease-in-out infinite; }
+button.raid-state.failed { color: #ffd6d6; background: rgba(240, 128, 128, 0.1); border-color: var(--red); }
+@keyframes raid-busy { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { button.raid-state.busy { animation: none; } }
+@media (min-width: 761px) {
+  body.has-report .raid-head, body.has-report main > #handoff, body.has-report main > #raid-error {
+    --wide: min(1400px, calc(100vw - 56px));
+    width: var(--wide); max-width: none; margin-left: calc(50% - var(--wide) / 2);
+  }
+  body.has-report .raid-head { padding-left: 4px; padding-right: 4px; }
+}
+@media (max-width: 760px) {
+  .raid-head { flex-wrap: wrap; padding-top: 18px; }
+  .raid-actions { flex-basis: 100%; justify-content: flex-start; }
+}
+/* The page's first report is on its way: the Logs card waits for it in its tab instead of flashing up first. */
+body.report-coming main > #uploads, body.report-coming main > #editor { display: none; }
+main > #handoff { margin: 14px 0 0; }
+.report-panel > #uploads + #editor, .report-panel > #editor + #step-result { margin-top: 18px; }
+/* Files dragged over the page go to Add my log, wherever they're dropped. */
+body.dragging::after {
+  content: "Drop your log files to add them to this raid"; position: fixed; inset: 12px; z-index: 50; display: grid;
+  place-items: center; border: 2px dashed var(--teal); border-radius: var(--radius); background: rgba(15, 20, 29, 0.78);
+  color: var(--text); font-size: 1.3rem; font-weight: 600; pointer-events: none;
+}
+
+/* the fight bar: the pick in a line, as Warcraft Logs names its fight, and the tree only when asked for */
+.report-top .seg-head { gap: 4px 12px; }
+.report-top .seg-head h3 { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.seg-picked { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; color: var(--text); font-size: 1rem; }
+.seg-picked b { font-weight: 600; color: var(--gold-2); overflow-wrap: anywhere; }
+.seg-picked .seg-num { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.seg-picked-detail { color: var(--muted); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.seg.tree-closed .seg-hint { display: none; }
+
+/* Encounters in the report: a compact list of the bosses to pick from */
+.report .card.encounters { padding: 14px 18px 16px; }
+.report .enc-stats { margin: 10px 0 2px; gap: 6px; }
+.report .enc-stat { min-width: 0; padding: 4px 12px; }
+.report .enc-stat .value { font-size: 1.1rem; }
+.report .enc-groups { margin-top: 10px; gap: 10px; }
+.report .enc-group-head { padding: 8px 14px 7px; }
+.report button.enc-row { padding: 7px 14px; }
+.report .enc-row .mark { width: 22px; height: 22px; }
+
+/* the Summary's graph: the raid's damage done, damage taken and healing (graphs.js) */
+.gr-sums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 10px; }
+button.gr-sum {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 2px; padding: 9px 14px 10px;
+  text-align: left; border-radius: 10px; background: #101824; box-shadow: inset 0 3px 0 var(--c);
+}
+button.gr-sum.dealt { --c: #e8b85a; }
+button.gr-sum.taken { --c: #f08080; }
+button.gr-sum.healing { --c: #7fd1c7; }
+.gr-sum-name { color: var(--muted); font-size: 0.74rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }
+.gr-sum-amount { grid-column: 1 / -1; color: var(--c); font-size: 1.45rem; font-weight: 650; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.gr-sum-rate { grid-column: 1 / -1; color: var(--muted); font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+button.gr-sum[aria-pressed="false"] { box-shadow: none; opacity: 0.55; }
+button.gr-sum[aria-pressed="false"] .gr-sum-amount { color: var(--muted); }
+.gr-sums ~ .gr-bar { margin-bottom: 8px; }
+.gr-sums ~ .gr-bar .gr-zoom { order: -1; margin: 0; }
+.gr-sums ~ .gr-bar .gr-smooth { margin-left: auto; }
+.gr-line.sum { stroke-width: 1.8; }
+@media (max-width: 560px) {
+  .gr-sums { gap: 6px; }
+  button.gr-sum { padding: 7px 9px 8px; }
+  .gr-sum-amount { font-size: 1.15rem; }
+}
+
 /* overheal and active time: the Healing and Damage Done meters' Overheal, Overheal % and Active % columns (meters.js),
    and the breakdown's Overheal columns (breakdown.js). A dotted figure leaves out heals whose overheal is unknown. */
 .meter-table td.overheal, .meter-table td.overhealShare, .bd-table td.overheal, .bd-table td.overheal-share { color: #a9c8c3; }
