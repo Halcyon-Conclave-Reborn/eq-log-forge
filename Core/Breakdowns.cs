@@ -156,7 +156,7 @@ public static class Breakdowns
 
     // Whether an event came before a death: by the lines of a log that saw both, else by the merged order (the logs'
     // clocks can stamp the same moment a second apart).
-    private static bool Before(UnionEvent item, UnionEvent death, bool passed)
+    internal static bool Before(UnionEvent item, UnionEvent death, bool passed)
     {
         foreach (var w in item.Witnesses)
         {
@@ -183,7 +183,7 @@ public static class Breakdowns
         return (Melee, Capital(verb.EndsWith(" on", StringComparison.Ordinal) ? verb[..^3] : verb));
     }
 
-    private static int HealKind(Observation e) => Field(e.Signature, 3) == "HOT" ? HealOverTime : Heal;
+    internal static int HealKind(Observation e) => Field(e.Signature, 3) == "HOT" ? HealOverTime : Heal;
 
     // The spell as the log spelled it: the signature has it in capitals, the text in its place before the closing period
     // ("... by Spell."), before the caster ("... from Spell by Caster.") or, for a damage shield, after the owner.
@@ -214,7 +214,7 @@ public static class Breakdowns
         text.EndsWith(')') && text.LastIndexOf(" (", StringComparison.Ordinal) is > 0 and var at ? text[..at] : text;
 
     // Names and spells never hold '|', so the signature's fields split cleanly; the spell is the last.
-    private static string Field(string signature, int index)
+    internal static string Field(string signature, int index)
     {
         var start = 0;
         for (var i = 0; i < index; i++) start = signature.IndexOf('|', start) + 1;
@@ -222,7 +222,7 @@ public static class Breakdowns
         return signature[start..end];
     }
 
-    private static string Capital(string text) =>
+    internal static string Capital(string text) =>
         text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     // Each pet's leader, by most of its "My leader is" lines; only a player leads a pet (RaidSide).
@@ -264,7 +264,7 @@ public static class Breakdowns
     private static string Stamp(DateTime time) => time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
 
     // The fight's strings, each once: actors in the raid's spelling, then abilities and spells as the log spelled them.
-    private sealed class Table(Dictionary<string, string> spelling)
+    internal sealed class Table(Dictionary<string, string> spelling)
     {
         private readonly Dictionary<string, int> indexes = new(StringComparer.Ordinal);
         private readonly List<string> strings = [];

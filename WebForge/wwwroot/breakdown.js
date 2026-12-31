@@ -400,7 +400,17 @@
         const blow = d.blow;
         return el('li', { class: `bd-death${open ? ' open' : ''}`, 'data-death': key },
           el('button', { type: 'button', class: 'bd-death-head', 'aria-expanded': open ? 'true' : 'false',
-            onclick: () => { if (open) state.open.delete(key); else state.open.add(key); redraw(); } },
+            onclick: () => {
+              const toggle = () => { if (open) state.open.delete(key); else state.open.add(key); redraw(); };
+              // The Deaths tab tells it fully (deaths.js); a raid page built before that tab keeps this recap.
+              const deaths = window.ForgeViews.deaths;
+              if (open || !deaths) return toggle();
+              deaths.has(d.fight.number, d.index).then((yes) => {
+                if (!yes) return toggle();
+                close();
+                deaths.reveal(d.fight.number, d.index);
+              }, toggle);
+            } },
           el('span', { class: 'when' }, clock(d.at)),
           el('span', { class: 'what' }, d.killer ? `Killed by ${shown(d.killer)}` : 'Died'),
           el('span', { class: 'blow' }, blow ? `Killing blow: ${names[blow[2]] ? `${names[blow[2]]}'s ` : ''}` +

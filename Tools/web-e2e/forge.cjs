@@ -17,8 +17,9 @@
 // fight's detail in Fights (breakdown.cjs; breakdown-*.png). Each view is read in its tab of the report, every tab must
 // open, the Damage Done, Healing and Damage Taken tables must match the Summary, and Back/Forward must step through the
 // tabs and open rows (tabs.cjs; tab-*.png, meter-*.png). Choosing a boss must also pick its fights in the fight picker.
-// The Events tab's rows must be the downloaded master log's lines fight by fight, and its filters and clicks must work
-// (events.cjs; events-1280.png, events-1920.png).
+// The Deaths tab's timelines must match the downloaded master log (deaths.cjs; deaths.png, deaths-detail.png). The Events
+// tab's rows must be the downloaded master log's lines fight by fight, and its filters and clicks must work (events.cjs;
+// events-1280.png, events-1920.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -29,6 +30,7 @@ const { checkSegments } = require('./segments.cjs');
 const { checkEvents } = require('./events.cjs');
 const { checkTabs } = require('./tabs.cjs');
 const { showView } = require('./views.cjs');
+const { checkDeaths } = require('./deaths.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -373,6 +375,11 @@ function native(c, start, end, folder) {
     r.identical = web.equals(expected.bytes);
     r.bytes = web.length;
     if (!r.identical || !r.sameName) problems.push(`${c.name}: web master log differs from the command-line Forge`);
+
+    // The Deaths tab, every death against the master log (deaths.cjs; deaths.png, deaths-detail.png).
+    const deaths = await checkDeaths(page, folder, web);
+    r.deaths = deaths.r;
+    problems.push(...deaths.problems.map((p) => `${c.name}: deaths: ${p}`));
 
     const events = await checkEvents(page, folder, web);
     r.events = events.r;

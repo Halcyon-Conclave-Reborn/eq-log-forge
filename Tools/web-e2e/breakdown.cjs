@@ -5,7 +5,7 @@
 //   the deaths must be the same;
 // - over each whole fight, the ability rows must add up to every actor's row in the Fights view's detail of that fight;
 // - clicking a Summary row must open the breakdown for that actor with the row's amount as its total, clicking a death
-//   must open its recap, and an owner's breakdown must list their pets apart.
+//   must open the Deaths tab at it (its recap when it has no timeline), and an owner's breakdown must list their pets apart.
 // Screenshots: breakdown-dealt.png, breakdown-healing.png, breakdown-taken.png, breakdown-pets.png, breakdown-death.png and
 // breakdown-mob.png (the second mob picked alone).
 const path = require('path');
@@ -143,12 +143,32 @@ async function checkClicks(page, folder) {
     await page.locator('dialog.bd-dialog').screenshot({ path: path.join(folder, 'breakdown-pets.png') });
     await close(page);
   }
-  // A death: its recap opens.
+  // A death: the Deaths tab opens at it (deaths.js), or its recap when there's no timeline for it.
   await showView(page, 'summary');
   const death = page.locator('.seg-panel[data-metric="deaths"] tbody tr').first();
   if (await death.count()) {
     const actor = await death.getAttribute('data-actor');
+    const timeline = await page.evaluate(async (actor) => {
+      const { call } = window.ForgeViews.segments.breakdown();
+      for (const p of window.ForgeViews.segments.picks() ?? []) {
+        const fight = await call('deaths', { number: p.fight });
+        const d = fight?.deaths[p.index];
+        if (d && fight.names[d.who].toLowerCase() === actor.toLowerCase()) return { has: d.ours, key: `${p.fight}/${p.index}` };
+      }
+      return null;
+    }, actor);
     await death.locator('button.bd-link').click();
+    if (timeline?.has) {
+      const open = page.locator(`#deaths-view .dt-detail[data-death="${timeline.key}"]`);
+      if (!await open.waitFor({ timeout: 60000 }).then(() => true, () => false)) problems.push(`everything: ${actor}'s death didn't open the Deaths tab at it`);
+      else {
+        const head = await open.locator('h3').textContent();
+        r.death = { opened: 'deaths', head };
+        if (!head.toLowerCase().startsWith(`${actor.toLowerCase()} died`)) problems.push(`everything: ${actor}'s death opened "${head}"`);
+        if (await page.locator('dialog.bd-dialog[open]').count()) problems.push(`everything: ${actor}'s death left a breakdown open`);
+      }
+      return { r, problems };
+    }
     const open = page.locator('dialog.bd-dialog[open] .bd-death.open');
     if (!await open.waitFor({ timeout: 60000 }).then(() => true, () => false)) problems.push(`everything: ${actor}'s death didn't open its recap`);
     else {

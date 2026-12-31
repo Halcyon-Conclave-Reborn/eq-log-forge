@@ -469,6 +469,8 @@
       `${t.all ? 'All' : `${count(t.fights.length)} of`} ${plural(model.fights.length, 'fight')} · ${duration(t.seconds)}`;
     drawReport();
     if (announce) tell(range);
+    // The Deaths tab (deaths.js) lists the pick's deaths, the first pick included.
+    document.dispatchEvent(new CustomEvent('forge:segments-pick'));
   }
 
   // The pick's sums. A fight counts whole when all its mobs are picked, else from each picked mob's first damage to its
@@ -626,7 +628,7 @@
             el('th', { scope: 'col' }, 'Time'), el('th', { scope: 'col' }, 'Name'), el('th', { scope: 'col' }, 'Killed by'),
             el('th', { scope: 'col' }, 'Fight'))),
           el('tbody', {}, deaths.slice(0, limit).map((d) => el('tr', { 'data-actor': name(d.dead), class: 'bd-open',
-            onclick: () => drill(d.dead, 'deaths', { fight: d.fight.number, index: d.index }) },
+            onclick: () => open(d) },
             el('td', { class: 'when' }, time(stamp(d.at))),
             el('td', { class: 'who', title: name(d.dead) }, el('button', { type: 'button', class: 'bd-link' }, name(d.dead))),
             el('td', { class: 'killer', title: d.killer >= 0 ? name(d.killer) : null }, d.killer >= 0 ? name(d.killer) : '—'),
@@ -703,6 +705,16 @@
     fights: latest.fights.map((f) => ({ number: f.number, mobs: f.leaves.every((leaf) => picked[leaf]) ? null
       : f.leaves.flatMap((leaf, m) => picked[leaf] ? [m] : []) })) };
   const drill = (actor, tab, death) => window.ForgeViews.breakdown?.open({ ...breakdown(), actor: seg.actors[actor], tab, death });
+  // A death opens the Deaths tab at it (deaths.js); a raid page built before that tab still opens the breakdowns' recap.
+  const open = (d) => {
+    const deaths = window.ForgeViews.deaths;
+    const recap = () => drill(d.dead, 'deaths', { fight: d.fight.number, index: d.index });
+    if (!deaths) return recap();
+    deaths.has(d.fight.number, d.index).then((yes) => yes ? deaths.reveal(d.fight.number, d.index) : recap(), recap);
+  };
+  // The pick's deaths, every one (mobs too), for the Deaths tab: its fight's number, label and start, and its index there.
+  const picks = () => latest && latest.deaths.map((d) => ({ fight: d.fight.number, index: d.index, label: d.fight.label,
+    start: d.fight.start }));
 
   // Damage by who hit whom over the pick ({ source, target, amount }, by name), and the mobs' names (meters.js).
   function pairs() {
@@ -727,7 +739,7 @@
   const stats = () => latest ? { deaths: latest.deaths.filter((d) => !model.mobs.has(d.dead)).length, seconds: latest.seconds } : null;
 
   window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { segments: {
-    show, clear, current, whole, breakdown, data: () => seg, get, set, ready: () => ready, stats, pairs, mobs: mobNames,
+    show, clear, current, whole, breakdown, picks, data: () => seg, get, set, ready: () => ready, stats, pairs, mobs: mobNames,
     // expand(true/false) opens or folds the fight tree; expand() after the picker pins or unpins (tabs.js) folds it.
     expand: (on) => expand(on === undefined ? false : on)
   } });

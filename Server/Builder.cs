@@ -22,6 +22,9 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     public bool Breakdown { get; init; }
     // And every fight's events-N.json, the Events tab's lines: not for raids built before it, nor when they failed.
     public bool Events { get; init; }
+    // And every fight's deaths-N.json, the Deaths tab's timelines: not for raids built before it (their Summary still
+    // opens the breakdowns' recap), nor when the segments or the timelines failed.
+    public bool Deaths { get; init; }
 }
 
 public static class Builder
@@ -42,6 +45,8 @@ public static class Builder
     public static string Breakdown(int number) => $"breakdown-{number}.json";
     // A fight's lines for the Events tab (RaidEventList), numbered like fight-N.json.
     public static string Events(int number) => $"events-{number}.json";
+    // A fight's death timelines (DeathTimelines), numbered like fight-N.json.
+    public static string Deaths(int number) => $"deaths-{number}.json";
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -137,9 +142,27 @@ public static class Builder
             foreach (var file in Directory.EnumerateFiles(output, "events-*.json")) File.Delete(file);
             skipped?.Invoke("events-N.json", e);
         }
+        var deaths = false;
+        if (segments is not null)
+        {
+            try
+            {
+                foreach (var fight in DeathTimelines.Build(view, segments, SpellBook.Game))
+                {
+                    token.ThrowIfCancellationRequested();
+                    Write(Deaths(fight.Number), JsonSerializer.Serialize(fight, DeathJson.Default.DeathFight));
+                }
+                deaths = true;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                foreach (var file in Directory.EnumerateFiles(output, "deaths-*.json")) File.Delete(file);
+                skipped?.Invoke("deaths-N.json", e);
+            }
+        }
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
-            encounters.Fought, RaidRoster.Of(raid)) { Segments = segments is not null, Breakdown = breakdowns, Events = events };
+            encounters.Fought, RaidRoster.Of(raid)) { Segments = segments is not null, Breakdown = breakdowns, Events = events, Deaths = deaths };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
     }
