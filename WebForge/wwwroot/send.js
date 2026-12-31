@@ -194,12 +194,16 @@
           <li>A raid event resetting (such as “As Miragul loses interest in you, the scene before you fades.”)</li>
           <li>Loot: rolls and who won them, items looted or handed out, <code>/random</code> results, and the chest and
             boss kill announcements</li>
+          <li>The game's own messages about abilities (“Bob activates Shield Topple.”), interrupted spells, being knocked
+            unconscious and taunts</li>
+          <li>What mobs say, shout and emote, when the speaker is surely a mob: a name no player can have, or a mob the game
+            itself marks as one, whose name your log never shows as a player. If in doubt, it is left out</li>
           <li>Pets answering <code>/pet leader</code> (“Fennix says, 'My leader is Orlen.'”), so the parser knows whose
             pet it is</li>
           <li>Only from 10 minutes before the raid to 5 minutes after, plus the last zone you entered</li>
         </ul>
         <ul class="never">
-          <li>Tells, says and shouts (apart from that exact pet sentence)</li>
+          <li>Tells, and players' says and shouts (apart from that exact pet sentence)</li>
           <li>Emotes typed with <code>/em</code></li>
           <li>Guild, group, raid and chat channel messages</li>
           <li>OOC and auction</li>

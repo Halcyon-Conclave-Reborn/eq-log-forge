@@ -33,6 +33,14 @@ public class EqParserTests
     [DataRow("A Brass Key was given to you.", "A Brass Key was given to Aria.")]
     [DataRow("You grabbed a Brass Key from an ornate chest .", "Aria grabbed a Brass Key from an ornate chest .")]
     [DataRow("You have been delegated Raid Master Looter.", "Aria has been delegated Raid Master Looter.")]
+    [DataRow("You activate Shield Topple Rk. III.", "Aria activates Shield Topple Rk. III.")]
+    [DataRow("Your Fire Bolt Rk. II spell is interrupted.", "Aria's Fire Bolt Rk. II spell is interrupted.")]
+    [DataRow("Your Qirik's Recourse spell is interrupted.", "Aria's Qirik's Recourse spell is interrupted.")]
+    [DataRow("Your Bazu Roar combat ability is interrupted.", "Aria's Bazu Roar combat ability is interrupted.")]
+    [DataRow("You have been knocked unconscious!", "Aria has been knocked unconscious!")]
+    [DataRow("You are conscious again!", "Aria is conscious again!")]
+    [DataRow("You have failed to taunt a giant.", "Aria failed to taunt a giant.")]
+    [DataRow("A giant is focused on attacking you due to an improved taunt.", "A giant is focused on attacking Aria due to an improved taunt.")]
     public void ObserversAgreeAndExportDoesNotDependOnReader(string local, string remote)
     {
         var first = EqParser.Parse(default, 1, "Aria", local);
@@ -42,6 +50,26 @@ public class EqParserTests
         Assert.AreEqual(first.Signature, second.Signature);
         Assert.AreEqual(first.Signature, EqParser.Parse(default, 3, "Donna", first.Text)?.Signature);
         Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(first.Text.ToLowerInvariant(), @"\b(?:you|your|yourself)\b"));
+    }
+
+    [TestMethod]
+    public void GameMessagesNameWhoAndWhat()
+    {
+        var fall = EqParser.Parse(default, 1, "Aria", "A giant falls unconscious.")!;
+        Assert.AreEqual((EventKind.Unconscious, "", "A giant", 1L), (fall.Kind, fall.Actor, fall.Target, fall.Amount));
+        Assert.AreEqual(fall.Signature, EqParser.Parse(default, 2, "Cal", "A giant has been knocked unconscious!")?.Signature);
+
+        var interrupt = EqParser.Parse(default, 1, "Aria", "A servant of Fear's Blast of Venom spell is interrupted.")!;
+        Assert.AreEqual((EventKind.Interrupt, "A servant of Fear", "Blast of Venom"), (interrupt.Kind, interrupt.Actor, interrupt.Spell));
+        Assert.AreNotEqual(interrupt.Signature,
+            EqParser.Parse(default, 1, "Aria", "A servant of Fear's Blast of Venom combat ability is interrupted.")!.Signature);
+
+        var taunt = EqParser.Parse(default, 1, "Aria", "Bob failed to taunt a giant.")!;
+        Assert.AreEqual((EventKind.Taunt, "Bob", "a giant", 0L), (taunt.Kind, taunt.Actor, taunt.Target, taunt.Amount));
+        var ability = EqParser.Parse(default, 1, "Aria", "A goblin defender activates Shield Bash.")!;
+        Assert.AreEqual((EventKind.Ability, "A goblin defender", "Shield Bash"), (ability.Kind, ability.Actor, ability.Spell));
+        // A mob's speech needs to know who else is in the log, so it never parses on its own.
+        Assert.IsNull(EqParser.Parse(default, 1, "Aria", "A giant says, 'You will not evade me, Bob!'"));
     }
 
     [TestMethod]
@@ -87,6 +115,10 @@ public class EqParserTests
     [DataRow("Bob says, 'A Sword was given to Al.'")]
     [DataRow("Bob rolled a 5 on Sword. secret")]
     [DataRow("--Al has looted a Sword.--")]
+    [DataRow("Bob tells the guild, 'Aria failed to taunt a giant.'")]
+    [DataRow("Bob says, 'Your Heal spell is interrupted.'")]
+    [DataRow("Bob activates his charm.")]
+    [DataRow("Failed to taunt my target, Master.")]
     [DataRow("Al won the need roll on 0 item(s): Sword with a roll of 5.")]
     public void UnknownOrPrivateLinesAreNotRetained(string action) =>
         Assert.IsNull(EqParser.Parse(default, 1, "Aria", action));

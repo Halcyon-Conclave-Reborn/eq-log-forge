@@ -75,21 +75,43 @@ public static partial class LogReader
     public static Capture Read(LogSource source, DateTime start, DateTime end, CancellationToken token)
     {
         var events = new List<Observation>();
+        var speakers = new MobSpeech(source.Character);
+        var said = new List<(DateTime Time, int Number, string Action)>();
         Observation? priorZone = null;
         DateTime? first = null, last = null;
         Scan(source, token, (time, number, action) =>
         {
             if (!first.HasValue || time < first) first = time;
             if (!last.HasValue || time > last) last = time;
+            if (time < start || time > end) speakers.SeeElsewhere(time, number, action);
             if (time > end) return;
             if (time < start && (time < priorZone?.Time ||
                 !(action.StartsWith("You have entered ", StringComparison.OrdinalIgnoreCase) ||
                   action.Equals("LOADING, PLEASE WAIT...", StringComparison.OrdinalIgnoreCase)))) return;
-            if (EqParser.Parse(time, number, source.Character, action.ToString()) is not { } e) return;
+            var text = action.ToString();
+            var e = EqParser.Parse(time, number, source.Character, text);
+            if (time >= start)
+            {
+                speakers.See(text, e);
+                if (e is null && MobSpeech.MaybeSpeech(text)) said.Add((time, number, text));
+            }
+            if (e is null) return;
             if (time >= start) events.Add(e);
             else if (e.Kind is EventKind.Zone or EventKind.Loading) priorZone = e;
         });
         SpellTable.Game.AttributeCasters(events);
+        // Mob speech is decided once the whole window is known, then put back in line order.
+        speakers.Finish();
+        var speech = said.Select(s => EqParser.Parse(s.Time, s.Number, source.Character, s.Action, speakers))
+            .OfType<Observation>().ToList();
+        if (speech.Count > 0)
+        {
+            var merged = new List<Observation>(events.Count + speech.Count);
+            int i = 0, j = 0;
+            while (i < events.Count || j < speech.Count)
+                merged.Add(j == speech.Count || i < events.Count && events[i].Line < speech[j].Line ? events[i++] : speech[j++]);
+            events = merged;
+        }
         return new Capture(source, events) { PriorZone = priorZone, FirstStamp = first, LastStamp = last };
     }
 

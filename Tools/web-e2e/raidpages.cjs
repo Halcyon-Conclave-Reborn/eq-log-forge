@@ -171,15 +171,23 @@ function uploads(c, folder) {
   return sent;
 }
 
-// Lines a clip must never hold: tells, says, group/guild/raid/channel chat, auctions, out-of-character.
+// Lines a clip must never hold: tells, says, group/guild/raid/channel chat, auctions, out-of-character. The only says and
+// shouts allowed are those of the case's "mobSpeakers", a fixed list checked by hand, so the check doesn't trust the
+// rule it checks.
 const CHAT = / (tells you|tell you|says?|shouts?|auctions?|tells (the )?(group|guild|raid)|tells \w+:\d+|says out of character)[,:]? '/;
+const SAID = /^\[[^\]]+\] (.+?) (?:says|shouts), '/;
 
-function chatIn(zip, folder) {
+function chatIn(zip, folder, speakers = []) {
   fs.rmSync(folder, { recursive: true, force: true });
   execFileSync('pwsh', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${folder}'`]);
+  const mobs = new Set(speakers);
   const found = [];
   for (const name of fs.readdirSync(folder)) {
-    for (const line of fs.readFileSync(path.join(folder, name), 'utf8').split('\n')) if (CHAT.test(line)) found.push(line.slice(0, 27));
+    for (const line of fs.readFileSync(path.join(folder, name), 'utf8').split('\n')) {
+      if (!CHAT.test(line)) continue;
+      const said = SAID.exec(line);
+      if (!said || !mobs.has(said[1])) found.push(line.slice(0, 27));
+    }
   }
   return found;
 }
@@ -315,7 +323,7 @@ function native(reference, start, end, clips, folder) {
 
     // The server's re-filtered clips: no chat, and the same merge as the command-line Forge.
     const clean = helper('fetch', CONNECTION, id, path.join(clipRoot, String(index)), ...ready.map((u) => u.id));
-    r.chat = Object.fromEntries(clean.map((zip) => [path.basename(zip), chatIn(zip, path.join(folder, 'unzipped', path.basename(zip))).length]));
+    r.chat = Object.fromEntries(clean.map((zip) => [path.basename(zip), chatIn(zip, path.join(folder, 'unzipped', path.basename(zip)), c.mobSpeakers).length]));
     for (const [zip, n] of Object.entries(r.chat)) if (n) problem(`${zip} still holds ${n} chat lines`);
     let master = null;
     if (manifest.exportable) {
