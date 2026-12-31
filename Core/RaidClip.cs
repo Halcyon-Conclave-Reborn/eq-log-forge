@@ -76,7 +76,7 @@ public static class RaidClip
     }
 
     // Lines from `from` through `to`, after the last zone entered before them. Combat counts between start and end.
-    // Mob speech (MobSpeech) is decided once every line in that span has been seen, so kept lines wait until then.
+    // Mob speech (MobSpeech) is decided once every line of the file has been seen, so kept lines wait until then.
     private static ClipPart Copy(LogSource source, DateTime start, DateTime end, DateTime from, DateTime to, string entry,
         CancellationToken token, ClipBudget? budget = null)
     {
@@ -88,6 +88,7 @@ public static class RaidClip
         string? zone = null, loading = null;
         LogReader.ScanLines(source, token, (time, number, line, action) =>
         {
+            if (time < from || time > to) speakers.SeeElsewhere(time, number, action);
             if (time < from)
             {
                 if (action.StartsWith("You have entered ", StringComparison.Ordinal) &&

@@ -57,8 +57,10 @@ public sealed class MobSpeechTests
         Line(17, "Sorna quivers as a bolt of energy surges through them."),
         Line(18, ":~ Sorna secret emote."),
         Line(19, "Vorak has been slain by Brakk!"),
-        // A name on the NPC list speaks without fighting; one that is also a raider's never does.
+        // A boss on the NPC list fights the raid and speaks; a listed name that never fights, or is also a raider's, never does.
+        Line(20, "Innoruuk hits Sorna for 100 points of damage."),
         Line(20, Kept[3]),
+        Line(20, "Mortimer says, 'secret mortimer'"),
         Line(21, "Lodizal has joined the raid."),
         Line(22, "Lodizal says, 'secret lodizal'"));
 
@@ -89,6 +91,38 @@ public sealed class MobSpeechTests
             "Innoruuk says, 'secret five'"));
     }
 
+    [TestMethod]
+    public void APlayerAnywhereInTheLogIsNoMob()
+    {
+        // Raven is on the NPC list, but the file shows a raider by that name hours before the window or after it.
+        var log = Log("Aria",
+            Start.AddHours(-3).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + "Raven has joined the raid.",
+            Start.AddHours(-2).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + "Luna tells the raid,  'inc'",
+            Line(0, "You have joined the raid."),
+            Line(1, "Sorna has joined the raid."),
+            Line(2, "Raven says, 'secret raven'"),
+            Line(3, "Raven shouts, 'secret omw, brb dog'"),
+            // Charmed, both fight the raid and speak.
+            Line(4, "Raven hits Sorna for 300 points of damage."),
+            Line(5, "You hit Raven for 100 points of damage."),
+            Line(6, "Raven says, 'secret charmed'"),
+            Line(7, "Luna hits YOU for 300 points of damage."),
+            Line(8, "Luna says, 'secret luna'"),
+            Line(9, "Jinx hits Sorna for 300 points of damage."),
+            Line(10, "Jinx says, 'secret jinx'"),
+            Line(11, "Innoruuk hits Sorna for 300 points of damage."),
+            Line(12, "Innoruuk says, 'Die.'"),
+            Start.AddHours(2).ToString("[ddd MMM dd HH:mm:ss yyyy] ", CultureInfo.InvariantCulture) + "[115 Cleric] Jinx (Halfling) <Guild>");
+        var speech = LogReader.Read(log, Start, Start.AddMinutes(1), default).Events.Where(e => e.Kind == EventKind.Speech);
+        CollectionAssert.AreEqual(new[] { "Innoruuk says, 'Die.'" }, speech.Select(e => e.Text).ToList());
+
+        var clip = RaidClip.Write(log, Start, Start.AddMinutes(1), folder);
+        using var zip = ZipFile.OpenRead(clip.Path);
+        using var reader = new StreamReader(zip.Entries.Single().Open());
+        var text = reader.ReadToEnd();
+        Assert.IsFalse(text.Contains("secret", StringComparison.Ordinal), text);
+        StringAssert.Contains(text, "Innoruuk says, 'Die.'");
+    }
     [TestMethod]
     public void OnlyMobsSpeakAndRaidersNeverDo()
     {

@@ -194,8 +194,8 @@
             boss kill announcements</li>
           <li>The game's own messages about abilities (“Bob activates Shield Topple.”), interrupted spells, being knocked
             unconscious and taunts</li>
-          <li>What mobs say, shout and emote, when the speaker is surely a mob: a name no player can have, or a known
-            NPC's name that your log never shows as a player. If in doubt, it is left out</li>
+          <li>What mobs say, shout and emote, when the speaker is surely a mob: a name no player can have, or a mob that
+            fights the raid and whose name your log never shows as a player. If in doubt, it is left out</li>
           <li>Pets answering <code>/pet leader</code> (“Fennix says, 'My leader is Orlen.'”), so the parser knows whose
             pet it is</li>
           <li>Only from 10 minutes before the raid to 5 minutes after, plus the last zone you entered</li>

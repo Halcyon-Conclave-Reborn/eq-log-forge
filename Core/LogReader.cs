@@ -83,6 +83,7 @@ public static partial class LogReader
         {
             if (!first.HasValue || time < first) first = time;
             if (!last.HasValue || time > last) last = time;
+            if (time < start || time > end) speakers.SeeElsewhere(time, number, action);
             if (time > end) return;
             if (time < start && (time < priorZone?.Time ||
                 !(action.StartsWith("You have entered ", StringComparison.OrdinalIgnoreCase) ||

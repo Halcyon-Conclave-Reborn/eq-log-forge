@@ -5,12 +5,13 @@ namespace Forge;
 // Which speakers in one log's window are surely mobs, so their says, shouts and emotes can be kept as Speech. A player's
 // /say, /shout and /em look exactly like a mob's, and a charmed raider fights raiders like a mob, so a line is kept only
 // when its speaker is a name no player can have (several words, a backtick, an apostrophe or a digit), or a one-word name
-// with proof a player can't fake: it is on EQLogParser's NPC list (Data/npcs.txt), the window targets it as an NPC,
-// announces it "defeated by a group of hardy adventurers", or shows it rending, mauling, goring or stinging a raider.
-// Even then any sign of a player drops it. Players are the owner and anyone the window shows as one: in the raid or
-// group, targeted as a player, in a loot line, named as a pet's leader or owner, in player-only chat, or healed by a
-// player. Feed every line of the window to See, call Finish, then pass this to EqParser.Parse for the lines it found
-// nothing in. Tells are never kept, and a speaker naming a player is never kept.
+// the window proves is a mob: it targets it as an NPC, announces it "defeated by a group of hardy adventurers" or shows
+// it rending, mauling, goring or stinging a raider, or the name is on EQLogParser's NPC list (Data/npcs.txt, which also
+// holds names players use) and it fights raiders in the window. Even then any sign of a player by that name anywhere in
+// the log drops it: in the raid or group, targeted as a player, in /who, in a loot line, named as a pet's leader or
+// owner, in player-only chat, or healed by a player. Feed every line of the window to See and every other line of the
+// file to SeeElsewhere, call Finish, then pass this to EqParser.Parse for the lines it found nothing in. Tells are never
+// kept, and a speaker naming a player is never kept.
 public sealed partial class MobSpeech
 {
     private const int MaxEmoteSpeakers = 2;
@@ -40,10 +41,10 @@ public sealed partial class MobSpeech
     public void See(string action, Observation? parsed)
     {
         if (finished) throw new InvalidOperationException("Finish was already called.");
+        Players(action, parsed);
         if (parsed is null)
         {
-            if (PlayerChat().Match(action) is { Success: true } chat) players.Add(chat.Groups["name"].Value);
-            else if (MaybeEmote(action)) emoteLines.Add(action);
+            if (MaybeEmote(action) && !PlayerChat().IsMatch(action)) emoteLines.Add(action);
             return;
         }
         switch (parsed.Kind)
@@ -53,23 +54,55 @@ public sealed partial class MobSpeech
                 Pair(opponents, parsed.Target, parsed.Actor);
                 if (parsed.Kind != EventKind.Death && IsMonsterAttack(parsed.Signature)) Pair(monsterAttacks, parsed.Actor, parsed.Target);
                 break;
+            case EventKind.Identity when parsed.Actor.Length == 0 && parsed.Signature.Contains("|NPC|", StringComparison.Ordinal):
+                npcs.Add(parsed.Target);
+                break;
+            case EventKind.Loot when parsed.Loot is { Action: LootAction.Defeated } defeated:
+                npcs.Add(defeated.Source);
+                break;
+        }
+    }
+
+    // A line of the file outside the window: only a sign of a player counts there. Most lines are let through unparsed.
+    public void SeeElsewhere(DateTime time, int line, ReadOnlySpan<char> action)
+    {
+        if (finished) throw new InvalidOperationException("Finish was already called.");
+        if (!MaybePlayer(action)) return;
+        var text = action.ToString();
+        Players(text, EqParser.Parse(time, line, character, text));
+    }
+
+    private static bool MaybePlayer(ReadOnlySpan<char> action) =>
+        action.Contains(" tell", StringComparison.Ordinal) || action.Contains(" told you", StringComparison.Ordinal) ||
+        action.Contains(" out of character", StringComparison.Ordinal) || action.Contains(" auctions", StringComparison.Ordinal) ||
+        action.Contains(" healed ", StringComparison.OrdinalIgnoreCase) || action.Contains(" raid.", StringComparison.OrdinalIgnoreCase) ||
+        action.Contains(" group.", StringComparison.OrdinalIgnoreCase) || action.Contains("Targeted (", StringComparison.Ordinal) ||
+        action.Contains("'My leader is ", StringComparison.OrdinalIgnoreCase) || action.Contains("`s ", StringComparison.Ordinal) ||
+        action.Contains("] ", StringComparison.Ordinal) || EqParser.MaybeLoot(action);
+
+    // Signs of a player: player-only chat, /who, raid and group notices, "Targeted (Player): Bob", "Fido says, 'My leader
+    // is Bob.'", loot lines, pet owners and heals (closed over in Finish).
+    private void Players(string action, Observation? parsed)
+    {
+        if (parsed is null)
+        {
+            if (PlayerChat().Match(action) is { Success: true } chat) players.Add(chat.Groups["name"].Value);
+            else if (Who().Match(action) is { Success: true } who) players.Add(who.Groups["name"].Value);
+            else if (action.Contains("`s ", StringComparison.Ordinal))
+                foreach (Match owner in OwnedPet().Matches(action)) players.Add(owner.Groups["owner"].Value);
+            return;
+        }
+        switch (parsed.Kind)
+        {
             case EventKind.Heal when parsed.Actor.Length > 0 && parsed.Target.Length > 0:
                 Pair(healed, parsed.Actor, parsed.Target);
                 break;
-            // "Targeted (Player): Bob", "Fido says, 'My leader is Bob.'" and raid and group notices.
             case EventKind.Identity when parsed.Signature.Contains("|PLAYER|", StringComparison.Ordinal) ||
                 parsed.Signature.Contains("|PET LEADER|", StringComparison.Ordinal):
                 players.Add(parsed.Target);
                 break;
-            case EventKind.Identity when parsed.Signature.Contains("|NPC|", StringComparison.Ordinal):
-                if (parsed.Actor.Length == 0) npcs.Add(parsed.Target);
-                break;
-            case EventKind.Identity when parsed.Actor.Length > 0:
+            case EventKind.Identity when parsed.Actor.Length > 0 && !parsed.Signature.Contains("|NPC|", StringComparison.Ordinal):
                 players.Add(parsed.Actor);
-                break;
-            case EventKind.Loot when parsed.Loot is { Action: LootAction.Defeated } defeated:
-                npcs.Add(defeated.Source);
-                if (defeated.Player.Length > 0) players.Add(defeated.Player);
                 break;
             case EventKind.Loot when parsed.Loot is { Player.Length: > 0 } loot:
                 players.Add(loot.Player);
@@ -89,10 +122,9 @@ public sealed partial class MobSpeech
                 foreach (var target in targets)
                     if (players.Add(target)) queue.Enqueue(target);
         foreach (var (name, others) in opponents)
-            if (!OneWord().IsMatch(name) && !IsRaider(name) && others.Any(IsRaider)) mobs.Add(name);
+            if (!IsRaider(name) && others.Any(IsRaider) && (!OneWord().IsMatch(name) || Npcs.Value.Contains(name))) mobs.Add(name);
         foreach (var name in npcs.Concat(monsterAttacks.Where(a => a.Value.Any(IsRaider)).Select(a => a.Key)))
             if (OneWord().IsMatch(name) && !IsRaider(name)) mobs.Add(name);
-
         // Words that follow a raider, a name the window doesn't know as a mob, or more than two mobs are a spell's message
         // landing on whoever it hits, not an emote. Two allows a pair of bosses sharing their lines.
         var subjects = new Dictionary<string, HashSet<string>?>(StringComparer.OrdinalIgnoreCase);
@@ -110,9 +142,8 @@ public sealed partial class MobSpeech
             if (subjects[rest] is not null) emotes[line] = subject;
     }
 
-    // A one-word name only with the game's own word for it and no sign of a player; a longer one if it fought a raider.
-    public bool IsMob(string name) => !finished ? throw new InvalidOperationException("Call Finish first.") :
-        mobs.Contains(name) || OneWord().IsMatch(name) && Npcs.Value.Contains(name) && !IsRaider(name);
+    // A one-word name only with proof from the window and no sign of a player; a longer one if it fought a raider.
+    public bool IsMob(string name) => finished ? mobs.Contains(name) : throw new InvalidOperationException("Call Finish first.");
 
     // A line worth holding until Finish: a say or shout, or a sentence that may be an emote.
     public static bool MaybeSpeech(string action) => Said().IsMatch(action) || MaybeEmote(action);
@@ -203,6 +234,14 @@ public sealed partial class MobSpeech
     [GeneratedRegex(@"\A(?<name>[a-z]{1,24}) (?:tells (?:the (?:guild|raid|group|party|fellowship)|you|[a-z0-9 ]{1,40}:[0-9]{1,3})|told you|" +
         "says out of character|shouts out of character|auctions)[ ,]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PlayerChat();
+
+    // A /who line: "[115 Cleric] Bob (Dark Elf) <Guild>", "[ANONYMOUS] Bob", " AFK [115 Cleric] Bob".
+    [GeneratedRegex(@"\A(?:(?:AFK|LFG|<LFG>|\*GM\*) +)*\[(?:ANONYMOUS|[0-9]{1,3} [a-z ()]{1,40})\] +(?<name>[a-z]{1,24})\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Who();
+
+    [GeneratedRegex(@"\b(?<owner>[a-z]{1,24})`s (?:warder|ward|familiar|pet)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OwnedPet();
 
     [GeneratedRegex(@"\A(?<actor>[a-z][a-z0-9 '`-]{0,63}?) (?<verb>says|shouts),? (?<quote>['""])(?<text>[^\r\n]{0,400}?)\k<quote>\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
