@@ -3,8 +3,11 @@
 // killer. A death opens onto what happened to them in its last 10, 20, 30 or 60 seconds, a second at a time with the
 // newest at the bottom: hits taken and avoided, heals and who cast them, their own casts and abilities, spells landing on
 // them, interrupts, taunts, being knocked out, mob speech and other raiders dying, with running totals of damage taken
-// and healing received. EQ logs don't record hit points, so it's what the logs saw and nothing more. Every fight's
-// timelines come from the engine once (Core/DeathTimelines.cs through Bridge.Deaths.cs, or a shared raid's deaths-N.json).
+// and healing received. EQ logs don't record hit points, so it's what the logs saw and nothing more. Rows marked "own log"
+// are spells landing on them that only their own log had a message for, and spells wearing off them (only the target's
+// log says so): they're never in the master log, so they're here only when the raider who died sent their log, and other
+// raiders' deaths show none. Every fight's timelines come from the engine once (Core/DeathTimelines.cs through
+// Bridge.Deaths.cs, or a shared raid's deaths-N.json).
 // A spell or ability name says what it does on hover when the spell catalog knows it (window.ForgeSpells, spells.js).
 //
 //   ForgeViews.deaths.show(call) / clear()
@@ -14,12 +17,15 @@
   'use strict';
 
   // Row types and their fields (DeathTimelines): [seconds before, type, actor, other, ability, amount, detail].
-  const HIT = 0, HEAL = 1, AVOIDED = 2, CAST = 3, ABILITY = 4, EFFECT = 5, INTERRUPT = 6, TAUNT = 7, KO = 8, SPEECH = 9, DIED = 10;
+  const HIT = 0, HEAL = 1, AVOIDED = 2, CAST = 3, ABILITY = 4, EFFECT = 5, INTERRUPT = 6, TAUNT = 7, KO = 8, SPEECH = 9, DIED = 10,
+    OWN = 11;
   const KINDS = ['Melee', 'Spell', 'DoT', 'Damage shield', 'Other'];
   const HEALS = ['Heal', 'Heal over time'];
   // DeathTimelines.Outcomes, as what happened to the attack.
   const OUTCOMES = ['missed', 'parried', 'riposted', 'blocked', 'dodged', 'absorbed', 'invulnerable'];
+  // DeathTimelines.Unknown, Buff, Debuff; Line (3): the log named no spell and the row holds its line as written.
   const SPELLS = ['', 'buff', 'debuff'];
+  const BUFF = 1, LINE = 3;
   const WINDOWS = [10, 20, 30, 60];
   const FIRST = [0, 1, 3, 5, 10];
   const LIST_ROWS = 50;
@@ -72,6 +78,9 @@
     node.addEventListener('mouseenter', hover);
     return node;
   }
+
+  // A landing's spell names several when they share its message ("Sour Brew / Sour Mist"): each says what it does.
+  const spells = (label) => label.split(' / ').map((name, i) => [i ? ' / ' : '', spell(name)]);
 
   // ---------- State ----------
 
@@ -311,11 +320,13 @@
       a.heals++;
       healers.set(h, a);
     }
-    const defensives = new Map();
+    // Only what the SpellBook calls beneficial (DeathTimelines.Buff): it can't tell a defensive from a buff or a heal they
+    // cast on someone else, so the summary says what it knows.
+    const helped = new Map();
     for (const r of rows) {
-      const mine = r[2] === death.who && (r[1] === CAST || r[1] === ABILITY);
-      const buff = r[1] === EFFECT && r[5] === 1 && r[6] === 1;
-      if ((mine || buff) && r[4] >= 0) defensives.set(names[r[4]], (defensives.get(names[r[4]]) ?? 0) + 1);
+      if (r[2] === death.who && (r[1] === CAST || r[1] === ABILITY) && r[6] === BUFF && r[4] >= 0) {
+        helped.set(names[r[4]], (helped.get(names[r[4]]) ?? 0) + 1);
+      }
     }
     const others = rows.filter((r) => r[1] === DIED).length;
     const blow = death.blow >= 0 && death.rows[death.blow][0] <= seconds ? death.rows[death.blow] : null;
@@ -330,7 +341,7 @@
         el('span', { class: 'dt-healed' }, `${count(healed)} healed`)),
       line('Healers', healers.size ? [...healers].sort((a, b) => b[1].amount - a[1].amount).slice(0, 5).map(([h, a], i) =>
         [i ? ', ' : '', `${h} ${count(a.amount)}`, el('span', { class: 'muted' }, ` (${plural(a.heals, 'heal')})`)]) : none),
-      line('Defensives', defensives.size ? [...defensives].map(([s, n], i) => [i ? ', ' : '', spell(s), n > 1 ? ` ×${n}` : '']) : none),
+      line('Beneficial spells used', helped.size ? [...helped].map(([s, n], i) => [i ? ', ' : '', spell(s), n > 1 ? ` ×${n}` : '']) : none),
       others ? line('Others died', `${plural(others, 'raider')} in the window`) : null);
 
     // A second at a time, newest at the bottom.
@@ -355,17 +366,21 @@
           detail ? [' ', badge(SPELLS[detail], `s${detail}`)] : ''];
         case ABILITY: return [who === d.who ? 'Used ' : `${who} used `, el('b', {}, what ? spell(what) : 'an ability'),
           detail ? [' ', badge(SPELLS[detail], `s${detail}`)] : ''];
-        case EFFECT: return [el('b', {}, what ? spell(what) : 'An effect'), amount ? ' landed' : ' wore off', who ? ` (from ${who})` : '',
-          detail ? [' ', badge(SPELLS[detail], `s${detail}`)] : ''];
+        case EFFECT:
+        case OWN: return [detail === LINE ? el('i', {}, what ?? 'An effect') :
+          [el('b', {}, what ? spells(what) : 'An effect'), amount ? ' landed' : ' wore off'], who ? ` (from ${who})` : '',
+          detail && detail !== LINE ? [' ', badge(SPELLS[detail], `s${detail}`)] : '',
+          type === OWN ? [' ', el('span', { class: 'bd-kind own', title: `Only ${d.who}'s own log shows this, so it's here ` +
+            'only when they sent their log.' }, 'own log')] : ''];
         case INTERRUPT: return [el('b', {}, what ? spell(what) : 'A spell'), ' was interrupted'];
         case TAUNT: return [amount ? 'Taunted ' : 'Failed to taunt ', name(other) ?? 'a mob'];
         case KO: return [amount ? 'Knocked unconscious' : 'Came to'];
-        case SPEECH: return [`${who ?? 'Someone'} says, `, el('q', {}, what ?? '')];
+        case SPEECH: return [el('q', {}, what ?? `${who ?? 'Someone'} said something`)];
         case DIED: return [el('b', {}, name(other) ?? 'Someone'), ' died', who ? ` (killed by ${who})` : ''];
         default: return ['?'];
       }
     };
-    const kind = ['hit', 'heal', 'avoided', 'cast', 'ability', 'effect', 'interrupt', 'taunt', 'ko', 'speech', 'died'];
+    const kind = ['hit', 'heal', 'avoided', 'cast', 'ability', 'effect', 'interrupt', 'taunt', 'ko', 'speech', 'died', 'effect own'];
     const body = groups.flatMap((g) => g.rows.map((r, i) => {
       if (r[1] === HIT) runTaken += r[5];
       if (r[1] === HEAL) runHealed += r[5];
