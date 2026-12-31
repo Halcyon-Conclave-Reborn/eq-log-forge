@@ -133,29 +133,6 @@ public sealed class BreakdownTests
     }
 
     [TestMethod]
-    public void ActiveTimeJoinsWhatLandedAtMostFiveSecondsApartForEachMobAndHealer()
-    {
-        var fight = Breakdowns.Build(Build(
-            Line(10, "Aria", "You slash a gnoll for 100 points of damage."),
-            Line(10, "Aria", "You slash a gnoll for 120 points of damage."),
-            Line(12, "Aria", "Corvin healed Aria for 70 hit points."),
-            Line(13, "Aria", "You slash a gnoll for 100 points of damage."),
-            Line(18, "Aria", "A gnoll has taken 120 damage from your Plague."),
-            Line(18, "Aria", "Corvin healed Aria over time for 50 (90) hit points by Elixir."),
-            Line(24, "Aria", "A gnoll has taken 120 damage from your Plague."),
-            Line(30, "Aria", "A gnoll has taken 120 damage from your Plague."),
-            Line(31, "Aria", "You slash a rat for 5 points of damage.")))[0];
-        // Seconds after the fight's start (10), both ends counted: 10 to 18 is one stretch, 24 and 30 are 6 seconds apart.
-        var gnoll = fight.ActiveDamage!.Where(r => fight.Names[r[1]] == "Aria").MinBy(r => r[2])!;
-        CollectionAssert.AreEqual(new[] { 0, 8, 14, 14, 20, 20 }, gnoll[2..]);
-        // Another mob has its own row, joined with the others' in the browser.
-        Assert.AreEqual(2, fight.ActiveDamage!.Count(r => fight.Names[r[1]] == "Aria"));
-        CollectionAssert.AreEqual(new[] { 2, 2, 8, 8 }, fight.ActiveHealing!.Single(r => fight.Names[r[0]] == "Corvin")[1..]);
-        // Raid pages built before these were kept lack the fields, which is how the browser tells them apart.
-        StringAssert.Contains(System.Text.Json.JsonSerializer.Serialize(fight, ViewJson.Default.BreakdownFight), "\"activeHealing\":[[");
-    }
-
-    [TestMethod]
     public void ADeathsRecapIsItsLastTenSecondsUpToTheDeathAndTheSlayersLastHit()
     {
         var fights = Breakdowns.Build(Night());

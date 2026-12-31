@@ -1,22 +1,20 @@
-// Overheal and Active % (WebForge/wwwroot/meters.js and breakdown.js), run by forge.cjs on the merge page and by
-// raidpages.cjs on a shared raid's page:
-// - Damage Done has an Active % column, Healing Overheal, Overheal % and Active %; every row's figures must be what the
-//   breakdowns add up to (ForgeViews.breakdown.sums), Active % within 0-100% and above 0 for anyone with an amount;
-// - with everything picked and with the busiest fight alone, every healer's overheal, heals with a bracketed number and
-//   active seconds must be what the master log gives: "for A (B) hit points" is B - A overhealed, and the active seconds
-//   are those with a heal of theirs, and the time between two at most 5 seconds apart, within the pick;
+// Overheal (WebForge/wwwroot/meters.js and breakdown.js), run by forge.cjs on the merge page and by raidpages.cjs on a
+// shared raid's page:
+// - Healing has Overheal and Overheal % columns (and Damage Done none of its own); every row's figures must be what the
+//   breakdowns add up to (ForgeViews.breakdown.sums);
+// - with everything picked and with the busiest fight alone, every healer's overheal and heals with a bracketed number
+//   must be what the master log gives: "for A (B) hit points" is B - A overhealed;
 // - the top healer's breakdown has Overheal and Overheal % columns, its spells adding up to the meter's overheal.
-// checkOldOverheal (raid pages): a raid page whose breakdown-N.json lack overheal and active time (built before they were
-// kept) shows "—" in those columns with a note saying why, and its breakdowns say there's no overheal; one built before
+// checkOldOverheal (raid pages): a raid page whose breakdown-N.json healing rows lack overheal (built before it was kept)
+// shows "—" in those columns with a note saying why, and its breakdowns say there's no overheal; one built before
 // breakdowns shows "—" too.
-// Screenshots: overheal-healing.png, overheal-breakdown.png, active-damage.png, overheal-old.png.
+// Screenshots: overheal-healing.png, overheal-breakdown.png, overheal-old.png.
 //   const { r, problems } = await checkOverheal(page, folder, masterLogBuffer)
 //   const { r, problems } = await checkOldOverheal(browser, `${base}raid.html#${id}`, storedBase, folder)
 const path = require('path');
 const { showView } = require('./views.cjs');
 const { masterLines } = require('./events.cjs');
 
-const GAP = 5;   // Breakdowns.ActiveGap
 const epoch = (stamp) => Date.parse(`${stamp.replace(' ', 'T')}Z`) / 1000;
 const count = (n) => Math.round(n).toLocaleString('en-US');
 const percent = (part, whole) => whole > 0 ? `${(part / whole * 100).toFixed(1)}%` : '—';
@@ -40,7 +38,7 @@ async function meter(page, key) {
   }), key);
 }
 
-// Every healer's overheal, heals with a bracketed number and active seconds in the ranges, from the master log's lines.
+// Every healer's overheal and heals with a bracketed number in the ranges, from the master log's lines.
 // The master log writes a tick over time logged with a negative amount ("for -32503 (5328)", whose overheal is unknown)
 // without its minus; in the game's logs every other bracketed number is more than the amount, so one that isn't is such
 // a tick. "The gods have healed Ann for 500 points of damage." is the gods' heal, with no bracketed number.
@@ -54,26 +52,12 @@ function fromLog(lines, ranges) {
     const t = epoch(m[1]);
     if (!spans.some(([a, b]) => t >= a && t <= b)) continue;
     let h = healers.get(m[2].toLowerCase());
-    if (!h) healers.set(m[2].toLowerCase(), h = { overheal: 0, known: 0, heals: 0, seconds: new Set() });
+    if (!h) healers.set(m[2].toLowerCase(), h = { overheal: 0, known: 0, heals: 0 });
     h.heals++;
-    h.seconds.add(t);
     if (m[4] && Number(m[4]) > Number(m[3])) {
       h.known++;
       h.overheal += Math.max(0, Number(m[4]) - Number(m[3]));
     }
-  }
-  for (const h of healers.values()) {
-    const joined = [];
-    for (const t of [...h.seconds].sort((a, b) => a - b)) {
-      const last = joined[joined.length - 1];
-      if (last && t - last[1] <= GAP) last[1] = t;
-      else joined.push([t, t]);
-    }
-    h.active = 0;
-    for (const [a, b] of joined) {
-      for (const [x, y] of spans) if (Math.min(b, y) >= Math.max(a, x)) h.active += Math.min(b, y) - Math.max(a, x) + 1;
-    }
-    delete h.seconds;
   }
   return healers;
 }
@@ -82,19 +66,19 @@ function fromLog(lines, ranges) {
 const sums = (page) => page.evaluate(async () => {
   const segments = window.ForgeViews.segments;
   const now = segments.current();
-  const got = await window.ForgeViews.breakdown.sums({ ...segments.breakdown(), ranges: now.ranges });
+  const got = await window.ForgeViews.breakdown.sums(segments.breakdown());
   return { ...got, ranges: now.ranges, seconds: now.seconds, pick: segments.get() };
 });
 
-// One pick's Healing and Damage Done rows against the breakdowns' sums and the master log.
+// One pick's Healing rows against the breakdowns' sums and the master log; Damage Done has no columns of its own.
 async function checkPick(page, lines, problems, label) {
   const want = await sums(page);
   const out = { pick: want.pick, seconds: want.seconds, healers: 0, overheal: 0, known: 0 };
-  if (!want.kept) problems.push(`${label}: the breakdowns say overheal and active time weren't kept`);
+  if (!want.kept) problems.push(`${label}: the breakdowns say overheal wasn't kept`);
   const log = lines ? fromLog(lines, want.ranges) : null;
   const healing = await meter(page, 'healing');
   const damage = await meter(page, 'damageDone');
-  for (const [key, m, cols] of [['healing', healing, ['overheal', 'overhealShare', 'active']], ['damageDone', damage, ['active']]]) {
+  for (const [key, m, cols] of [['healing', healing, ['overheal', 'overhealShare']], ['damageDone', damage, []]]) {
     if (m.empty ? m.rows.length : JSON.stringify(m.columns) !== JSON.stringify(cols)) {
       problems.push(`${label}: ${key} has the columns ${JSON.stringify(m.columns)}${m.empty ? ' and says none in the pick' : ''}`);
     }
@@ -103,8 +87,8 @@ async function checkPick(page, lines, problems, label) {
   }
   for (const row of healing.rows) {
     const a = want.actors[row.name.toLowerCase()];
-    const { overheal, overhealShare, active } = row.cells;
-    if (!a || !overheal || !active) {
+    const { overheal, overhealShare } = row.cells;
+    if (!a || !overheal || !overhealShare) {
       problems.push(`${label}: Healing's ${row.name} has ${JSON.stringify(row.cells)}, the breakdowns ${JSON.stringify(a ?? null)}`);
       continue;
     }
@@ -119,28 +103,15 @@ async function checkPick(page, lines, problems, label) {
       problems.push(`${label}: Healing's ${row.name} shows ${overheal.text} / ${overhealShare.text}, not ${text.join(' / ')}`);
     }
     if (overheal.partial !== (a.known > 0 && a.known < a.heals)) problems.push(`${label}: ${row.name}'s overheal is marked partial: ${overheal.partial}`);
-    const busy = Math.min(want.seconds, a.active.healing);
-    if (Number(active.active) !== busy || active.text !== percent(busy, want.seconds) || !(busy > 0)) {
-      problems.push(`${label}: Healing's ${row.name} is ${active.text} (${active.active}s) active, the breakdowns ${busy}s of ${want.seconds}s`);
-    }
     if (log) {
-      const h = log.get(row.name.toLowerCase()) ?? { overheal: 0, known: 0, heals: 0, active: 0 };
-      if (h.overheal !== a.overheal || h.known !== a.known || h.heals !== a.heals || h.active !== busy) {
-        problems.push(`${label}: Healing's ${row.name}: ${a.overheal} overheal in ${a.known} of ${a.heals} heals, ${busy}s active; ` +
-          `the master log ${h.overheal} in ${h.known} of ${h.heals}, ${h.active}s`);
+      const h = log.get(row.name.toLowerCase()) ?? { overheal: 0, known: 0, heals: 0 };
+      if (h.overheal !== a.overheal || h.known !== a.known || h.heals !== a.heals) {
+        problems.push(`${label}: Healing's ${row.name}: ${a.overheal} overheal in ${a.known} of ${a.heals} heals; ` +
+          `the master log ${h.overheal} in ${h.known} of ${h.heals}`);
       }
     }
   }
-  for (const row of damage.rows) {
-    const a = want.actors[row.name.toLowerCase()];
-    const active = row.cells.active;
-    const busy = Math.min(want.seconds, a?.active.dealt ?? 0);
-    if (!active || Number(active.active) !== busy || active.text !== percent(busy, want.seconds) || !(busy > 0)) {
-      problems.push(`${label}: Damage Done's ${row.name} is ${active?.text} (${active?.active}s) active, the breakdowns ${busy}s of ${want.seconds}s`);
-    }
-  }
-  out.activeHealing = Object.fromEntries(healing.rows.slice(0, 3).map((row) => [row.name, row.cells.active?.text]));
-  out.activeDamage = Object.fromEntries(damage.rows.slice(0, 3).map((row) => [row.name, row.cells.active?.text]));
+  if (damage.rows.some((row) => Object.keys(row.cells).length)) problems.push(`${label}: Damage Done has late cells`);
   return out;
 }
 
@@ -198,13 +169,11 @@ async function checkOverheal(page, folder, master) {
     }
     await page.locator('#healing-view tr.meter-row.open button.meter-name').click().catch(() => {});
   }
-  await meter(page, 'damageDone');
-  await page.locator('#damageDone-view').screenshot({ path: path.join(folder, 'active-damage.png') });
   await showView(page, 'summary');
   return { r, problems };
 }
 
-// A raid page built before overheal and active time were kept (its breakdown-N.json without them), and one built before
+// A raid page built before overheal was kept (its breakdown-N.json healing rows without it), and one built before
 // breakdowns (its manifest without "breakdown").
 async function checkOldOverheal(browser, url, stored, folder) {
   const problems = [];
@@ -214,23 +183,24 @@ async function checkOldOverheal(browser, url, stored, folder) {
   await page.route((u) => u.href.startsWith(`${stored}breakdown-`), async (route) => {
     const response = await route.fetch();
     const json = await response.json();
-    delete json.activeDamage;
-    delete json.activeHealing;
     json.healing = json.healing.map((row) => row.slice(0, 7));
     await route.fulfill({ response, json });
   });
   await page.goto(url);
   await page.waitForFunction(() => window.ForgeViews?.segments?.ready?.() === true, null, { timeout: 120000 }).catch(() => {});
-  for (const key of ['healing', 'damageDone']) {
-    const m = await meter(page, key);
-    const cells = m.rows.flatMap((row) => Object.values(row.cells));
-    r[key] = { rows: m.rows.length, cells: cells.length, old: m.old };
-    if (!m.rows.length) problems.push(`the old raid's ${key} lists nobody`);
-    if (cells.some((c) => c.text !== '—' || !/built before .*kept/.test(c.title))) {
-      problems.push(`the old raid's ${key} shows ${JSON.stringify(cells.find((c) => c.text !== '—' || !/built before/.test(c.title)))}`);
-    }
-    if (!/built before .*kept.*once the raid is merged again/.test(m.old ?? '')) problems.push(`the old raid's ${key} says ${m.old}`);
+  const healing = await meter(page, 'healing');
+  const old = healing.rows.flatMap((row) => Object.values(row.cells));
+  r.healing = { rows: healing.rows.length, cells: old.length, old: healing.old };
+  if (!healing.rows.length) problems.push('the old raid\'s healing lists nobody');
+  if (!old.length || old.some((c) => c.text !== '—' || !/built before overhealing was kept/.test(c.title))) {
+    problems.push(`the old raid's healing shows ${JSON.stringify(old.find((c) => c.text !== '—' || !/built before/.test(c.title)) ?? null)}`);
   }
+  if (!/^This raid page was built before overhealing was kept\. Overheal appears once the raid is merged again/.test(healing.old ?? '')) {
+    problems.push(`the old raid's healing says ${healing.old}`);
+  }
+  const damage = await meter(page, 'damageDone');
+  r.damageDone = { rows: damage.rows.length, old: damage.old };
+  if (damage.old) problems.push(`the old raid's damageDone says ${damage.old}`);
   await showView(page, 'healing');
   await page.locator('#healing-view').screenshot({ path: path.join(folder, 'overheal-old.png') });
   const top = page.locator('#healing-view tr.meter-row').first();
