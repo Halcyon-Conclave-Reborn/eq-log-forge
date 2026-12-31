@@ -501,8 +501,11 @@
         }
       }
       for (const row of fight.healing) add(healing, row[0], row, HEAL);
-      fight.deaths.forEach(([offset, dead, killer, mob], index) => {
-        if (mob < 0 || picked[fight.leaves[mob]]) deaths.push({ at: fight.from + offset * 1000, dead, killer, fight, index });
+      // ours: one of the raid's players or pets (the server's mark); a raid page built before it has everyone but the mobs.
+      fight.deaths.forEach(([offset, dead, killer, mob, ours], index) => {
+        if (mob < 0 || picked[fight.leaves[mob]]) {
+          deaths.push({ at: fight.from + offset * 1000, dead, killer, fight, index, ours: ours === undefined ? !model.mobs.has(dead) : ours === 1 });
+        }
       });
       if (on.length === fight.leaves.length) stretches.push({ from: fight.from, to: fight.to });
       else for (const i of on) stretches.push({ from: model.leaves[i].from, to: model.leaves[i].to });
@@ -569,7 +572,7 @@
   function summary(t) {
     const sums = Object.fromEntries(PANELS.map((p) => [p.key,
       [...t[p.key].values()].reduce((n, a) => n + (shown(a.actor) ? a.union : 0), 0)]));
-    const deaths = t.deaths.filter((d) => shown(d.dead));
+    const deaths = t.deaths.filter((d) => view.mobs || d.ours);
     const what = t.all ? `All ${plural(model.fights.length, 'fight')}` : `${count(t.fights.length)} of ${plural(model.fights.length, 'fight')}`;
     const stat = (key, label, value, sub, title) => el('div', { class: `seg-stat ${key}`, 'data-stat': key, title },
       el('div', { class: 'k' }, label), el('div', { class: 'v' }, value), el('div', { class: 's' }, sub));
@@ -735,8 +738,8 @@
     });
   }
   const mobNames = () => model ? new Set([...model.mobs].map((i) => seg.actors[i].toLowerCase())) : new Set();
-  // The tab shell's counts: the players' and pets' deaths in the pick.
-  const stats = () => latest ? { deaths: latest.deaths.filter((d) => !model.mobs.has(d.dead)).length, seconds: latest.seconds } : null;
+  // The tab shell's counts: the players' and pets' deaths in the pick, the ones the Deaths tab lists.
+  const stats = () => latest ? { deaths: latest.deaths.filter((d) => d.ours).length, seconds: latest.seconds } : null;
 
   window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { segments: {
     show, clear, current, whole, breakdown, picks, data: () => seg, get, set, ready: () => ready, stats, pairs, mobs: mobNames,

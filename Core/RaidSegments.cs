@@ -69,7 +69,7 @@ public static class RaidSegments
             built[i] = new(i + 1, Stamp(period.Start), Stamp(period.End), Seconds(period.Start, period.End), period.Target,
                 period.Events, attempt > 0 ? encounter : -1, attempt, fight.Raid, fight.Zone, fight.Players, fight.Died,
                 fight.Wipe ? true : null, fight.Kills.Count > 0 ? [.. fight.Kills.Select(k => k.Name)] : null,
-                bossKills.Length > 0 ? bossKills : null, mobs, healing.ToArray(), Deaths(items, mobs, actors, period));
+                bossKills.Length > 0 ? bossKills : null, mobs, healing.ToArray(), Deaths(items, mobs, actors, period, side.Ours));
         }
         // Each mob spelled as in Actors, which a later fight may have changed.
         foreach (var fight in built)
@@ -153,8 +153,9 @@ public static class RaidSegments
     }
 
     // The fight's deaths, each with the mob it goes with: the mob that died, else the mob that killed, else none (-1), so
-    // a death counts when its mob is picked, or any of the fight when it has none.
-    private static long[][] Deaths(UnionEvent[] items, SegmentMob[] mobs, Actors actors, Period period)
+    // a death counts when its mob is picked, or any of the fight when it has none. Ours marks the raid's players and pets,
+    // whose deaths have timelines (DeathTimelines), so a page can count them before loading those.
+    private static long[][] Deaths(UnionEvent[] items, SegmentMob[] mobs, Actors actors, Period period, Func<string, bool> ours)
     {
         int Mob(string name) => name.Length == 0 ? -1 : Array.FindIndex(mobs, m => m.Name != null && Names.Equals(m.Name, name));
         return [.. items.Where(i => i.Representative.Kind == EventKind.Death).Select(item =>
@@ -162,7 +163,7 @@ public static class RaidSegments
             var e = item.Representative;
             var mob = Mob(e.Target) is >= 0 and var dead ? dead : Mob(e.Actor);
             return new long[] { (long)(item.Time - period.Start).TotalSeconds, actors.Intern(e.Target),
-                e.Actor.Length > 0 ? actors.Intern(e.Actor) : -1, mob };
+                e.Actor.Length > 0 ? actors.Intern(e.Actor) : -1, mob, ours(e.Target) ? 1 : 0 };
         })];
     }
 
@@ -240,7 +241,8 @@ public sealed record SegmentAttempt(int[] Fights, string Outcome, string Label, 
 // trash. Players: how many players took part, Died: how many of them died; Wipe is true when the raid wiped
 // (RaidEncounters.WipeShare), Kills names the NPCs that died and Bosses the bosses among them (RaidEncounters.Read).
 // Healing rows: [healer, union, uncertain, lag, doubt, seen...], counted for the whole fight. Deaths: [seconds after
-// Start, who died, killer or -1, the index in Mobs it goes with or -1 for the whole fight], in order.
+// Start, who died, killer or -1, the index in Mobs it goes with or -1 for the whole fight, 1 when who died is one of the
+// raid's players or pets (RaidSide) else 0], in order.
 public sealed record SegmentFight(int Number, string Start, string End, int Seconds, string Target, int Events, int Encounter,
     int Attempt, string? Raid, string? Zone, int Players, int Died, bool? Wipe, string[]? Kills, string[]? Bosses,
     SegmentMob[] Mobs, long[][] Healing, long[][] Deaths);

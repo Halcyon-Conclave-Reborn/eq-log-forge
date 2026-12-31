@@ -97,12 +97,16 @@ public sealed class RaidSegmentsTests
         Assert.AreEqual((null, 0), (buffing.Mobs.Single().Name, buffing.Mobs.Single().Hits.Length));
         Assert.AreEqual(300, buffing.Healing.Single()[1]);
 
-        // A death goes with the mob that died, else the one that killed, else the whole fight.
-        string Death(long[] d) => $"{d[0]} {segments.Actors[d[1]]} by {(d[2] < 0 ? "-" : segments.Actors[d[2]])} mob {d[3]}";
-        CollectionAssert.AreEqual(new[] { "41 Fennix by a decaying skeleton mob 1", "50 Cael by - mob -1" }, trash.Deaths.Select(Death).ToArray());
+        // A death goes with the mob that died, else the one that killed, else the whole fight. The raid's players and pets
+        // are marked (Fennix is Aria's pet), not a mob or Cael, whom nobody fought or named in the raid, as in the Deaths
+        // tab's timelines, so the tab can be counted before they load.
+        string Death(long[] d) => $"{d[0]} {segments.Actors[d[1]]} by {(d[2] < 0 ? "-" : segments.Actors[d[2]])} mob {d[3]}{(d[4] == 1 ? " raid" : "")}";
+        CollectionAssert.AreEqual(new[] { "41 Fennix by a decaying skeleton mob 1 raid", "50 Cael by - mob -1" }, trash.Deaths.Select(Death).ToArray());
         CollectionAssert.AreEqual(new[] { "100 Lilth by Borin mob 0" }, kill.Deaths.Select(Death).ToArray());
-        CollectionAssert.AreEqual(new[] { "98 Corvin by Lilth mob 0", "99 Dorn by Lilth mob 0", "100 Borin by Lilth mob 0" },
+        CollectionAssert.AreEqual(new[] { "98 Corvin by Lilth mob 0 raid", "99 Dorn by Lilth mob 0 raid", "100 Borin by Lilth mob 0 raid" },
             wipe.Deaths.Select(Death).ToArray());
+        CollectionAssert.AreEqual(DeathTimelines.Build(Night(), segments, new SpellBook([])).SelectMany(f => f.Deaths).Select(d => d.Ours).ToArray(),
+            segments.Fights.SelectMany(f => f.Deaths).Select(d => d[4] == 1).ToArray());
     }
 
     [TestMethod]
