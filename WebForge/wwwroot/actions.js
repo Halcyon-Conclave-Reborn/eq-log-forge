@@ -146,8 +146,10 @@
     });
   });
 
-  // rows: [{ label, title, spell, on, onclick, bars: [{ from, to, tip, spell, cls }], ticks: [{ at, tip, spell, cls }] }], times in ms on the
-  // reference clock; anything outside the picked stretches is left out. Returns the chart, which redraws to its width.
+  // rows: [{ label, title, spell, cls, lane, indent, on, onclick, bars: [{ from, to, tip, spell, cls }], ticks: [{ at, tip, spell, cls }] }],
+  // times in ms on the reference clock; anything outside the picked stretches is left out. lane is a class for the whole
+  // lane (a group's heading, an empty lane), indent sets its label in under a heading. Returns the chart, which redraws
+  // to its width.
   function lanes({ rows, pieces, empty }) {
     const box = el('div', { class: 'ac-chart' });
     let width = 0;
@@ -185,11 +187,13 @@
       }
       rows.forEach((row, i) => {
         const y = TOP + i * LANE;
-        const g = el('g', { class: `ac-lane${row.on ? ' on' : ''}${row.onclick ? ' link' : ''}` });
+        const g = el('g', { class: `ac-lane${row.on ? ' on' : ''}${row.onclick ? ' link' : ''}${row.lane ? ` ${row.lane}` : ''}` });
         if (row.onclick) g.addEventListener('click', row.onclick);
         g.append(el('rect', { class: 'ac-row', x: 0, y, width: w, height: LANE }));
-        const text = row.label.length > 26 ? `${row.label.slice(0, 25)}…` : row.label;
-        g.append(el('text', { class: `ac-label${row.cls ? ` ${row.cls}` : ''}`, x: 8, y: y + 14, 'data-tip': row.title ?? row.label, 'data-spell': row.spell }, text));
+        const room = row.indent ? 24 : 26;
+        const text = row.label.length > room ? `${row.label.slice(0, room - 1)}…` : row.label;
+        g.append(el('text', { class: `ac-label${row.cls ? ` ${row.cls}` : ''}`, x: row.indent ? 22 : 8, y: y + 14, 'data-tip': row.title ?? row.label,
+          'data-spell': row.spell }, text));
         for (const b of row.bars ?? []) {
           for (const p of placed) {
             const from = Math.max(b.from, p.from), to = Math.min(b.to, p.to);
