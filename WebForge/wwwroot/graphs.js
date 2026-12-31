@@ -18,13 +18,20 @@
     { key: 'healing', tab: 'healing', name: 'Healing', rate: 'HPS' },
     { key: 'taken', tab: 'damageTaken', name: 'Damage Taken', rate: 'DTPS' }
   ];
+  // On the Summary tab (raid.html), as on Warcraft Logs: the raid's damage done, damage taken and healing together.
+  const SUMMARY = { key: 'summary', tab: 'summary', name: 'Damage and healing', rate: 'per second' };
+  const SUMS = [
+    { key: 'dealt', name: 'Damage Done', rate: 'DPS', color: '#e8b85a' },
+    { key: 'taken', name: 'Damage Taken', rate: 'DTPS', color: '#f08080' },
+    { key: 'healing', name: 'Healing', rate: 'HPS', color: '#7fd1c7' }
+  ];
   const SMOOTHING = [{ s: 0, label: 'Off' }, { s: 5, label: '5 s' }, { s: 10, label: '10 s' }, { s: 30, label: '30 s' }];
   const PALETTE = ['#62e8c2', '#87cefa', '#e69f00', '#cc79a7', '#f0e442', '#d55e00', '#56b4e9', '#b8f28c', '#f4a3c0', '#c3a6ff'];
   const DEATH = 0, KILL = 1, SPEECH = 2, WIPE = 3, RESET = 4;
   const FOLD = 16;            // pixels between two fights on the axis
   const TOP = 5;              // actors drawn until the reader picks their own
   const LIMIT = 25;           // table rows until Show all
-  const H = { labels: 20, lane: 22, plot: 260, axis: 22 };
+  const H = { labels: 20, lane: 22, plot: 260, summary: 200, axis: 22 };
   const LEFT = 56, RIGHT = 56;
 
   const pad = (n) => String(n).padStart(2, '0');
@@ -85,12 +92,20 @@
   let drag = null;
   const loaded = new WeakMap();   // the merge's key -> Map(fight number -> Promise of its graphs)
   const parts = {};
-  // open: the fold with the table, as the reader left it unzoomed; zoomOpen: the same while zoomed (opened by each zoom).
-  const view = { metric: 'dealt', smooth: 5, pets: false, total: true, mobs: false, chosen: {}, more: false, open: false, zoomOpen: true };
+  // open: the fold with the table, as the reader left it unzoomed; zoomOpen: the same while zoomed (opened by each zoom);
+  // off: the Summary's lines the reader switched off.
+  const view = { metric: 'dealt', smooth: 5, pets: false, total: true, mobs: false, chosen: {}, more: false, open: false, zoomOpen: true, off: {} };
 
-  // The measure of the tab the graph is in.
-  const docked = () => METRICS.find((m) => m.tab === root?.closest('[data-panel]')?.dataset.panel) ?? null;
+  // The measure of the tab the graph is in (SUMMARY on the Summary tab).
+  const docked = () => [...METRICS, SUMMARY].find((m) => m.tab === root?.closest('[data-panel]')?.dataset.panel) ?? null;
   const title = () => `${(docked() ?? METRICS.find((m) => m.key === view.metric)).name} per second`;
+  const hint = () => 'Each second over the fights you picked above. ' +
+    `${docked() === SUMMARY ? 'Hover for the numbers at that moment, click a total to hide or show its line' : 'Hover for who did the most at that moment'}; ` +
+    'drag over the graph to zoom in.';
+  function heading() {
+    if (parts.title) parts.title.textContent = title();
+    if (parts.hint) parts.hint.textContent = hint();
+  }
 
   function show(engineCall, result, options = {}) {
     clear();
@@ -99,9 +114,7 @@
     if (!root) return;
     const mine = token;
     root.hidden = false;
-    root.replaceChildren(el('div', { class: 'gr-head' }, parts.title = el('h2', {}, title()),
-      el('p', { class: 'hint' }, 'Each second over the fights you picked above. Hover for who did the most at that moment; ' +
-        'drag over the graph to zoom in.')),
+    root.replaceChildren(el('div', { class: 'gr-head' }, parts.title = el('h2', {}, title()), parts.hint = el('p', { class: 'hint' }, hint())),
     parts.body = el('div', { class: 'gr-body' }, el('p', { class: 'hint gr-wait' }, 'The graph loads when you scroll to it.')));
     observer = new IntersectionObserver((entries) => {
       const now = entries.some((e) => e.isIntersecting);
@@ -275,17 +288,23 @@
   function draw() {
     if (!root || !parts.body) return;
     hideTip();
-    view.metric = docked()?.key ?? view.metric;
-    if (parts.title) parts.title.textContent = title();
+    const docks = docked();
+    const summary = docks === SUMMARY;
+    if (docks && !summary) view.metric = docks.key;
+    heading();
     if (old) {
+      parts.mode = null;
       parts.body.replaceChildren(el('p', { class: 'notice gr-old' }, 'This raid was merged before the timeline graphs existed — ' +
         'they will appear after the next merge.'));
       return;
     }
     if (!fights?.length) {
+      parts.mode = null;
       parts.body.replaceChildren(el('p', { class: 'hint gr-empty' }, 'Pick a fight above to see its graph.'));
       return;
     }
+    parts.mode = summary ? 'summary' : 'metric';
+    if (summary) return drawSummary();
     const m = METRICS.find((x) => x.key === view.metric);
     const toggle = (label, key, title) => el('label', { class: 'gr-check', title },
       el('input', { type: 'checkbox', 'data-option': key, checked: view[key] ? true : null,
@@ -318,6 +337,43 @@
     parts.lines.actors.sort((a, b) => b.sum - a.sum || (a.name < b.name ? -1 : 1));
     parts.lines.actors.forEach((a, i) => { a.color = PALETTE[i % PALETTE.length]; });
     parts.metric = m;
+    drawChart();
+  }
+
+  // The Summary's graph: the raid's three totals, each a button that hides or shows its line, over one chart.
+  function drawSummary() {
+    parts.chart = el('div', { class: 'gr-chart' });
+    parts.zoomed = el('span', { class: 'gr-zoomed' });
+    parts.clear = el('button', { type: 'button', class: 'link gr-clear', hidden: true, onclick: () => unzoom(true) }, 'Clear zoom');
+    parts.sums = {};
+    const buttons = SUMS.map((s) => {
+      const amount = el('b', { class: 'gr-sum-amount' }), rate = el('span', { class: 'gr-sum-rate' });
+      const button = el('button', { type: 'button', class: `gr-sum ${s.key}`, 'data-sum': s.key,
+        onclick: () => { view.off[s.key] = !view.off[s.key]; drawChart(); } },
+      swatch(s.color), el('span', { class: 'gr-sum-name' }, s.name), amount, rate);
+      parts.sums[s.key] = { button, amount, rate };
+      return button;
+    });
+    parts.body.replaceChildren(
+      el('div', { class: 'gr-sums', role: 'group', 'aria-label': 'The raid\'s totals over the picked fights; each shows or hides its line' }, buttons),
+      el('div', { class: 'gr-bar' },
+        el('label', { class: 'gr-smooth' }, 'Smoothing ', el('select', { 'data-option': 'smooth',
+          onchange: (e) => { view.smooth = +e.target.value; drawChart(); } },
+        SMOOTHING.map((s) => el('option', { value: s.s, selected: s.s === view.smooth ? true : null }, s.label)))),
+        el('span', { class: 'gr-zoom' }, parts.zoomed, parts.clear)),
+      parts.chart,
+      el('p', { class: 'hint gr-legend' }, legend()));
+    // Each total per bucket of each fight, over the players and pets as the Summary's cards count them (everyone but the
+    // picker's mobs), so the two agree; without the picker, the raid's players and pets as on the meters' graphs.
+    const mobs = window.ForgeViews?.segments?.mobActors?.() ?? null;
+    const ours = (f, who) => mobs ? !mobs.has(who) : f.raid.has(who);
+    const sums = SUMS.map((s) => ({ ...s, fights: fights.map((f) => {
+      const out = new Float64Array(f.n);
+      for (const r of f.rows[s.key]) if (ours(f, r.who)) for (let b = 0; b < f.n; b++) out[b] += r.amounts[b];
+      return out;
+    }) }));
+    parts.lines = { actors: [], total: [], sums };
+    parts.metric = SUMMARY;
     drawChart();
   }
 
@@ -386,15 +442,23 @@
     const L = layout(width);
     parts.layout = L;
     const { actors, total } = parts.lines;
+    const summary = parts.mode === 'summary';
+    const plotH = summary ? H.summary : H.plot;
     const pick = chosen(actors);
     const drawn = actors.filter((a) => pick.has(a.name));
     const lines = [];
-    if (view.total) lines.push({ name: 'Raid total', color: '#e8b85a', total: true, per: total.map((v, i) => rates(v, fights[i])) });
-    for (const a of drawn) lines.push({ name: a.name, color: a.color, per: a.fights.map((v, i) => v ? rates(v, fights[i]) : null) });
+    if (summary) {
+      for (const s of parts.lines.sums) {
+        if (!view.off[s.key]) lines.push({ name: s.name, color: s.color, rate: s.rate, sum: s.key, per: s.fights.map((v, i) => rates(v, fights[i])) });
+      }
+    } else {
+      if (view.total) lines.push({ name: 'Raid total', color: '#e8b85a', total: true, per: total.map((v, i) => rates(v, fights[i])) });
+      for (const a of drawn) lines.push({ name: a.name, color: a.color, per: a.fights.map((v, i) => v ? rates(v, fights[i]) : null) });
+    }
     parts.drawn = lines;
     // A point per pixel at most (the bucket values in a pixel averaged); the scale fits what's drawn. With players'
     // lines drawn, the raid total gets its own axis on the right, so it doesn't flatten them.
-    const split = view.total && lines.length > 1;
+    const split = !summary && view.total && lines.length > 1;
     let max = 0, most = 0;
     for (const line of lines) {
       line.pieces = L.pieces.map((p) => {
@@ -417,10 +481,10 @@
     }
     const ticks = niceTicks(max);
     const top = ticks[ticks.length - 1] || 1;
-    const y0 = H.labels + H.lane, y1 = y0 + H.plot;
-    const y = (v) => y1 - (v / top) * H.plot;
+    const y0 = H.labels + H.lane, y1 = y0 + plotH;
+    const y = (v) => y1 - (v / top) * plotH;
     const right = split ? niceTicks(most) : null;
-    const yTotal = split ? (v) => y1 - (v / (right[right.length - 1] || 1)) * H.plot : y;
+    const yTotal = split ? (v) => y1 - (v / (right[right.length - 1] || 1)) * plotH : y;
     const height = y1 + H.axis;
     const g = svg('svg', { width, height, viewBox: `0 0 ${width} ${height}`, class: 'gr-svg', role: 'img',
       'aria-label': `${parts.metric.name} per second over time` });
@@ -446,7 +510,7 @@
     const bands = svg('g', { class: 'gr-fights' });
     const folds = svg('g', { class: 'gr-folds' });
     L.pieces.forEach((p, i) => {
-      bands.append(svg('rect', { class: 'gr-band', x: p.x0, y: y0, width: Math.max(1, p.x1 - p.x0), height: H.plot }));
+      bands.append(svg('rect', { class: 'gr-band', x: p.x0, y: y0, width: Math.max(1, p.x1 - p.x0), height: plotH }));
       if (p.lo === p.f.base) bands.append(svg('line', { class: 'gr-edge start', x1: p.x0, x2: p.x0, y1: H.labels, y2: y1, 'data-fight': p.f.number }));
       if (p.hi === p.f.base + p.f.seconds) bands.append(svg('line', { class: 'gr-edge end', x1: p.x1, x2: p.x1, y1: H.labels, y2: y1, 'data-fight': p.f.number }));
       const room = p.x1 - p.x0;
@@ -495,7 +559,8 @@
         if (line.total) area += `${path}L${pts[pts.length - 1][0]} ${y1}L${pts[0][0]} ${y1}Z`;
       }
       if (line.total) plot.append(svg('path', { class: `gr-area${split ? ' own' : ''}`, d: area }));
-      const node = svg('path', { class: `gr-line${line.total ? ' total' : ''}${line.total && split ? ' own' : ''}`, d, stroke: line.color, 'data-name': line.name });
+      const node = svg('path', { class: `gr-line${line.total ? ' total' : ''}${line.total && split ? ' own' : ''}${line.sum ? ` sum ${line.sum}` : ''}`,
+        d, stroke: line.color, 'data-name': line.name });
       plot.append(node);
     }
     g.append(plot);
@@ -512,10 +577,10 @@
     }
     g.append(lane);
     // Zoom band and hover line.
-    parts.band = svg('rect', { class: 'gr-drag', x: 0, y: y0, width: 0, height: H.plot, visibility: 'hidden' });
+    parts.band = svg('rect', { class: 'gr-drag', x: 0, y: y0, width: 0, height: plotH, visibility: 'hidden' });
     parts.cross = svg('line', { class: 'gr-cross', x1: 0, x2: 0, y1: y0, y2: y1, visibility: 'hidden' });
     g.append(parts.band, parts.cross);
-    const hit = svg('rect', { class: 'gr-hit', x: LEFT, y: y0, width: width - LEFT - RIGHT, height: H.plot });
+    const hit = svg('rect', { class: 'gr-hit', x: LEFT, y: y0, width: width - LEFT - RIGHT, height: plotH });
     g.append(hit);
     hit.addEventListener('pointerdown', down);
     hit.addEventListener('pointermove', move);
@@ -671,7 +736,8 @@
     }
     const r = range(zoom);
     parts.zoomed.textContent = `Zoomed to ${clock(parse(r.start))} – ${clock(parse(r.end))} (${duration(seconds(...zoom))}). ` +
-      'This stretch\'s totals are just under the graph; the table below still covers the whole pick.';
+      (parts.mode === 'summary' ? 'The totals above are this stretch\'s.'
+        : 'This stretch\'s totals are just under the graph; the table below still covers the whole pick.');
     parts.clear.hidden = false;
   }
 
@@ -688,7 +754,7 @@
     parts.cross.setAttribute('x2', cx);
     parts.cross.setAttribute('visibility', 'visible');
     const rate = parts.metric.rate;
-    const lines = parts.drawn.map((line) => ({ name: line.name, color: line.color, value: line.per[i]?.[b] ?? 0, total: line.total }));
+    const lines = parts.drawn.map((line) => ({ name: line.name, color: line.color, value: line.per[i]?.[b] ?? 0, total: line.total, rate: line.rate ?? rate }));
     const all = parts.lines.actors.map((a) => ({ name: a.name, value: a.fights[i] ? rates(a.fights[i], f)[b] : 0 }))
       .filter((a) => a.value > 0).sort((a, c) => c.value - a.value).slice(0, 3);
     const marks = f.marks.filter((m) => Math.abs(xOf(L, spot.piece, f.base + Math.max(0, Math.min(f.seconds - 1, m.at)) + 0.5) - cx) <= 6);
@@ -698,7 +764,7 @@
         el('span', {}, ` · ${f.number}. ${f.label}`)),
       el('div', { class: 'gr-tip-what' }, `${parts.metric.name} per second${view.smooth ? ` (${view.smooth} s smoothing)` : ''}`),
       el('table', {}, el('tbody', {}, lines.map((l) => el('tr', { class: l.total ? 'total' : null },
-        el('td', {}, swatch(l.color), l.name), el('td', { class: 'num' }, `${compact(l.value)} ${rate}`))))),
+        el('td', {}, swatch(l.color), l.name), el('td', { class: 'num' }, `${compact(l.value)} ${l.rate}`))))),
       all.length ? el('div', { class: 'gr-tip-top' }, 'Most at this moment: ',
         all.map((a) => `${a.name} ${compact(a.value)}`).join(', ')) : null,
       marks.length ? el('ul', {}, marks.slice(0, 6).map((m) => el('li', {}, describe(m)))) : null);
@@ -728,6 +794,7 @@
   // ---------- The table ----------
 
   function drawTable() {
+    if (parts.mode === 'summary') return drawSums();
     const [from, to] = zoom ?? [0, span()];
     // Unzoomed, the rates use the pick's time, as the Summary does (a part of a fight counts from its mobs' first to last hit).
     const time = zoom ? seconds(from, to) : pick.seconds;
@@ -772,6 +839,24 @@
       rows.length ? '' : el('p', { class: 'hint' }, 'Nothing in this stretch.'));
   }
 
+  // The Summary's totals: the raid's, over the pick (rates over its time, as the Summary's) or the zoomed stretch.
+  function drawSums() {
+    const [from, to] = zoom ?? [0, span()];
+    const time = zoom ? seconds(from, to) : pick.seconds;
+    const totals = {};
+    for (const s of parts.lines.sums) {
+      const amount = totals[s.key] = within(s.fights, from, to);
+      const on = !view.off[s.key];
+      const b = parts.sums[s.key];
+      b.amount.textContent = compact(amount);
+      b.rate.textContent = time > 0 ? `${compact(amount / time)} ${s.rate}` : '—';
+      b.button.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.button.title = `${count(amount)} ${s.name.toLowerCase()} over ${duration(time)}${zoom ? ' (the zoomed stretch)' : ''}. ` +
+        `${on ? 'Hide' : 'Show'} its line.`;
+    }
+    parts.rows = { metric: 'summary', seconds: time, range: zoom ? range(zoom) : null, totals };
+  }
+
   // ---------- Events ----------
 
   document.addEventListener('forge:select-segments', (event) => {
@@ -792,15 +877,16 @@
 
   document.addEventListener('forge:open', (event) => {
     const d = event.detail ?? {};
-    if (!METRICS.some((m) => m.tab === d.tab) || !root || !call) return;
+    if (![...METRICS, SUMMARY].some((m) => m.tab === d.tab) || !root || !call) return;
     // After the tab shell has moved the graph into the tab (its own listener may come later).
     queueMicrotask(() => {
       if (!root) return;
+      const docks = docked();
       if (failed) {
-        if (parts.title) parts.title.textContent = title();
+        heading();
         refresh();
-      } else if (fights && docked() && docked().key !== view.metric) draw();
-      else if (parts.title) parts.title.textContent = title();
+      } else if (fights && docks && (docks === SUMMARY ? parts.mode !== 'summary' : parts.mode !== 'metric' || docks.key !== view.metric)) draw();
+      else heading();
       if (typeof d.start === 'string' && typeof d.end === 'string') follow(d.start, d.end);
     });
   });

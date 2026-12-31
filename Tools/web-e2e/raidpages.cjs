@@ -614,11 +614,11 @@ function native(reference, start, end, clips, folder) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(folder, 'raid.png'), fullPage: true });
 
-    // A reader without the edit link sees no editor.
+    // A reader without the edit link sees no editor (nor its Settings button); the header offers the rest.
     const reader = await browser.newPage();
     await reader.goto(`${base}raid.html#${id}`);
-    await reader.waitForSelector('#uploads', { state: 'visible' });
-    r.readerEditor = await reader.locator('#editor').isVisible();
+    await reader.waitForSelector('#raid-actions', { state: 'visible' });
+    r.readerEditor = await reader.locator('#editor').isVisible() || await reader.locator('#head-settings').isVisible();
     if (r.readerEditor) problem('a reader without the edit link sees the editor');
     await reader.waitForSelector('#report', { state: 'visible', timeout: 120000 }).catch(() => {});
     const badge = await checkDeathBadge(reader);
@@ -626,7 +626,8 @@ function native(reference, start, end, clips, folder) {
     for (const p of badge.problems) problem(`raid.html, freshly loaded: ${p}`);
     await reader.close();
 
-    // Rename through the editor.
+    // Rename through the editor, which the header's Settings opens in the Logs tab.
+    await page.click('#head-settings');
     await page.fill('#edit-title', `${c.name} (renamed)`);
     await page.click('#edit-form button[type=submit]');
     await page.waitForFunction((t) => document.getElementById('raid-title').textContent === t, `${c.name} (renamed)`, { timeout: 30000 })
@@ -899,7 +900,7 @@ function native(reference, start, end, clips, folder) {
       r.handoff.name = await index.inputValue('#handoff-name');
       r.handoff.engine = index.workers().length;
       if (r.handoff.engine) problem('the hand-over offer loaded the engine');
-      await shot(index, 'h2-offer.png', '#uploads');
+      await shot(index, 'h2-offer.png', '#handoff');
       await index.click('#handoff-send');
       await index.waitForFunction(() => !/^(Sending|Checking)|^$/.test(document.getElementById('handoff-status').textContent),
         null, { timeout: 120000 });
@@ -915,9 +916,9 @@ function native(reference, start, end, clips, folder) {
       if (!r.handoff.storedSameBytes) problem('the handed-over clip stored differs from the clipper\'s zip');
       await index.waitForFunction(() => document.getElementById('raid-status').textContent.startsWith('Merged 3'), null,
         { timeout: 60000 }).catch(() => {});
-      await shot(index, 'h3-sent.png', '#uploads');
+      await shot(index, 'h3-sent.png', '#handoff');
       await index.reload();
-      await index.waitForSelector('#uploads', { state: 'visible' });
+      await index.waitForSelector('#raid-actions', { state: 'visible' });
       r.handoff.kept = await index.evaluate((raid) => window.ForgeViews.send.handoff.take(raid).then((entry) => entry !== null), id);
       if (r.handoff.kept || await index.locator('#handoff').isVisible()) problem('the handed-over clip is still offered after sending');
       // A clip zip dropped on the page goes to "Add a zip I already made", ready to send as it is; the engine stays unloaded.
@@ -1137,8 +1138,8 @@ function native(reference, start, end, clips, folder) {
         // Back to the second page, opened with its edit link.
         await page.goto(new URL(openAgain, `${base}raids.html`).href);
         await page.waitForURL(/raid\.html#[^/]+$/);
-        await page.waitForSelector('#uploads', { state: 'visible' });
-        s.opened = { editor: await page.locator('#editor').isVisible(), title: await page.locator('#raid-title').innerText() };
+        await page.waitForSelector('#raid-actions', { state: 'visible' });
+        s.opened = { editor: await page.locator('#head-settings').isVisible(), title: await page.locator('#raid-title').innerText() };
         if (!s.opened.editor) problem('the edit link did not open the editor');
         await page.close();
 

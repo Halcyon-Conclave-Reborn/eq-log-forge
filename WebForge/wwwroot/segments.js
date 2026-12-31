@@ -343,12 +343,13 @@
     parts.picked = el('span', { class: 'seg-picked', 'aria-live': 'polite' });
     parts.toggle = el('button', { type: 'button', class: 'seg-tree-toggle', 'aria-controls': 'seg-tree',
       onclick: () => expand(!treeShown()) });
+    // As on Warcraft Logs: the fights picked, in a line (what, how it ended, how long), and a button to choose others.
     root.replaceChildren(
       el('div', { class: 'seg-head' },
-        el('h3', {}, 'Pick fights'),
+        el('h3', {}, 'Fights'),
         parts.picked,
         parts.toggle,
-        el('p', { class: 'hint' }, 'Tick raids, attempts, fights or single mobs. Every tab follows. ' +
+        el('p', { class: 'hint seg-hint' }, 'Tick raids, attempts, fights or single mobs. Every tab follows. ' +
           'Attempts are a best guess: pick whatever fights you like.')),
       el('div', { class: 'seg-chips', role: 'group', 'aria-label': 'Quick picks' },
         model.chips.map((c) => chip(c, c.label)),
@@ -373,7 +374,7 @@
     root.classList.toggle('tree-open', shown);
     root.classList.toggle('tree-closed', !shown);
     parts.toggle.setAttribute('aria-expanded', shown ? 'true' : 'false');
-    parts.toggle.textContent = shown ? 'Hide the fights' : 'Choose fights';
+    parts.toggle.textContent = shown ? 'Hide the fights ▴' : 'Choose fights ▾';
   }
 
   function mark(outcome, title) {
@@ -465,12 +466,42 @@
     const t = latest;
     const pressed = root.querySelector('.seg-chip[aria-pressed="true"]')?.dataset.chip;
     const chosen = pressed && pressed !== 'all' ? [...model.chips, ...model.encounters].find((c) => c.key === pressed) : null;
-    parts.picked.textContent = t.none ? 'Nothing picked' : `${chosen ? `${chosen.label} · ` : ''}` +
-      `${t.all ? 'All' : `${count(t.fights.length)} of`} ${plural(model.fights.length, 'fight')} · ${duration(t.seconds)}`;
+    parts.picked.replaceChildren(...pickedLine(t, chosen));
     drawReport();
     if (announce) tell(range);
     // The Deaths tab (deaths.js) lists the pick's deaths, the first pick included.
     document.dispatchEvent(new CustomEvent('forge:segments-pick'));
+  }
+
+  // The pick in a line, as Warcraft Logs names its fight ("Boss · Kill (7:31) 21:09"): one fight with how it ended, an
+  // encounter with its attempts, a quick pick or any other pick with its fights and time.
+  function pickedLine(t, chosen) {
+    const detail = (...text) => el('span', { class: 'seg-picked-detail' }, text.filter(Boolean).join(' · '));
+    if (t.none) return [el('b', {}, 'Nothing picked')];
+    const kills = model.fights.filter((f) => f.bosses).length;
+    if (t.all) {
+      return [el('b', {}, 'Everything'),
+        detail(plural(model.fights.length, 'fight'), kills ? plural(kills, 'boss kill') : null, duration(t.seconds))];
+    }
+    if (t.fights.length === 1) {
+      const f = t.fights[0];
+      const whole = f.leaves.every((i) => picked[i]);
+      const outcome = f.bosses ? 'killed' : f.wipe ? 'wipe' : null;
+      return [outcome ? mark(outcome, f.bosses ? `${f.bosses.join(', ')} died` : 'The raid wiped') : null,
+        el('span', { class: 'seg-num' }, `#${f.number}`), el('b', {}, f.label),
+        detail(`${f.bosses ? 'Kill' : f.wipe ? 'Wipe' : whole ? 'Fight' : 'Part of the fight'} (${duration(whole ? f.seconds : t.seconds)})`,
+          time(f.start))].filter(Boolean);
+    }
+    if (chosen?.kind === 'encounter') {
+      const outcome = chosen.killed.length ? 'killed' : chosen.attempts.at(-1)?.mark;
+      const instance = !!chosen.encounter.instance;
+      const killed = chosen.killed.length ? instance ? `${plural(chosen.killed.length, 'boss', 'bosses')} killed` : 'killed'
+        : instance ? null : 'not killed';
+      return [outcome ? mark(outcome) : null, el('b', {}, chosen.label),
+        detail(plural(chosen.attempts.length, 'attempt'), killed, duration(t.seconds))].filter(Boolean);
+    }
+    return [el('b', {}, chosen ? chosen.label : 'Your pick'),
+      detail(`${count(t.fights.length)} of ${plural(model.fights.length, 'fight')}`, duration(t.seconds))];
   }
 
   // The pick's sums. A fight counts whole when all its mobs are picked, else from each picked mob's first damage to its
@@ -738,11 +769,13 @@
     });
   }
   const mobNames = () => model ? new Set([...model.mobs].map((i) => seg.actors[i].toLowerCase())) : new Set();
+  // The same names as written, which the Summary leaves out of its players-and-pets sums (graphs.js's Summary totals).
+  const mobActors = () => model ? new Set([...model.mobs].map((i) => seg.actors[i])) : null;
   // The tab shell's counts: the players' and pets' deaths in the pick, the ones the Deaths tab lists.
   const stats = () => latest ? { deaths: latest.deaths.filter((d) => d.ours).length, seconds: latest.seconds } : null;
 
   window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { segments: {
-    show, clear, current, whole, breakdown, picks, data: () => seg, get, set, ready: () => ready, stats, pairs, mobs: mobNames,
+    show, clear, current, whole, breakdown, picks, data: () => seg, get, set, ready: () => ready, stats, pairs, mobs: mobNames, mobActors,
     // expand(true/false) opens or folds the fight tree; expand() after the picker pins or unpins (tabs.js) folds it.
     expand: (on) => expand(on === undefined ? false : on)
   } });

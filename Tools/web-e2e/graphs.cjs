@@ -196,6 +196,49 @@ async function checkGraphs(page, folder) {
   if (counted.deaths + counted.kills !== counted.summary) problems.push(`${counted.deaths} death and ${counted.kills} kill marks, the Summary ${counted.summary} deaths`);
   if (counted.folds !== counted.fights - 1) problems.push(`${counted.folds} folds between ${counted.fights} fights`);
 
+  // The Summary tab's graph, where the page has one (raid.html): at the top of the tab, its three totals equal to the
+  // Summary's cards (players and pets: everyone but the picker's mobs), over the Summary's seconds, each a button that
+  // hides or shows its line.
+  if (await page.evaluate(() => (document.getElementById('graphs-view').dataset.views ?? '').split(' ').includes('summary'))) {
+    await showView(page, 'summary');
+    await page.waitForFunction(() => window.ForgeViews.graphs.table()?.metric === 'summary', null, { timeout: 60000 }).catch(() => {});
+    await page.locator('#graphs-view').scrollIntoViewIfNeeded();
+    await ready(page);
+    const sum = await page.evaluate((metrics) => {
+      const graph = document.getElementById('graphs-view');
+      const panel = document.getElementById('panel-summary');
+      const views = [...panel.querySelectorAll(':scope > [data-view], :scope > [data-views]')];
+      const s = window.ForgeViews.segments.current();
+      const mobs = window.ForgeViews.segments.mobActors();
+      const want = Object.fromEntries(metrics.map((m) => [m, s[m].reduce((n, r) => n + (mobs.has(r.actor) ? 0 : r.union), 0)]));
+      // The cards themselves, while they count players and pets only.
+      const cards = document.querySelector('#summary-view .seg-mobs')?.checked ? null : Object.fromEntries(metrics.map((m) => {
+        const digits = (document.querySelector(`#summary-view [data-stat="${m}"]`)?.title ?? '').replace(/\D/g, '');
+        return [m, digits === '' ? null : Number(digits)];
+      }));
+      return { first: views[0] === graph, table: window.ForgeViews.graphs.table(), seconds: s.seconds, want, cards,
+        title: graph.querySelector('.gr-head h2')?.textContent ?? '', lines: graph.querySelectorAll('.gr-line.sum').length,
+        buttons: graph.querySelectorAll('.gr-sum[aria-pressed="true"]').length };
+    }, METRICS);
+    r.summaryGraph = { title: sum.title, totals: sum.table?.totals, cards: sum.cards, lines: sum.lines };
+    if (!sum.first) problems.push('the Summary graph is not at the top of the Summary tab');
+    if (sum.table?.metric !== 'summary') problems.push(`on the Summary tab the graph draws ${sum.table?.metric}`);
+    else {
+      if (sum.table.seconds !== sum.seconds) problems.push(`the Summary graph's ${sum.table.seconds} seconds, the Summary ${sum.seconds}`);
+      for (const metric of METRICS) {
+        if (sum.table.totals[metric] !== sum.want[metric]) problems.push(`the Summary graph's ${metric} ${sum.table.totals[metric]}, the Summary's ${sum.want[metric]}`);
+        if (sum.cards && sum.cards[metric] !== sum.want[metric]) problems.push(`the Summary's ${metric} card says ${sum.cards[metric]}, its rows ${sum.want[metric]}`);
+      }
+    }
+    if (sum.lines !== 3 || sum.buttons !== 3) problems.push(`the Summary graph draws ${sum.lines} lines with ${sum.buttons} totals on`);
+    await page.locator('#graphs-view .gr-sum[data-sum="taken"]').click();
+    const off = await page.evaluate(() => ({ lines: document.querySelectorAll('#graphs-view .gr-line.sum').length,
+      pressed: document.querySelector('#graphs-view .gr-sum[data-sum="taken"]').getAttribute('aria-pressed') }));
+    if (off.lines !== 2 || off.pressed !== 'false') problems.push(`switching off Damage taken left ${JSON.stringify(off)}`);
+    await page.locator('#graphs-view').screenshot({ path: path.join(folder, 'graphs-summary.png') });
+    await page.locator('#graphs-view .gr-sum[data-sum="taken"]').click();
+  }
+
   // Pets with their owners: the same total.
   await metricTab(page, 'dealt');
   const apart = await page.evaluate(() => window.ForgeViews.graphs.table().rows.reduce((n, x) => n + x.amount, 0));
