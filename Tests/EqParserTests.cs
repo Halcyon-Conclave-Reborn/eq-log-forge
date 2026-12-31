@@ -53,6 +53,21 @@ public class EqParserTests
     }
 
     [TestMethod]
+    [DataRow("Songmon healed Linar for 0 (4359) hit points by Lyssa's Crescendo Effect II.", 0L, 4359L)]
+    [DataRow("You healed yourself for 25 (50) hit points by Remedy. (Critical)", 25L, 50L)]
+    [DataRow("Ben healed you over time for 40 (90) hit points by Regen.", 40L, 90L)]
+    [DataRow("Bob healed Ann for 500 hit points by Elixir.", 500L, null)]
+    [DataRow("Ben healed you over time for -25 hit points by Regen.", 25L, null)]
+    [DataRow("Purrple healed Songmon over time for -32503 (5328) hit points by Elixir of the Ardent Rk. II. (Critical)", 32503L, null)]
+    public void AHealKeepsWhatItCouldHaveHealedWhenTheLogSays(string line, long amount, long? asked)
+    {
+        var heal = EqParser.Parse(default, 1, "Aria", line)!;
+        Assert.AreEqual((EventKind.Heal, amount, asked), (heal.Kind, heal.Amount, heal.Asked));
+        // The master log keeps the number, so it's read again from there.
+        Assert.AreEqual(asked, EqParser.Parse(default, 2, "Cal", heal.Text)?.Asked);
+    }
+
+    [TestMethod]
     public void GameMessagesNameWhoAndWhat()
     {
         var fall = EqParser.Parse(default, 1, "Aria", "A giant falls unconscious.")!;

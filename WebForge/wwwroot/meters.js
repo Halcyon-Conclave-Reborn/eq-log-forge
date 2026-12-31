@@ -2,7 +2,12 @@
 // pick (segments.js): one row per player and pet with the amount (and its bar), share and per second over the picked
 // time. Click a row to open that actor's breakdown (breakdown.js) under it. Damage Taken also groups the raid's damage
 // taken by the mob that dealt it and by ability, "what hurt the raid". The figures are the Summary's own (segments.js),
-// and the abilities the breakdown's; nothing new is asked of the engine.
+// and the abilities, overheal and active time the breakdown's; nothing new is asked of the engine.
+// Damage Done and Healing also have Active %, the share of the picked time the actor was dealing damage (to the picked
+// mobs) or healing: the seconds their damage or heals landed in, and the time between two such seconds at most
+// Breakdowns.ActiveGap seconds apart. Healing has each healer's Overheal and Overheal %, from the log's bracketed number
+// ("for 0 (4359) hit points"); heals without one have an unknown overheal and aren't counted. Both come from the
+// breakdowns, a moment after the table: a raid page built before they were kept shows "—" and says so.
 // The open row is in the address (tabs.js): { tab: 'damageDone', actor }, { tab: 'damageTaken', by: 'source', source }
 // or { tab: 'damageTaken', by: 'ability', ability }.
 (function () {
@@ -165,13 +170,87 @@
       .sort((a, b) => b.union - a.union || shown(a.actor).localeCompare(shown(b.actor)))
       .map((a) => ({ key: a.actor, label: shown(a.actor), amount: a.union }));
     const total = rows.reduce((n, r) => n + r.amount, 0);
-    const nodes = table(m, s, rows, total, seconds, [], (row) => {
+    const late = [];
+    const nodes = table(m, s, rows, total, seconds, lateColumns(m, late), (row) => {
       const box = el('div', { class: 'meter-breakdown' });
       const options = segments().breakdown();
       if (options) breakdowns()?.show(box, { ...options, actor: row.key, tab: m.tab });
       return box;
     }, 'actor');
+    if (late.length) fill(m, s, now, late, s.ticket);
     return { nodes, total: totalLine(total, seconds, m.rate) };
+  }
+
+  const ACTIVE = (what, things) => `The share of the picked time they were ${what}: every second their ${things} landed in, and ` +
+    `the time between two such seconds at most ${breakdowns()?.gap ?? 5} seconds apart. Further apart (like the 6 ` +
+    'seconds between the ticks of something over time), only those seconds count.';
+  const OVERHEAL = 'What their heals could have healed beyond what they did: the log\'s bracketed number less the amount, as ' +
+    'in "for 0 (4359) hit points". Heals without the number have an unknown overheal and aren\'t counted.';
+
+  // Damage Done's Active %, and Healing's Overheal, Overheal % and Active %: placeholders that fill() fills in once the
+  // breakdowns are in, so the table isn't held up for them.
+  function lateColumns(m, late) {
+    const column = (key, label, title) => ({ label, title, key, cell: (row) => {
+      const node = el('span', { class: 'meter-late', 'data-late': key }, '…');
+      late.push({ row, key, node });
+      return node;
+    } });
+    if (m.key === 'damageDone') return [column('active', 'Active %', ACTIVE('dealing damage', 'damage'))];
+    if (m.key === 'healing') {
+      return [column('overheal', 'Overheal', OVERHEAL),
+        column('overhealShare', 'Overheal %', 'Overheal\'s share of what their heals could have healed: overheal ÷ (amount + overheal)'),
+        column('active', 'Active %', ACTIVE('healing', 'heals'))];
+    }
+    return [];
+  }
+
+  async function fill(m, s, now, late, ticket) {
+    const options = segments().breakdown();
+    let sums = null, failed = null;
+    try {
+      // Always after the table is in place, even when nothing has to load.
+      sums = await (options && breakdowns() ? breakdowns().totals(options) : null);
+    } catch (error) {
+      failed = error;
+    }
+    if (ticket !== s.ticket) return;
+    const healing = m.key === 'healing';
+    const why = failed ? `The breakdowns couldn't be loaded: ${failed.message || failed}`
+      : !sums ? 'This raid page was built before player breakdowns.'
+        : !sums.kept ? `This raid page was built before ${healing ? 'overhealing and active time were' : 'active time was'} kept.` : null;
+    for (const { row, key, node } of late) {
+      node.classList.remove('meter-late');
+      if (why) {
+        node.replaceChildren('—');
+        node.title = why;
+        continue;
+      }
+      const a = sums.actors.get(lower(row.key));
+      if (key === 'active') {
+        const busy = Math.min(now.seconds, breakdowns().active(a?.active[healing ? 'healing' : 'dealt'] ?? [], now.ranges));
+        node.replaceChildren(share(busy, now.seconds));
+        node.title = `${duration(busy)} active of ${duration(now.seconds)} picked`;
+        node.dataset.active = busy;
+        continue;
+      }
+      const o = breakdowns().overheals(a ? a.healing.values() : []);
+      node.dataset.overheal = o.overheal;
+      node.dataset.known = o.known;
+      if (!o.known) {
+        node.replaceChildren('—');
+        node.title = 'None of their heals had a bracketed number in the log, so their overheal is unknown.';
+        continue;
+      }
+      node.replaceChildren(key === 'overheal' ? count(o.overheal) : share(o.overheal, row.amount + o.overheal));
+      if (o.known < o.hits) node.classList.add('partial');
+      node.title = o.known === o.hits ? `Known for all ${count(o.hits)} heals.`
+        : `${count(o.hits - o.known)} of ${count(o.hits)} heals had no bracketed number in the log: their overheal is unknown ` +
+          'and not counted, so it may be higher.';
+    }
+    if (why && !failed) {
+      s.root.querySelector('.meter-body')?.prepend(el('p', { class: 'notice meter-old' }, `${why} ${healing ? 'Overheal and ' +
+        'Active % appear' : 'Active % appears'} once the raid is merged again, for example when someone adds a log.`));
+    }
   }
 
   // The raid's damage taken by who dealt it, opening onto the players and pets it hit.
@@ -268,7 +347,7 @@
         el('td', { class: 'num amount' }, el('div', { class: 'meter-amount' },
           bar(row.amount / top), el('span', { title: count(row.amount) }, count(row.amount)))),
         el('td', { class: 'num muted' }, share(row.amount, total)),
-        extra.map((c) => el('td', { class: 'num', title: c.title ?? null }, c.cell(row))),
+        extra.map((c) => el('td', { class: c.key ? `num ${c.key}` : 'num', title: c.title ?? null }, c.cell(row))),
         el('td', { class: 'num rate' }, count(row.amount / seconds))));
       if (opened) body.push(el('tr', { class: 'meter-detail' }, el('td', { colspan: columns }, detail(row))));
     });
@@ -282,7 +361,7 @@
           el('th', { scope: 'col' }, param === 'ability' ? 'Ability' : param === 'source' ? 'Source' : 'Name'),
           el('th', { scope: 'col', class: 'num' }, 'Amount'),
           el('th', { scope: 'col', class: 'num' }, '%'),
-          extra.map((c) => el('th', { scope: 'col', class: 'num', title: c.title ?? null }, c.label)),
+          extra.map((c) => el('th', { scope: 'col', class: c.key ? `num ${c.key}` : 'num', title: c.title ?? null, 'data-column': c.key ?? null }, c.label)),
           el('th', { scope: 'col', class: 'num', title: 'Over the picked time' }, m.rate))),
         el('tbody', {}, body))),
       rows.length > limit ? el('button', { type: 'button', class: 'more', onclick: () => { s.more = true; draw(m.key); } },

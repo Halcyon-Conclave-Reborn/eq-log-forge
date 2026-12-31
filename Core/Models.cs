@@ -30,6 +30,10 @@ public sealed record Observation(DateTime Time, int Line, EventKind Kind, string
     public bool Local { get; init; }
     // The spell, ability or effect a Cast, Ability, Effect or Interrupt names, as the game spells it.
     public string? Spell { get; init; }
+    // A heal's bracketed number, what it could have healed ("for 0 (4359) hit points": Amount 0, Asked 4359), so its
+    // overheal is Asked - Amount. Null when the line has none, or a negative amount (a tick over time): the overheal is then
+    // unknown. Not in the Signature, so logs that word the same heal differently still match.
+    public long? Asked { get; init; }
     internal bool ActiveCombat { get; init; }
     // Set only when one character's observations were combined from several files.
     public string? Origin { get; init; }

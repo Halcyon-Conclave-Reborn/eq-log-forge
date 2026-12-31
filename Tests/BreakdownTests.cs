@@ -98,9 +98,61 @@ public sealed class BreakdownTests
         var fight = Breakdowns.Build(Night())[0];
         long[] Spell(int kind, string? spell) => fight.Healing.Single(r => fight.Names[r[0]] == "Corvin" && r[1] == kind &&
             (spell == null ? r[2] < 0 : r[2] >= 0 && fight.Names[r[2]] == spell));
-        CollectionAssert.AreEqual(new long[] { 400, 1, 1, 400 }, Spell(Breakdowns.Heal, "Light of Life")[3..]);
-        CollectionAssert.AreEqual(new long[] { 50, 1, 0, 50 }, Spell(Breakdowns.HealOverTime, "Elixir")[3..]);
-        CollectionAssert.AreEqual(new long[] { 70, 1, 0, 70 }, Spell(Breakdowns.Heal, null)[3..]);
+        // [amount, heals, crits, largest, overheal, heals with a known overheal]
+        CollectionAssert.AreEqual(new long[] { 400, 1, 1, 400, 100, 1 }, Spell(Breakdowns.Heal, "Light of Life")[3..]);
+        CollectionAssert.AreEqual(new long[] { 50, 1, 0, 50, 0, 0 }, Spell(Breakdowns.HealOverTime, "Elixir")[3..]);
+        CollectionAssert.AreEqual(new long[] { 70, 1, 0, 70, 0, 0 }, Spell(Breakdowns.Heal, null)[3..]);
+    }
+
+    [TestMethod]
+    public void OverhealCountsOnceHoweverManyLogsSawTheHealAndOnlyWhereALogGaveIt()
+    {
+        Capture Log(string who, params (int Second, string Action)[] lines) => new(new(who, null, who, "teek"),
+            [.. lines.Select((l, i) => EqParser.Parse(Start.AddSeconds(l.Second), i + 1, who, l.Action)!)]);
+        var aria = Log("Aria", (1, "You hit a giant for 501 points of damage."), (2, "You hit a giant for 502 points of damage."),
+            (3, "You hit a giant for 503 points of damage."),
+            (5, "Corvin healed Borin for 0 (4359) hit points by Lyssa's Crescendo Effect II."),
+            (6, "Corvin healed Borin for 300 (500) hit points by Light of Life."),
+            (7, "Corvin healed Borin for 200 hit points by Light of Life."));
+        var borin = Log("Borin", (1, "Aria hits a giant for 501 points of damage."), (2, "Aria hits a giant for 502 points of damage."),
+            (3, "Aria hits a giant for 503 points of damage."),
+            (5, "Corvin healed you for 0 (4359) hit points by Lyssa's Crescendo Effect II."),
+            (6, "Corvin healed you for 300 (500) hit points by Light of Life."),
+            (7, "Corvin healed you for 200 hit points by Light of Life."));
+        var merged = Merger.Merge([aria, borin], "Aria", Start, Start.AddMinutes(1), default).Events.ToList();
+        Assert.IsTrue(merged.Where(e => e.Representative.Kind == EventKind.Heal).All(e => e.Witnesses.Count == 2));
+        // The log the merge took a heal from has no number, another that saw it has: that one's counts.
+        var elixir = new[] { ("Aria", "Corvin healed Borin for 50 hit points by Elixir."), ("Borin", "Corvin healed you for 50 (80) hit points by Elixir.") };
+        merged.Add(new(Start.AddSeconds(8), [.. elixir.Select(w => new Witness(w.Item1, EqParser.Parse(Start.AddSeconds(8), 9, w.Item1, w.Item2)!))], false));
+        var fight = Breakdowns.Build(Build([.. merged])).Single();
+        long[] Spell(string spell) => fight.Healing.Single(r => fight.Names[r[2]] == spell)[3..];
+        // A heal without the number has an unknown overheal: not counted, nor among the known ones.
+        CollectionAssert.AreEqual(new long[] { 500, 2, 0, 300, 200, 1 }, Spell("Light of Life"));
+        CollectionAssert.AreEqual(new long[] { 0, 1, 0, 0, 4359, 1 }, Spell("Lyssa's Crescendo Effect II"));
+        CollectionAssert.AreEqual(new long[] { 50, 1, 0, 50, 30, 1 }, Spell("Elixir"));
+    }
+
+    [TestMethod]
+    public void ActiveTimeJoinsWhatLandedAtMostFiveSecondsApartForEachMobAndHealer()
+    {
+        var fight = Breakdowns.Build(Build(
+            Line(10, "Aria", "You slash a gnoll for 100 points of damage."),
+            Line(10, "Aria", "You slash a gnoll for 120 points of damage."),
+            Line(12, "Aria", "Corvin healed Aria for 70 hit points."),
+            Line(13, "Aria", "You slash a gnoll for 100 points of damage."),
+            Line(18, "Aria", "A gnoll has taken 120 damage from your Plague."),
+            Line(18, "Aria", "Corvin healed Aria over time for 50 (90) hit points by Elixir."),
+            Line(24, "Aria", "A gnoll has taken 120 damage from your Plague."),
+            Line(30, "Aria", "A gnoll has taken 120 damage from your Plague."),
+            Line(31, "Aria", "You slash a rat for 5 points of damage.")))[0];
+        // Seconds after the fight's start (10), both ends counted: 10 to 18 is one stretch, 24 and 30 are 6 seconds apart.
+        var gnoll = fight.ActiveDamage!.Where(r => fight.Names[r[1]] == "Aria").MinBy(r => r[2])!;
+        CollectionAssert.AreEqual(new[] { 0, 8, 14, 14, 20, 20 }, gnoll[2..]);
+        // Another mob has its own row, joined with the others' in the browser.
+        Assert.AreEqual(2, fight.ActiveDamage!.Count(r => fight.Names[r[1]] == "Aria"));
+        CollectionAssert.AreEqual(new[] { 2, 2, 8, 8 }, fight.ActiveHealing!.Single(r => fight.Names[r[0]] == "Corvin")[1..]);
+        // Raid pages built before these were kept lack the fields, which is how the browser tells them apart.
+        StringAssert.Contains(System.Text.Json.JsonSerializer.Serialize(fight, ViewJson.Default.BreakdownFight), "\"activeHealing\":[[");
     }
 
     [TestMethod]

@@ -19,7 +19,8 @@
 // tabs and open rows (tabs.cjs; tab-*.png, meter-*.png). Choosing a boss must also pick its fights in the fight picker.
 // The Deaths tab's timelines must match the downloaded master log (deaths.cjs; deaths.png, deaths-detail.png). The Events
 // tab's rows must be the downloaded master log's lines fight by fight, and its filters and clicks must work (events.cjs;
-// events-1280.png, events-1920.png).
+// events-1280.png, events-1920.png). Healing's Overheal and Active %, and Damage Done's Active %, must be what the
+// breakdowns and the master log give (overheal.cjs; overheal-*.png, active-damage.png).
 // The Abilities and Buffs & Debuffs tabs must add up to each fight's actions, whose spells begun must be the downloaded
 // master log's cast lines, and draw a constructed fight with effects as worked out by hand (actions.cjs; abilities*.png,
 // buffs*.png).
@@ -34,6 +35,7 @@ const { checkEvents } = require('./events.cjs');
 const { checkTabs, checkDeathBadge } = require('./tabs.cjs');
 const { showView } = require('./views.cjs');
 const { checkDeaths } = require('./deaths.cjs');
+const { checkOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
 const actions = require('./actions.cjs');
 
@@ -406,6 +408,11 @@ function native(c, start, end, folder) {
     const events = await checkEvents(page, folder, web);
     r.events = events.r;
     problems.push(...events.problems.map((p) => `${c.name}: events: ${p}`));
+
+    // Overheal and Active % in the Healing and Damage Done tables, against the master log (overheal.cjs).
+    const overheal = await checkOverheal(page, folder, web);
+    r.overheal = overheal.r;
+    problems.push(...overheal.problems.map((p) => `${c.name}: overheal: ${p}`));
 
     if (c.startOver) {
       await page.click('#start-over');

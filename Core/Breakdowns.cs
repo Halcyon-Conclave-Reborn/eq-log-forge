@@ -19,6 +19,10 @@ public static class Breakdowns
     // A recap lists the damage taken and heals received in the last seconds before a death, at most this many, the latest.
     public const int RecapSeconds = 10;
     public const int MaxRecapEvents = 100;
+    // Active time: the seconds an actor's damage (or healing) landed in are active, and so is the pause between two of them
+    // at most this many seconds apart; hits further apart, such as the ticks of a damage or heal over time every 6 seconds,
+    // count only their own seconds. The meters' Active % (WebForge/wwwroot/meters.js) is these seconds' share of the pick.
+    public const int ActiveGap = 5;
 
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly string[] CritTags = ["Critical", "Crippling Blow", "Deadly Strike", "Finishing Blow"];
@@ -60,21 +64,34 @@ public static class Breakdowns
             foreach (var hit in segment.Mobs[m].Hits) mobs[(actors[hit[0]], actors[hit[1]])] = m;
         var damage = new Dictionary<(int Mob, int Actor, int Target, int Kind, int Ability), long[]>();
         var healing = new Dictionary<(int Healer, int Kind, int Spell), long[]>();
+        var dealing = new Dictionary<(int Mob, int Actor), List<int>>();
+        var healers = new Dictionary<int, List<int>>();
         var deaths = new List<BreakdownDeath>();
         foreach (var item in view.Range(period.Start, period.End))
         {
             var e = item.Representative;
+            var second = (int)(item.Time - period.Start).TotalSeconds;
             if (e.Kind == EventKind.Damage)
             {
                 if (!mobs.TryGetValue((e.Actor, e.Target), out var mob))
                     throw new InvalidOperationException($"No mob for {e.Actor} and {e.Target} in fight {number}.");
                 var (kind, ability) = Ability(e);
-                Add(damage, (mob, table.Name(e.Actor), table.Name(e.Target), kind, table.Text(ability)), e);
+                var actor = table.Name(e.Actor);
+                Add(damage, (mob, actor, table.Name(e.Target), kind, table.Text(ability)), e, 4);
+                Active(dealing, (mob, actor), second);
             }
             else if (e.Kind == EventKind.Heal)
             {
                 var spell = SpellOf(e);
-                Add(healing, (table.Name(e.Actor), HealKind(e), spell.Length == 0 ? -1 : table.Text(spell)), e);
+                var healer = table.Name(e.Actor);
+                var row = Add(healing, (healer, HealKind(e), spell.Length == 0 ? -1 : table.Text(spell)), e, 6);
+                // Counted once however many logs saw the heal, as its amount is.
+                if (Asked(item) is { } asked)
+                {
+                    row[4] += Math.Max(0, asked - e.Amount);
+                    row[5]++;
+                }
+                Active(healers, healer, second);
             }
             else if (e.Kind == EventKind.Death)
             {
@@ -93,19 +110,37 @@ public static class Breakdowns
             })],
             [.. healing.OrderByDescending(p => p.Value[0]).Select(p => new[]
             {
-                p.Key.Healer, p.Key.Kind, p.Key.Spell, p.Value[0], p.Value[1], p.Value[2], p.Value[3]
+                p.Key.Healer, p.Key.Kind, p.Key.Spell, p.Value[0], p.Value[1], p.Value[2], p.Value[3], p.Value[4], p.Value[5]
             })],
-            [.. deaths]);
+            [.. deaths])
+        {
+            ActiveDamage = [.. dealing.Select(p => (int[])[p.Key.Mob, p.Key.Actor, .. p.Value])],
+            ActiveHealing = [.. healers.Select(p => (int[])[p.Key, .. p.Value])]
+        };
     }
 
-    // [amount, hits, crits, largest]
-    private static void Add<TKey>(Dictionary<TKey, long[]> rows, TKey key, Observation e) where TKey : notnull
+    // [amount, hits, crits, largest], then whatever the caller adds up in the rest of the row.
+    private static long[] Add<TKey>(Dictionary<TKey, long[]> rows, TKey key, Observation e, int width) where TKey : notnull
     {
-        if (!rows.TryGetValue(key, out var row)) rows[key] = row = new long[4];
+        if (!rows.TryGetValue(key, out var row)) rows[key] = row = new long[width];
         row[0] += e.Amount;
         row[1]++;
         if (Crit(e)) row[2]++;
         row[3] = Math.Max(row[3], e.Amount);
+        return row;
+    }
+
+    // What a heal could have healed, from the log the merge took it from, else from another that saw it with the number.
+    internal static long? Asked(UnionEvent item) =>
+        item.Representative.Asked ?? item.Witnesses.Select(w => w.Event.Asked).FirstOrDefault(a => a is not null);
+
+    // Adds a second (in time order) to an actor's active spans, [from, to, from, to, ...] with both ends counted, joining it
+    // to the last span when it's at most ActiveGap seconds after it.
+    private static void Active<TKey>(Dictionary<TKey, List<int>> spans, TKey key, int second) where TKey : notnull
+    {
+        if (!spans.TryGetValue(key, out var list)) spans[key] = list = [];
+        if (list.Count > 0 && second - list[^1] <= ActiveGap) list[^1] = Math.Max(list[^1], second);
+        else list.AddRange([second, second]);
     }
 
     // The damage taken and heals received in the last RecapSeconds before a death (never after its line, even in the same
@@ -302,9 +337,19 @@ public static class Breakdowns
 // Damage rows: [mob (the index in the fight's SegmentFight.Mobs), actor, target, kind (Breakdowns.Melee ... Other),
 // ability, amount, hits, crits, largest hit]; damage done sums them by actor, damage taken by target.
 // Healing rows: [healer, kind (Breakdowns.Heal or HealOverTime), spell or -1 when the log names none, amount, hits, crits,
-// largest], for the whole fight as in the Summary.
+// largest, overheal, heals with a known overheal], for the whole fight as in the Summary. Overheal adds up what the heals
+// with a bracketed number ("for 0 (4359) hit points") could have healed beyond what they did; a heal without one has an
+// unknown overheal and isn't in it. A raid page built before overheal was kept has rows without the last two.
+// ActiveDamage: [mob, actor, from, to, from, to, ...] for each actor's damage on each mob, and ActiveHealing: [healer, from,
+// to, ...] for the whole fight: the stretches the actor was active (Breakdowns.ActiveGap), in seconds after Start with both
+// ends counted. Joining several mobs' or fights' stretches by the same rule gives the stretches of all of them. Null on a
+// raid page built before they were kept.
 public sealed record BreakdownFight(int Number, string Start, int Seconds, string[] Names, int[][] Pets, long[][] Damage,
-    long[][] Healing, BreakdownDeath[] Deaths);
+    long[][] Healing, BreakdownDeath[] Deaths)
+{
+    public int[][]? ActiveDamage { get; init; }
+    public int[][]? ActiveHealing { get; init; }
+}
 // A death, in the order of the fight's SegmentFight.Deaths: At seconds after the fight's Start, Who died, the Killer the
 // log named (-1 for none) and the Mob it goes with (-1 for the whole fight). Blow is the killing blow and Events the damage
 // taken and heals received in the last Breakdowns.RecapSeconds before it, oldest first, both as [seconds before the death,
