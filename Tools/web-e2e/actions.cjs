@@ -8,11 +8,19 @@
 // - with everything picked and mobs included, the Abilities table's uses must add up to every use in the data; clicking
 //   a player must list their abilities adding up to their uses; By ability, clicking the top one must list its users
 //   adding up to its uses; 'forge:open' must open a named player;
+// - Compare, with the top three raiders added one by one from its list: the address must name them (compare=), each one's
+//   uses per minute must add up to their uses (the table's counts, the Everything row, the marks in their lanes), each
+//   ability's Used by its users, and each group of lanes must be, in the table's order, the abilities that player used
+//   and those at least half of them used; Back and Forward must step through the players added (and a fresh raid page
+//   open the same), and from Compare with nobody picked yet (compare=-) back to where it was started (the list, or a
+//   player's abilities) and forward to it again (a fresh raid page opening it too); another tab and back must keep the
+//   comparison and its address; a Same class pick must compare players all guessed that class. The class guessed for
+//   each raider comes back for the report;
 // - the Buffs & Debuffs tab must say uptime is an estimate, and its targets' landings add up to every landing in the data
 //   (or, with none, say so); the target with the most gaps must have an up-and-down strip per effect, each drawing the
 //   gaps its table counts, all over the same time, and hovering a gap must say when it was down.
-// Screenshots: abilities.png, abilities-player.png, abilities-ability.png, buffs.png and buffs-strips.png, at 1280 and
-// 1920 wide (abilities-1920.png and so on).
+// Screenshots: abilities.png, abilities-player.png, abilities-ability.png, abilities-compare.png,
+// abilities-compare-class.png, buffs.png and buffs-strips.png, at 1280 and 1920 wide (abilities-1920.png and so on).
 const path = require('path');
 const { showView } = require('./views.cjs');
 
@@ -108,6 +116,217 @@ async function showAll(page, view) {
 
 async function shoot(page, view, name, folder) {
   await page.locator(`[data-view="${view}"]`).screenshot({ path: path.join(folder, `${name}.png`) });
+}
+
+const chips = (page, n, timeout = 30000) => page.waitForFunction((n) => document.querySelectorAll('[data-view="abilities"] .ac-chip').length === n &&
+  !document.querySelector('[data-view="abilities"] .ac-loading'), n, { timeout }).then(() => true, () => false);
+const compared = (page) => new URL(page.url()).searchParams.get('compare');
+// Compare's lanes are drawn on the next frame: a group per player.
+const drawn = (page, n) => page.waitForFunction((n) => document.querySelectorAll('[data-view="abilities"] .ac-lane.group').length === n, n,
+  { timeout: 30000 }).catch(() => {});
+// Waits until the address has compare=want (null: none), the view is drawn and shows the mode, and, comparing, n players
+// (with view, n is the player's name its abilities are for); false if it doesn't.
+const settled = (page, want, mode, n) => page.waitForFunction(([want, mode, n]) => {
+  const view = document.querySelector('[data-view="abilities"]');
+  const query = new URLSearchParams(location.search);
+  if (query.get('compare') !== want || query.get('tab') !== 'abilities' || view.querySelector('.ac-loading')) return false;
+  if (view.querySelector('button.ac-mode[aria-pressed="true"]')?.dataset.mode !== mode) return false;
+  if (mode === 'compare') return view.querySelectorAll('.ac-chip').length === n && !!view.querySelector('select.ac-cmp-add');
+  return n === null || view.querySelector('.ac-who h3')?.textContent === n;
+}, [want, mode, n], { timeout: 30000 }).then(() => true, () => false);
+// What the Abilities tab shows, for a problem.
+const showing = (page) => page.evaluate(() => {
+  const view = document.querySelector('[data-view="abilities"]');
+  const query = new URLSearchParams(location.search);
+  return `${view.querySelector('button.ac-mode[aria-pressed="true"]')?.dataset.mode} (${view.querySelectorAll('.ac-chip').length} players, ` +
+    `${view.querySelector('.ac-who h3')?.textContent ?? 'the list'}) on tab=${query.get('tab')}, compare=${query.get('compare')}`;
+});
+// The address opened on a fresh page, as a copied link: whether test (run in the page with arg) comes true.
+async function freshly(page, test, arg) {
+  const fresh = await page.context().newPage();
+  await fresh.setViewportSize(page.viewportSize());
+  await fresh.goto(page.url());
+  const ok = await fresh.waitForFunction(test, arg, { timeout: 180000 }).then(() => true, () => false);
+  const players = await fresh.locator('[data-view="abilities"] .ac-chip').evaluateAll((list) => list.map((c) => c.dataset.player).join(','));
+  await fresh.close();
+  return { ok, players };
+}
+
+// Compare on the current pick: the top three raiders (two when that's all there are), added one by one from its list.
+async function checkCompare(page, folder, label, suffix, problems, r) {
+  const root = page.locator('[data-view="abilities"]');
+  const out = r[label].compare = {};
+  await showView(page, 'abilities', {});
+  await root.locator('tr[data-actor]').first().waitFor({ timeout: 60000 }).catch(() => {});
+  if (await root.locator('input.ac-mobs').isChecked()) await root.locator('input.ac-mobs').uncheck();
+  const raiders = await root.locator('tr[data-actor]').evaluateAll((rows) => rows.map((row) => ({ name: row.dataset.actor, uses: Number(row.dataset.count) })));
+  const top = raiders.slice(0, 3);
+  if (top.length < 2) {
+    out.skipped = 'fewer than two raiders';
+    return;
+  }
+  const uses = Object.fromEntries(top.map((p) => [p.name, p.uses]));
+  const names = top.map((p) => p.name);
+  await root.locator('button.ac-mode[data-mode="compare"]').click();
+  const started = Date.now();
+  const state = await page.waitForFunction(() => {
+    const s = document.querySelector('[data-view="abilities"] .ac-cmp-same')?.dataset.state;
+    return s && s !== 'working' && s;
+  }, null, { timeout: 300000 }).then((h) => h.jsonValue(), () => 'working');
+  out.classesMs = Date.now() - started;
+  if (state !== 'done') problems.push(`${label}: Compare's classes ${state === 'none' ? 'weren\'t worked out (no spell catalog)' : 'took over 5 minutes'}`);
+  const guessed = await root.locator('select.ac-cmp-add option:not([value=""])').evaluateAll((list) =>
+    Object.fromEntries(list.map((o) => [o.value, o.dataset.class ?? null])));
+  r.classes ??= guessed;
+  out.raiders = Object.keys(guessed).length;
+  out.guessed = Object.values(guessed).filter(Boolean).length;
+
+  // Compare with nobody picked yet is in the address too (compare=-): Back goes to the list it was started from and
+  // Forward comes back to it; the same from a player's abilities (actor=), and a fresh raid page opens it.
+  const empty = [];
+  if (!await settled(page, '-', 'compare', 0)) empty.push(`started: ${await showing(page)}`);
+  await page.goBack({ waitUntil: 'commit' });
+  if (!await settled(page, null, 'players', null)) empty.push(`Back: ${await showing(page)}`);
+  await page.goForward({ waitUntil: 'commit' });
+  if (!await settled(page, '-', 'compare', 0)) empty.push(`Forward: ${await showing(page)}`);
+  await showView(page, 'abilities', { actor: names[0] });
+  if (!await settled(page, null, 'players', names[0])) empty.push(`${names[0]}'s abilities: ${await showing(page)}`);
+  await root.locator('button.ac-mode[data-mode="compare"]').click();
+  if (!await settled(page, '-', 'compare', 0)) empty.push(`started from ${names[0]}: ${await showing(page)}`);
+  await page.goBack({ waitUntil: 'commit' });
+  if (!await settled(page, null, 'players', names[0])) empty.push(`Back to ${names[0]}: ${await showing(page)}`);
+  await page.goForward({ waitUntil: 'commit' });
+  if (!await settled(page, '-', 'compare', 0)) empty.push(`Forward from ${names[0]}: ${await showing(page)}`);
+  if (/\/raid\.html/.test(page.url()) && !suffix) {
+    const got = await freshly(page, () => {
+      const view = document.querySelector('[data-view="abilities"]');
+      return view.querySelector('button.ac-mode[aria-pressed="true"]')?.dataset.mode === 'compare' && view.querySelector('select.ac-cmp-add') &&
+        !view.querySelector('.ac-chip') && !view.querySelector('.ac-loading');
+    });
+    out.freshEmpty = got.ok;
+    if (!got.ok) empty.push('on a fresh page it isn\'t Compare with nobody picked');
+  }
+  for (const e of empty) problems.push(`${label}: Compare with nobody picked, ${e}`);
+
+  for (const [i, name] of names.entries()) {
+    await root.locator('select.ac-cmp-add').selectOption(name);
+    if (!await chips(page, i + 1)) {
+      problems.push(`${label}: picking ${name} in Compare's list didn't add them`);
+      return;
+    }
+  }
+  out.address = compared(page);
+  if (out.address !== names.join(',')) problems.push(`${label}: comparing ${names.join(', ')}, the address says compare=${out.address}`);
+  await drawn(page, names.length);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shoot(page, 'abilities', `abilities-compare${suffix}`, folder);
+
+  // Each one's uses per minute add up to their uses; Used by says who; each group of lanes is, in the table's order, the
+  // abilities that player used and those at least half of them used.
+  // Show all (both the lanes and the table); the lanes are drawn on the next frame.
+  for (let i = 0; i < 3; i++) {
+    await showAll(page, 'abilities');
+    await drawn(page, names.length);
+    if (!await root.locator('button.more').count()) break;
+  }
+  const seen = await root.evaluate((view) => {
+    const rows = [...view.querySelectorAll('tr[data-ability]')];
+    const counts = {};
+    let wrongUsers = 0;
+    for (const row of rows) {
+      let used = 0;
+      for (const td of row.querySelectorAll('td[data-player]')) {
+        counts[td.dataset.player] = (counts[td.dataset.player] ?? 0) + Number(td.dataset.count);
+        if (Number(td.dataset.count)) used++;
+      }
+      if (used !== Number(row.dataset.users)) wrongUsers++;
+    }
+    const everything = Object.fromEntries([...view.querySelectorAll('tr.ac-cmp-all td[data-player]')].map((td) => [td.dataset.player, Number(td.dataset.count)]));
+    const groups = [];
+    for (const lane of view.querySelectorAll('.ac-lane')) {
+      if (lane.classList.contains('group')) groups.push({ labels: [], marks: 0 });
+      else if (groups.length) {
+        groups.at(-1).labels.push(lane.querySelector('.ac-label').textContent);
+        groups.at(-1).marks += lane.querySelectorAll('.ac-tick:not(.bad)').length;
+      }
+    }
+    const cut = (n) => n.length > 24 ? `${n.slice(0, 23)}…` : n;
+    const table = rows.map((row) => ({ name: cut(row.dataset.ability), users: Number(row.dataset.users),
+      used: [...row.querySelectorAll('td[data-player]')].map((td) => Number(td.dataset.count) > 0) }));
+    return { counts, everything, wrongUsers, groups, table };
+  });
+  out.abilities = seen.table.length;
+  out.shared = seen.table.filter((t) => t.users > 1).length;
+  for (const [i, name] of names.entries()) {
+    if (seen.counts[name] !== uses[name] || seen.everything[name] !== uses[name]) {
+      problems.push(`${label}: Compare's table has ${name} at ${seen.counts[name]} uses (Everything ${seen.everything[name]}), not ${uses[name]}`);
+    }
+    const group = seen.groups[i];
+    if (!group) continue;
+    if (group.marks !== uses[name]) problems.push(`${label}: ${name}'s lanes in Compare have ${group.marks} marks, not ${uses[name]}`);
+    const want = seen.table.filter((t) => t.used[i] || t.users > 1 && t.users >= names.length / 2).map((t) => t.name);
+    if (group.labels.join('|') !== want.join('|')) {
+      const at = want.findIndex((w, k) => group.labels[k] !== w);
+      problems.push(`${label}: ${name}'s lanes in Compare are ${group.labels.length} from ${group.labels[at]}, not ${want.length} from ${want[at]}`);
+    }
+  }
+  if (seen.groups.length !== names.length) problems.push(`${label}: Compare draws ${seen.groups.length} groups of lanes for ${names.length} players`);
+  if (seen.wrongUsers) problems.push(`${label}: ${seen.wrongUsers} of Compare's rows say a different number of users than used them`);
+
+  // Back and Forward step through the players added; a copied address opens the same on a fresh raid page.
+  await page.goBack({ waitUntil: 'commit' });
+  const back = await chips(page, names.length - 1);
+  if (!back || compared(page) !== names.slice(0, -1).join(',')) {
+    problems.push(`${label}: Back from comparing ${names.length} shows ${await root.locator('.ac-chip').count()} players, the address compare=${compared(page)}`);
+  }
+  await page.goForward({ waitUntil: 'commit' });
+  if (!await chips(page, names.length) || compared(page) !== names.join(',')) {
+    problems.push(`${label}: Forward again shows ${await root.locator('.ac-chip').count()} players, the address compare=${compared(page)}`);
+  }
+  // Another tab and back keeps the comparison, in the address too; Back goes to that tab and Forward to the comparison.
+  const tab = (key) => page.locator(`.report-tab[data-tab="${key}"]`);
+  if (await tab('deaths').count()) {
+    const trip = [];
+    await tab('deaths').click();
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('tab') === 'deaths', null, { timeout: 10000 }).catch(() => {});
+    await tab('abilities').click();
+    if (!await settled(page, names.join(','), 'compare', names.length)) trip.push(`back on Abilities: ${await showing(page)}`);
+    await page.goBack({ waitUntil: 'commit' });
+    const at = await page.waitForFunction(() => new URLSearchParams(location.search).get('tab') === 'deaths', null, { timeout: 10000 })
+      .then(() => true, () => false);
+    if (!at) trip.push(`Back: ${await showing(page)}`);
+    await page.goForward({ waitUntil: 'commit' });
+    if (!await settled(page, names.join(','), 'compare', names.length)) trip.push(`Forward: ${await showing(page)}`);
+    for (const t of trip) problems.push(`${label}: Compare → Deaths → Abilities, ${t}`);
+    out.tabTrip = !trip.length;
+  } else out.tabTrip = null;
+  if (/\/raid\.html/.test(page.url()) && !suffix) {
+    const got = await freshly(page, (n) => document.querySelectorAll('[data-view="abilities"] .ac-chip').length === n &&
+      document.querySelector('[data-view="abilities"] tr[data-ability]'), names.length);
+    out.fresh = got.ok && got.players === names.join(',');
+    if (!out.fresh) problems.push(`${label}: the compare address opened on a fresh page compares "${got.players}"`);
+  }
+
+  // Same class: everyone guessed one class.
+  const same = root.locator('button.ac-same:not(.add)').first();
+  if (await same.count()) {
+    const cls = await same.getAttribute('data-class');
+    const n = Number(await same.getAttribute('data-players'));
+    await same.click();
+    const ok = await chips(page, n);
+    const heads = await root.locator('th[data-player]').evaluateAll((list) => list.map((th) => th.dataset.class ?? null));
+    out.sameClass = { class: cls, players: n };
+    if (!ok || heads.length !== n || heads.some((c) => c !== cls)) problems.push(`${label}: Same class ${cls} (${n}) compares ${heads.join(', ')}`);
+    if (await root.locator(`button.ac-same[data-class="${cls}"]:not(.on)`).count()) problems.push(`${label}: Same class ${cls} isn't marked on`);
+    await drawn(page, n);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await shoot(page, 'abilities', `abilities-compare-class${suffix}`, folder);
+  } else out.sameClass = null;
+
+  // Everyone again: Compare off, and the address with it.
+  await root.locator('button.ac-back').click();
+  await root.locator('tr[data-actor]').first().waitFor({ timeout: 30000 }).catch(() => {});
+  if (await root.locator('.ac-cmp-bar').count() || compared(page) !== null) problems.push(`${label}: ← Everyone left Compare on (compare=${compared(page)})`);
 }
 
 // A target's strips, from the legend down through (at most 1500 pixels of) its tables, taken from the top of the page so
@@ -227,6 +446,8 @@ async function checkViews(page, folder) {
       const opened = await root.locator('.ac-who h3').textContent().catch(() => '');
       if (opened !== actor) problems.push(`${label}: forge:open { actor } opened "${opened}"`);
       await root.locator('button.ac-back').click();
+
+      await checkCompare(page, folder, label, suffix, problems, r);
     } else if (want.uses) problems.push(`${label}: Abilities lists nobody`);
 
     // Buffs & Debuffs.
@@ -435,6 +656,170 @@ async function checkSample(context, base, folder) {
   await showView(page, 'buffs', { target: 'Tankard', effect: 'Shield of Words' });
   await page.evaluate(() => window.scrollTo(0, 0));
   await shoot(page, 'buffs', 'buffs-sample', folder);
+  await page.close();
+  problems.push(...await checkCompareSample(context, base, folder));
+  return problems;
+}
+
+// Compare on a constructed raid with a stub spell catalog: classes, uses per minute and lanes as worked out by hand below.
+// Screenshots: abilities-compare-sample.png, abilities-compare-sample-three.png.
+async function checkCompareSample(context, base, folder) {
+  const problems = [];
+  const problem = (text) => problems.push(`compare sample: ${text}`);
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.goto(new URL('style.css', base).href);
+  await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${new URL('style.css', base).href}"></head><body><main>
+    <section class="card ac-card" data-view="abilities" hidden></section></main></body></html>`);
+  await page.evaluate(() => {
+    // Ten minutes. Monka (14 uses): Fists of Wu 6, Flying Kick 4, Eagle Strike 2, Mend 1, Shrink 1. Monkb (10): Fists of
+    // Wu 3, Flying Kick 5, Mend 2, and a Mend interrupted. Clerica (7): Shield of Words 2, Complete Heal 2, Remedy, Divine
+    // Aura, Radiant Cure. Mystery (5): Fists of Wu, Flying Kick, Eagle Strike, Shield of Words, Complete Heal. Utilo (4):
+    // Gate, Shrink, Taunt 2. Clericb (1): Complete Heal; a sand giant: Ground Stomp.
+    const first = {
+      number: 1, start: '2025-01-01 21:00:00', seconds: 600,
+      names: ['Monka', 'Monkb', 'Clerica', 'Mystery', 'Utilo', 'a sand giant', 'Fists of Wu', 'Flying Kick', 'Mend', 'Eagle Strike',
+        'Shrink', 'Shield of Words Rk. II', 'Shield of Words', 'Complete Heal', 'Remedy', 'Divine Aura', 'Radiant Cure', 'Gate', 'Taunt',
+        'Ground Stomp', 'Clericb'],
+      raid: [0, 1, 2, 3, 4, 20],
+      spells: [[6, 6, -1, 1], [7, 7, -1, -1], [8, 8, -1, 1], [9, 9, -1, -1], [10, 10, -1, 1], [11, 12, 60, 1], [13, 13, -1, 1],
+        [14, 14, -1, 1], [15, 15, -1, 1], [16, 16, -1, 1], [17, 17, -1, 1], [18, 18, -1, -1], [19, 19, -1, -1]],
+      uses: [
+        ...[10, 70, 130, 190, 250, 310].map((at) => [at, 0, 6, 1]), ...[20, 80, 140, 200].map((at) => [at, 0, 7, 1]), [300, 0, 8, 1],
+        [30, 0, 9, 1], [90, 0, 9, 1], [5, 0, 10, 0],
+        ...[15, 135, 255].map((at) => [at, 1, 6, 1]), ...[25, 85, 145, 205, 265].map((at) => [at, 1, 7, 1]), [100, 1, 8, 1], [400, 1, 8, 1],
+        [0, 2, 11, 0], [200, 2, 11, 0], [50, 2, 13, 0], [150, 2, 13, 0], [60, 2, 14, 0], [250, 2, 15, 0], [260, 2, 16, 0],
+        [40, 3, 6, 1], [45, 3, 7, 1], [50, 3, 9, 1], [55, 3, 11, 0], [65, 3, 13, 0],
+        [500, 4, 17, 0], [510, 4, 10, 0], [520, 4, 18, 1], [530, 4, 18, 1],
+        [70, 20, 13, 0], [100, 5, 19, 1]
+      ],
+      interrupts: [[160, 1, 8]],
+      effects: [], fades: [], deaths: [], fought: [5]
+    };
+    // Twenty minutes on, not picked: Clericb's Shield of Words and Remedy, which make Clericb a Cleric over the raid.
+    const second = {
+      number: 2, start: '2025-01-01 21:20:00', seconds: 300,
+      names: ['Clericb', 'Shield of Words Rk. III', 'Shield of Words', 'Remedy'],
+      raid: [0], spells: [[1, 2, 60, 1], [3, 3, -1, 1]],
+      uses: [[10, 0, 1, 0], [20, 0, 3, 0]], interrupts: [], effects: [], fades: [], deaths: [], fought: []
+    };
+    const fights = { 1: first, 2: second };
+    const call = async (command, { number }) => command === 'actions' ? fights[number] ?? null : null;
+    const key = {};
+    window.ForgeViews = { segments: {
+      breakdown: () => ({ call, key, seconds: 600, labels: { 1: 'Fight 1' }, fights: [{ number: 1, mobs: null }] }),
+      data: () => ({ fights: [{ number: 1, start: first.start, mobs: [] }, { number: 2, start: second.start, mobs: [] }] })
+    } };
+    // Level 254 (alternate abilities) doesn't count: were it to, Clerica's Divine Aura and Radiant Cure would leave Cleric
+    // at 3 of 5. Mystery is Monk 3 of 5 and Cleric 2 (no guess); Utilo has Shaman 2 at most (Gate, Shrink; Taunt has none).
+    const classes = { 'fists of wu': 'MNK/100', 'flying kick': 'MNK/30', mend: 'MNK/10', 'eagle strike': 'MNK/50', shrink: 'SHM/40 BST/45 MNK/254',
+      'shield of words': 'CLR/105', 'complete heal': 'CLR/39', remedy: 'CLR/51 DRU/60', 'divine aura': 'PAL/254', 'radiant cure': 'PAL/254 SHD/254',
+      gate: 'CLR/4 DRU/4 SHM/5 NEC/4 MAG/4 ENC/4 WIZ/4', taunt: null, 'ground stomp': 'ALL/1' };
+    window.ForgeSpells = { describe: async (name) => {
+      const family = name.replace(/ Rk\. ?[IVX]+$/, '').toLowerCase();
+      return family in classes ? { name, description: '', duration: null, beneficial: true, classes: classes[family] } : null;
+    } };
+  });
+  for (const file of ['actions.js', 'abilities.js']) await page.addScriptTag({ content: await (await fetch(new URL(file, base))).text() });
+  await page.evaluate(() => window.ForgeViews.abilities.show((...a) => window.ForgeViews.segments.breakdown().call(...a)));
+  const ab = page.locator('[data-view="abilities"]');
+  const done = () => page.waitForFunction(() => document.querySelector('[data-view="abilities"] .ac-cmp-same')?.dataset.state === 'done', null,
+    { timeout: 10000 }).then(() => true, () => false);
+  const list = async (selector, map) => (await ab.locator(selector).evaluateAll(map)).join();
+  const rows = () => list('tr[data-ability]', (nodes) => nodes.map((n) => `${n.dataset.ability}:${n.dataset.users}:` +
+    `${[...n.querySelectorAll('td[data-player]')].map((c) => c.textContent).join('/')}:${n.lastChild.textContent}`));
+  const text = (nodes) => nodes.map((n) => n.textContent);
+  const players = (nodes) => nodes.map((n) => n.dataset.player);
+  // The lanes are drawn on the next frame.
+  const labels = async () => {
+    await ab.locator('.ac-lane').first().waitFor({ timeout: 10000 }).catch(() => {});
+    return list('.ac-lane .ac-label', text);
+  };
+
+  // Classes: over the whole raid, not just the pick (Clericb), with nothing guessed where the spells don't agree.
+  await showView(page, 'abilities', { compare: '-' });
+  if (!await done()) problem(`classes weren't worked out: ${(await ab.innerText()).slice(0, 300)}`);
+  const options = await list('select.ac-cmp-add option:not([value=""])', (nodes) => nodes.map((n) => `${n.value}:${n.dataset.class ?? '-'}`));
+  if (options !== 'Monka:Monk,Monkb:Monk,Clerica:Cleric,Mystery:-,Utilo:-,Clericb:Cleric') problem(`the players to pick are ${options}`);
+  const picks = await list('button.ac-same', (nodes) => nodes.map((n) => `${n.dataset.class}:${n.dataset.players}`));
+  if (picks !== 'Cleric:2,Monk:2') problem(`Same class offers ${picks}`);
+  if (!await ab.locator('.ac-cmp-few').count() || await ab.locator('.ac-chip').count()) problem('with nobody picked (compare=-), Compare doesn\'t ask for players');
+
+  // Same class: the monks. Per minute over the 10 minutes picked; abilities both used first (Fists of Wu and Flying Kick
+  // 9 uses each, by name), then Monka's own.
+  await ab.locator('button.ac-same[data-class="Monk"]').click();
+  await ab.locator('tr[data-ability]').first().waitFor({ timeout: 10000 }).catch(() => problem('Same class Monk compared nobody'));
+  const monks = await rows();
+  if (monks !== 'Fists of Wu:2:0.60/0.30:All,Flying Kick:2:0.40/0.50:All,Mend:2:0.10/0.20:All,Eagle Strike:1:0.20/—:Only Monka,' +
+    'Shrink:1:0.10/—:Only Monka') problem(`the monks' table is ${monks}`);
+  const everything = await list('tr.ac-cmp-all td[data-player]', (nodes) => nodes.map((n) => `${n.dataset.player}:${n.dataset.count}:${n.textContent}`));
+  if (everything !== 'Monka:14:1.4,Monkb:10:1.0') problem(`the monks' Everything row is ${everything}`);
+  const sum = await ab.locator('.ac-cmp-sum').evaluate((n) => `${n.dataset.common}/${n.dataset.some}`).catch(() => '');
+  if (sum !== '3/2') problem(`the monks share ${sum} abilities, not 3/2`);
+  const monkLanes = await labels();
+  if (monkLanes !== 'Monka · Monk,Fists of Wu,Flying Kick,Mend,Eagle Strike,Shrink,Monkb · Monk,Fists of Wu,Flying Kick,Mend') problem(`the monks' lanes are ${monkLanes}`);
+  // 14 + 14 marks for Monka, 11 + 11 for Monkb (with the interrupted Mend).
+  const marks = await ab.locator('.ac-tick').count();
+  if (marks !== 50) problem(`the monks' lanes have ${marks} marks, not 50`);
+  if (!await ab.locator('button.ac-same.on[data-class="Monk"]').count()) problem('Same class Monk isn\'t marked on');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shoot(page, 'abilities', 'abilities-compare-sample', folder);
+
+  // A third, from the list: Mend and Eagle Strike (two of the three each) get an empty lane where one didn't use them.
+  await ab.locator('select.ac-cmp-add').selectOption('Mystery');
+  await page.waitForFunction(() => document.querySelectorAll('[data-view="abilities"] .ac-chip').length === 3, null, { timeout: 10000 })
+    .catch(() => problem('picking Mystery didn\'t add them'));
+  const three = await labels();
+  if (three !== 'Monka · Monk,Fists of Wu,Flying Kick,Eagle Strike,Mend,Shrink,Monkb · Monk,Fists of Wu,Flying Kick,Eagle Strike,Mend,' +
+    'Mystery,Fists of Wu,Flying Kick,Eagle Strike,Mend,Complete Heal,Shield of Words') problem(`three players' lanes are ${three}`);
+  const empty = await list('.ac-lane.none .ac-label', text);
+  if (empty !== 'Eagle Strike,Mend') problem(`the empty lanes are ${empty}`);
+  const usedBy = await list('tr[data-ability="Eagle Strike"], tr[data-ability="Mend"]', (nodes) => nodes.map((n) => n.lastChild.textContent));
+  if (usedBy !== 'Monka, Mystery,Monka, Monkb') problem(`Eagle Strike and Mend are used by ${usedBy}`);
+  if (await ab.locator('button.ac-same.on, button.ac-same.add').count()) problem('three players of two classes mark or suggest a class');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shoot(page, 'abilities', 'abilities-compare-sample-three', folder);
+
+  // One player (any case): the rest of their class is offered; a name not in the pick stays listed.
+  await showView(page, 'abilities', { compare: 'monkb' });
+  await done();
+  const offer = await ab.locator('button.ac-same.add').textContent().catch(() => '');
+  if (offer !== '+ the other Monk, Monka') problem(`with Monkb alone, Compare offers "${offer}"`);
+  await ab.locator('button.ac-same.add').click().catch(() => {});
+  await page.waitForFunction(() => document.querySelectorAll('[data-view="abilities"] .ac-chip').length === 2, null, { timeout: 10000 }).catch(() => {});
+  const added = await list('.ac-chip', players);
+  if (added !== 'Monkb,Monka') problem(`taking the offer compares ${added}`);
+  await showView(page, 'abilities', { compare: 'Clerica,Nobody' });
+  await done();
+  const gone = await list('.ac-chip', (nodes) => nodes.map((n) => `${n.dataset.player}:${n.dataset.class ?? '-'}:${n.classList.contains('gone')}`));
+  if (gone !== 'Clerica:Cleric:false,Nobody:-:true' || !await ab.locator('.ac-cmp-few').count()) problem(`Clerica and Nobody show as ${gone}`);
+  // The clerics: Clericb's spells in fight 2 made them a Cleric, but only the pick's are counted.
+  await showView(page, 'abilities', { compare: 'Clerica,Clericb' });
+  await ab.locator('tr[data-ability]').first().waitFor({ timeout: 10000 }).catch(() => {});
+  const clerics = await rows();
+  if (clerics !== 'Complete Heal:2:0.20/0.10:All,Shield of Words:1:0.20/—:Only Clerica,Divine Aura:1:0.10/—:Only Clerica,' +
+    'Radiant Cure:1:0.10/—:Only Clerica,Remedy:1:0.10/—:Only Clerica') problem(`the clerics' table is ${clerics}`);
+  const heads = await list('th[data-player]', (nodes) => nodes.map((n) => `${n.dataset.player}:${n.dataset.class}`));
+  if (heads !== 'Clerica:Cleric,Clericb:Cleric') problem(`the clerics' columns are ${heads}`);
+
+  // Out of Compare: By ability and ← Everyone; a player's "Compare with others"; no catalog, no classes.
+  await ab.locator('button.ac-mode[data-mode="abilities"]').click();
+  if (await ab.locator('button.ac-mode[data-mode="abilities"]').getAttribute('aria-pressed') !== 'true' || await ab.locator('.ac-cmp-bar').count()) {
+    problem('By ability didn\'t leave Compare');
+  }
+  await showView(page, 'abilities', { actor: 'Monka' });
+  await ab.locator('button.ac-to-compare').click().catch(() => problem('Monka\'s abilities have no Compare with others'));
+  await done();
+  const fromPlayer = await list('.ac-chip', players);
+  const suggested = await ab.locator('button.ac-same.add').getAttribute('data-players').catch(() => null);
+  if (fromPlayer !== 'Monka' || suggested !== '1') problem(`Compare with others from Monka compares ${fromPlayer}, offering ${suggested}`);
+  await ab.locator('button.ac-back').click();
+  if (!await ab.locator('tr[data-actor]').first().waitFor({ timeout: 10000 }).then(() => true, () => false)) problem('← Everyone didn\'t leave Compare');
+  await page.evaluate(() => { delete window.ForgeSpells; });
+  await showView(page, 'abilities', { compare: 'Monka,Monkb' });
+  await ab.locator('tr[data-ability]').first().waitFor({ timeout: 10000 }).catch(() => {});
+  const none = await ab.locator('.ac-cmp-same').getAttribute('data-state').catch(() => '');
+  if (none !== 'none' || await ab.locator('.ac-class, button.ac-same').count()) problem(`with no spell catalog, Same class is "${none}" with guesses shown`);
   await page.close();
   return problems;
 }
