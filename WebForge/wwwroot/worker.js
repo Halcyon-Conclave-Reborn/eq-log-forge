@@ -82,6 +82,8 @@ const commands = {
   deaths: ({ number }) => JSON.parse(bridge.Deaths(number)),
   // One fight's graphs over time (graphs.js).
   graphs: ({ number }) => JSON.parse(bridge.Graphs(number)),
+  // One fight's casts, abilities, interrupts and spell effects, for the Abilities and Buffs & Debuffs tabs (abilities.js, buffs.js).
+  actions: ({ number }) => JSON.parse(bridge.Actions(number)),
   // The Loot view (loot.js).
   loot: ({ settings }) => JSON.parse(bridge.Loot(settings)),
   lootHolders: ({ query }) => JSON.parse(bridge.LootHolders(query)),

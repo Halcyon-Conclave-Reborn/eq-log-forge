@@ -428,6 +428,8 @@
     window.ForgeViews?.meters?.clear();
     window.ForgeViews?.tabs?.clear();
     window.ForgeViews?.graphs?.clear();
+    window.ForgeViews?.abilities?.clear();
+    window.ForgeViews?.buffs?.clear();
   }
 
   function metric(label, value) {
@@ -465,6 +467,8 @@
     window.ForgeViews?.events?.show(call, r);
     window.ForgeViews?.meters?.show(call, r);
     window.ForgeViews?.graphs?.show(call, r);
+    window.ForgeViews?.abilities?.show(call, r);
+    window.ForgeViews?.buffs?.show(call, r);
   }
 
   async function download() {

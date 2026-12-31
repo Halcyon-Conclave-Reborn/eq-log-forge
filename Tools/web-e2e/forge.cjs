@@ -20,6 +20,9 @@
 // The Deaths tab's timelines must match the downloaded master log (deaths.cjs; deaths.png, deaths-detail.png). The Events
 // tab's rows must be the downloaded master log's lines fight by fight, and its filters and clicks must work (events.cjs;
 // events-1280.png, events-1920.png).
+// The Abilities and Buffs & Debuffs tabs must add up to each fight's actions, whose spells begun must be the downloaded
+// master log's cast lines, and draw a constructed fight with effects as worked out by hand (actions.cjs; abilities*.png,
+// buffs*.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -32,6 +35,7 @@ const { checkTabs } = require('./tabs.cjs');
 const { showView } = require('./views.cjs');
 const { checkDeaths } = require('./deaths.cjs');
 const { checkGraphs } = require('./graphs.cjs');
+const actions = require('./actions.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -360,6 +364,13 @@ function native(c, start, end, folder) {
     r.tabs = tabs.r;
     problems.push(...tabs.problems.map((p) => `${c.name}: tabs: ${p}`));
 
+    // Abilities and Buffs & Debuffs (actions.cjs); the casts are checked against the master log once it's downloaded.
+    const actionData = await actions.checkData(page);
+    const actionViews = await actions.checkViews(page, folder);
+    r.actions = { bytes: actionData.bytes, largest: actionData.largest, views: actionViews.r };
+    problems.push(...[...actionData.problems, ...actionViews.problems].map((p) => `${c.name}: actions: ${p}`));
+    if (!Object.keys(results).length) problems.push(...(await actions.checkSample(context, page.url(), folder)).map((p) => `actions: ${p}`));
+
     await showView(page, 'logs');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
     const saved = path.join(folder, download.suggestedFilename());
@@ -378,6 +389,10 @@ function native(c, start, end, folder) {
     r.sameName = expected.name === download.suggestedFilename();
     r.identical = web.equals(expected.bytes);
     r.bytes = web.length;
+    const cast = actions.countLog(web.toString('utf8'), actionData.fights);
+    const sums = (key) => actionData.fights.reduce((n, f) => n + f[key], 0);
+    Object.assign(r.actions, cast.r, Object.fromEntries(['abilities', 'interrupts', 'landings', 'carried', 'timed', 'fades', 'deaths'].map((k) => [k, sums(k)])));
+    problems.push(...cast.problems.map((p) => `${c.name}: actions: ${p}`));
     if (!r.identical || !r.sameName) problems.push(`${c.name}: web master log differs from the command-line Forge`);
 
     // The Deaths tab, every death against the master log (deaths.cjs; deaths.png, deaths-detail.png).

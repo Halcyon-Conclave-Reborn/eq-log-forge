@@ -20,6 +20,8 @@
 //   the stored segments.json, everything picked to the whole raid's (segments.cjs), and every pick's player breakdowns,
 //   from the stored breakdown-N.json (which must equal the engine's), to the picker's rows (breakdown.cjs); the stored
 //   events-N.json must equal the engine's, and the Events tab's rows the stored master log's lines (events.cjs);
+//   the Abilities and Buffs & Debuffs tabs, from the stored actions-N.json (which must equal the engine's, its spells
+//   begun the stored master log's cast lines), must add up (actions.cjs);
 // - each part is read in its tab of the report; every tab opens, the Damage Done, Healing and Damage Taken tables match
 //   the Summary, Back/Forward step through tabs and open rows, a copied address (tab, open row, pick) opens the same in
 //   a fresh page, the old raid.html#<id> still opens the report, and only another raid's address reloads (tabs.cjs);
@@ -68,6 +70,7 @@ const { checkTabs, checkAddress } = require('./tabs.cjs');
 const { showView } = require('./views.cjs');
 const { checkDeaths } = require('./deaths.cjs');
 const { checkGraphs } = require('./graphs.cjs');
+const actions = require('./actions.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
@@ -355,6 +358,7 @@ function native(reference, start, end, clips, folder) {
       for (const f of got.fights.fights) got[`events-${f.number}`] = await call('events', { number: f.number });
       for (const f of got.fights.fights) got[`deaths-${f.number}`] = await call('deaths', { number: f.number });
       for (const f of got.fights.fights) got[`graphs-${f.number}`] = await call('graphs', { number: f.number });
+      for (const f of got.fights.fights) got[`actions-${f.number}`] = await call('actions', { number: f.number });
       got.loot = await call('loot', { settings: JSON.stringify({ everything: true }) });
       got.lootSettings = [];
       for (const s of lootSettings) got.lootSettings.push(await call('loot', { settings: JSON.stringify(s) }));
@@ -408,6 +412,22 @@ function native(reference, start, end, clips, folder) {
       const raw = await read(`graphs-${f.number}.json`, false);
       if (!same(JSON.parse(raw.toString('utf8')), engine[`graphs-${f.number}`])) problem(`graphs-${f.number}.json differs from the engine's answer`);
       Object.assign(r.graphs, { files: r.graphs.files + 1, bytes: r.graphs.bytes + raw.length, largest: Math.max(r.graphs.largest, raw.length) });
+    }
+    // Each fight's actions (Abilities, Buffs & Debuffs), and its spells begun against the stored master log's cast lines.
+    if (!manifest.actions) problem('the manifest doesn\'t say the actions are stored');
+    r.actions = { files: 0, bytes: 0, largest: 0 };
+    for (const f of engine.fights.fights) {
+      const raw = await read(`actions-${f.number}.json`, false);
+      if (!same(JSON.parse(raw.toString('utf8')), engine[`actions-${f.number}`])) problem(`actions-${f.number}.json differs from the engine's answer`);
+      Object.assign(r.actions, { files: r.actions.files + 1, bytes: r.actions.bytes + raw.length, largest: Math.max(r.actions.largest, raw.length) });
+    }
+    if (manifest.exportable) {
+      const cast = actions.countLog((await read(manifest.fileName, false)).toString('utf8'), engine.fights.fights.map((f) => {
+        const a = engine[`actions-${f.number}`];
+        return { number: f.number, start: a.start, seconds: a.seconds, casts: a.uses.filter((u) => u[3] === 0).length };
+      }));
+      Object.assign(r.actions, cast.r);
+      for (const p of cast.problems) problem(`actions: ${p}`);
     }
     if (manifest.fights !== engine.fights.fights.length) problem(`the manifest lists ${manifest.fights} fights, the engine ${engine.fights.fights.length}`);
     // What the raid fought: the case's bosses, and the name they suggest kept beside the creator's title, never over it.
@@ -576,6 +596,12 @@ function native(reference, start, end, clips, folder) {
     const graphs = await checkGraphs(page, folder);
     r.page.graphs = graphs.r;
     for (const p of graphs.problems) problem(`raid.html's graphs: ${p}`);
+
+    // Abilities and Buffs & Debuffs, from the stored actions-N.json.
+    const actionData = await actions.checkData(page);
+    const actionViews = await actions.checkViews(page, folder);
+    r.page.actions = actionViews.r;
+    for (const p of [...actionData.problems, ...actionViews.problems]) problem(`raid.html's actions: ${p}`);
     if (r.page.download !== stored + manifest.fileName) problem(`the download link is ${r.page.download}`);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(folder, 'raid.png'), fullPage: true });
