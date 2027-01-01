@@ -32,6 +32,9 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // And every fight's actions-N.json, the Abilities and Buffs & Debuffs tabs' casts and effects: not for raids built
     // before them, nor when they failed.
     public bool Actions { get; init; }
+    // And every fight's roles-N.json, the cast times and healing by target of the role views on the Abilities tab: not for
+    // raids built before them, nor when they failed.
+    public bool Roles { get; init; }
     // How far each merged log's clock is from the reference's, in seconds to add to its times (Alignment.Offset), by
     // character: what RaidTimeZone reads the raid's time zone from. Not stored in manifest.json.
     [JsonIgnore]
@@ -62,6 +65,8 @@ public static class Builder
     public static string Graph(int number) => $"graphs-{number}.json";
     // A fight's casts, abilities, interrupts and spell effects (RaidActions), numbered like fight-N.json.
     public static string Actions(int number) => $"actions-{number}.json";
+    // A fight's cast times and healing by target (RaidRoles), numbered like fight-N.json.
+    public static string Roles(int number) => $"roles-{number}.json";
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -208,6 +213,21 @@ public static class Builder
             foreach (var file in Directory.EnumerateFiles(output, "actions-*.json")) File.Delete(file);
             skipped?.Invoke("actions-N.json", e);
         }
+        var roles = false;
+        try
+        {
+            foreach (var fight in RaidRoles.Build(view))
+            {
+                token.ThrowIfCancellationRequested();
+                Write(Roles(fight.Number), JsonSerializer.Serialize(fight, RolesJson.Default.RoleFight));
+            }
+            roles = true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            foreach (var file in Directory.EnumerateFiles(output, "roles-*.json")) File.Delete(file);
+            skipped?.Invoke("roles-N.json", e);
+        }
         var shifts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var alignment in raid.Result.Alignments)
             if (alignment.Offset is int shift) shifts[alignment.Character] = shift;
@@ -216,7 +236,7 @@ public static class Builder
             encounters.Fought, RaidRoster.Of(raid))
         {
             Segments = segments is not null, Breakdown = breakdowns, Events = events, Deaths = deaths, Graphs = graphs,
-            Actions = actions, Shifts = shifts
+            Actions = actions, Roles = roles, Shifts = shifts
         };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;

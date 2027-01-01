@@ -92,6 +92,9 @@
         case 'actions':
           // Raids built before the Abilities and Buffs & Debuffs tabs have no actions-N.json; the tabs say so.
           return manifest.actions ? get(`actions-${args.number}.json`) : null;
+        case 'roles':
+          // Raids built before the role views have no roles-N.json; roles.js says so.
+          return manifest.roles ? get(`roles-${args.number}.json`) : null;
         default:
           // timelineDetail and whatDiffered need the engine; the views manage without them.
           throw new Error('Not available on a shared raid page.');
