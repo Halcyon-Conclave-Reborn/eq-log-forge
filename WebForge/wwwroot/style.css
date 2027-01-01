@@ -1887,3 +1887,36 @@ details.cc-landings > summary { font-size: 1rem; font-weight: 600; margin-bottom
   li.cc-alert .cc-when { grid-column: 1 / -1; }
   .cc-into { display: inline; margin-left: 8px; }
 }
+
+/* tanking (tanking.js): the Tanking tab's lanes, tables, key abilities and the abilities of early deaths */
+.ac-card .tk-caveat { margin: 0 0 2px; }
+.ac-card .tk-gear { margin: 0 0 12px; font-style: italic; }
+.ac-tick.key { fill: var(--gold-2); }
+.ac-tick.tk-good { fill: var(--teal); }
+.ac-bar.tk-tanked { fill: rgba(154, 166, 186, 0.22); }
+.tk-pct { margin-left: 4px; color: var(--muted); font-size: 0.78rem; }
+.ac-table.tk-avoid th { white-space: normal; vertical-align: bottom; }
+.ac-table.tk-avoid th, .ac-table.tk-avoid td { padding-left: 6px; padding-right: 6px; }
+.tk-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.tk-most { margin: 0 0 8px; font-size: 0.88rem; }
+.tk-most b { color: var(--muted); font-weight: 600; }
+.tk-most .on { color: var(--gold-2); }
+.ac-table td.tk-keys { white-space: normal; min-width: 12em; }
+.tk-key { display: inline-block; margin: 1px 6px 1px 0; padding: 0 8px; border-radius: 999px; font-size: 0.8rem; white-space: nowrap; }
+.tk-key.yes { color: #7ee2a8; border: 1px solid rgba(126, 226, 168, 0.45); }
+.tk-key.no { color: var(--red); border: 1px solid rgba(240, 128, 128, 0.45); }
+.tk-failed { color: var(--red); }
+.tk-flag {
+  margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 0.72rem; color: var(--gold-2);
+  border: 1px solid rgba(232, 184, 90, 0.5); white-space: nowrap;
+}
+.ac-table .tk-mob { color: var(--red); font-weight: 500; }
+.ac-table td.tk-fight { max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
+.ac-table td.tk-used { white-space: normal; min-width: 14em; max-width: 30em; }
+.tk-chip {
+  display: inline-flex; align-items: center; gap: 4px; margin: 1px 4px 1px 0; padding: 0 8px; border-radius: 999px;
+  border: 1px solid var(--line); font-size: 0.8rem; white-space: nowrap;
+}
+.tk-chip.aggro { border-color: rgba(232, 184, 90, 0.6); color: var(--gold-2); }
+.tk-chip.hate { border-color: rgba(240, 128, 128, 0.6); }
+.tk-hate { color: var(--red); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; }

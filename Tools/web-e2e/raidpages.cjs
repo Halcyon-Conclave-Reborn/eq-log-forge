@@ -23,7 +23,9 @@
 //   (navigation.cjs); the stored events-N.json must equal the engine's, and the Events tab's rows the stored master
 //   log's lines (events.cjs);
 //   the Abilities and Buffs & Debuffs tabs, from the stored actions-N.json (which must equal the engine's, its spells
-//   begun the stored master log's cast lines), must add up (actions.cjs); the Crowd Control tab, from the stored cc-N.json
+//   begun the stored master log's cast lines), must add up (actions.cjs); so must the Tanking tab, from the stored
+//   tanking-N.json (which must equal the engine's and agree with its actions and the stored master log), and show the
+//   case's facts; a raid merged before it says so (tanking.cjs); the Crowd Control tab, from the stored cc-N.json
 //   (which must equal the engine's), must list the stored master log's mez breaks and landings (cc.cjs); the stored
 //   roles-N.json must equal the engine's, and the Abilities tab's spell value, "used by most others of their class" and
 //   healing, and the Class column and class row of the Damage Done, Healing and Damage Taken tables, be what the stored
@@ -61,7 +63,8 @@
 // must show without scrolling with its steps hidden until it is pressed (and again after Close), and clicking a row of
 // the raid list must open its raid.
 // Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, events-*.png, graphs-*.png,
-// tab-*.png, meter-*.png, overheal-*.png, roles-*.png, address-fresh.png, add-my-log/*.png, start-from-log/*.png.
+// tab-*.png, meter-*.png, overheal-*.png, tanking*.png, roles-*.png, address-fresh.png, add-my-log/*.png,
+// start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -85,6 +88,7 @@ const { checkOverheal, checkOldOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
 const actions = require('./actions.cjs');
 const { checkCc } = require('./cc.cjs');
+const tanking = require('./tanking.cjs');
 const roles = require('./roles.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
@@ -386,6 +390,7 @@ function native(reference, start, end, clips, folder) {
       for (const f of got.fights.fights) got[`graphs-${f.number}`] = await call('graphs', { number: f.number });
       for (const f of got.fights.fights) got[`actions-${f.number}`] = await call('actions', { number: f.number });
       for (const f of got.fights.fights) got[`cc-${f.number}`] = await call('cc', { number: f.number });
+      for (const f of got.fights.fights) got[`tanking-${f.number}`] = await call('tanking', { number: f.number });
       for (const f of got.fights.fights) got[`roles-${f.number}`] = await call('roles', { number: f.number });
       got.loot = await call('loot', { settings: JSON.stringify({ everything: true }) });
       got.lootSettings = [];
@@ -465,6 +470,10 @@ function native(reference, start, end, clips, folder) {
       if (!same(JSON.parse(raw.toString('utf8')), engine[`cc-${f.number}`])) problem(`cc-${f.number}.json differs from the engine's answer`);
       Object.assign(r.ccFiles, { files: r.ccFiles.files + 1, bytes: r.ccFiles.bytes + raw.length, largest: Math.max(r.ccFiles.largest, raw.length) });
     }
+    // Each fight's tanking, against the engine's, its actions and the stored master log (tanking.cjs).
+    const tankStored = await tanking.checkStored({ read, engine, manifest, master });
+    r.tanking = tankStored.r;
+    for (const p of tankStored.problems) problem(`tanking: ${p}`);
     // Each fight's roles data (cast times, healing by target), and how big they are.
     if (!manifest.roles) problem('the manifest doesn\'t say the roles data is stored');
     r.roles = { files: 0, bytes: 0, largest: 0 };
@@ -678,6 +687,13 @@ function native(reference, start, end, clips, folder) {
     if (r.page.download !== stored + manifest.fileName) problem(`the download link is ${r.page.download}`);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(folder, 'raid.png'), fullPage: true });
+    // Tanking, from the stored tanking-N.json; a raid merged before it says so (tanking.cjs).
+    const tank = await tanking.checkCase(page, folder, c.name, configPath);
+    r.page.tanking = tank.r;
+    for (const p of tank.problems) problem(`raid.html's tanking: ${p}`);
+    const oldTanking = await tanking.checkOld(browser, `${base}raid.html#${id}`, stored, folder);
+    r.page.oldTanking = oldTanking.r;
+    for (const p of oldTanking.problems) problem(`raid.html's old tanking: ${p}`);
 
     // Spell value, what most of a class used, healing, and the meters' classes, from the stored roles-N.json (roles.cjs);
     // then a raid page stored before the roles data was kept.

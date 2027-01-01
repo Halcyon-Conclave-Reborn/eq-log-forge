@@ -36,6 +36,9 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // And every fight's cc-N.json, the Crowd Control tab's mez breaks and landings: not for raids built before it, nor when
     // they failed.
     public bool Cc { get; init; }
+    // And every fight's tanking-N.json, the Tanking tab's swings, aggro abilities, aggro pulls and early deaths: not for
+    // raids built before it, nor when the segments or it failed.
+    public bool Tanking { get; init; }
     // And every fight's roles-N.json, the cast times and healing by target of the role views on the Abilities tab: not for
     // raids built before them, nor when they failed.
     public bool Roles { get; init; }
@@ -71,6 +74,8 @@ public static class Builder
     public static string Actions(int number) => $"actions-{number}.json";
     // A fight's mez breaks and mez landings (CrowdControl), numbered like fight-N.json.
     public static string Cc(int number) => $"cc-{number}.json";
+    // A fight's swings at the raid, aggro abilities, aggro pulls and early deaths (Forge.Tanking), numbered like fight-N.json.
+    public static string Tanking(int number) => $"tanking-{number}.json";
     // A fight's cast times and healing by target (RaidRoles), numbered like fight-N.json.
     public static string Roles(int number) => $"roles-{number}.json";
 
@@ -234,6 +239,24 @@ public static class Builder
             foreach (var file in Directory.EnumerateFiles(output, "cc-*.json")) File.Delete(file);
             skipped?.Invoke("cc-N.json", e);
         }
+        var tanking = false;
+        if (segments is not null)
+        {
+            try
+            {
+                foreach (var fight in Forge.Tanking.Build(view, segments))
+                {
+                    token.ThrowIfCancellationRequested();
+                    Write(Tanking(fight.Number), JsonSerializer.Serialize(fight, TankingJson.Default.TankingFight));
+                }
+                tanking = true;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                foreach (var file in Directory.EnumerateFiles(output, "tanking-*.json")) File.Delete(file);
+                skipped?.Invoke("tanking-N.json", e);
+            }
+        }
         var roles = false;
         try
         {
@@ -257,7 +280,7 @@ public static class Builder
             encounters.Fought, RaidRoster.Of(raid))
         {
             Segments = segments is not null, Breakdown = breakdowns, Events = events, Deaths = deaths, Graphs = graphs,
-            Actions = actions, Cc = cc, Roles = roles, Shifts = shifts
+            Actions = actions, Cc = cc, Tanking = tanking, Roles = roles, Shifts = shifts
         };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
