@@ -1997,3 +1997,53 @@ details.cc-landings > summary { font-size: 1rem; font-weight: 600; margin-bottom
   .lr-item-body { grid-template-columns: 1fr; }
   .lr-filters .field input, .lr-filters .field input[type="text"] { width: 100%; }
 }
+
+/* support: the Support tab (support.js), what group buffs and songs added and how each group did, and raid dumps on the
+   merge page (dumps.js) and the raid page (raid-dumps.js) */
+.sp-head .hint { max-width: 62rem; }
+.sp-head .hint b { color: var(--text); font-weight: 600; }
+.ac-card .sp-caveat { margin: 0 0 10px; max-width: 62rem; }
+.ac-card .sp-caveat b { color: var(--gold-2); font-weight: 600; }
+.sp-whole { color: var(--gold-2); }
+.sp-range { color: var(--muted); font-size: 0.82rem; }
+.sp-share { color: var(--muted); font-size: 0.78rem; }
+.ac-table tr.sp-buffer td { border-top: 1px solid var(--line); }
+.ac-table tr.sp-buffer:first-child td { border-top: 0; }
+.ac-table td.sp-indent { padding-left: 26px; font-weight: 400; }
+.ac-table tr.sp-detail-row > td { white-space: normal; padding: 8px 12px 12px 26px; background: rgba(255, 255, 255, 0.02); }
+.ac-table tr.sp-detail-row:hover > td { background: rgba(255, 255, 255, 0.02); }
+.sp-detail > p { margin: 0 0 6px; font-size: 0.9rem; }
+.sp-detail > p b { color: var(--gold-2); font-weight: 600; }
+.sp-detail h4 { margin: 12px 0 6px; font-size: 0.9rem; }
+.sp-detail .ac-table-box { margin-bottom: 6px; }
+.ac-table td.sp-names { white-space: normal; min-width: 14em; max-width: 36em; font-size: 0.86rem; }
+.ac-table td.sp-exact { color: #7ee2a8; }
+.ac-table td.sp-inferred { color: var(--gold-2); font-style: italic; }
+.sp-spell { text-decoration: underline dotted rgba(255, 255, 255, 0.35); text-underline-offset: 3px; cursor: help; }
+.sp-class { margin-left: 8px; color: var(--teal); font-size: 0.78rem; font-weight: 400; }
+.sp-list { margin: 0 0 8px; padding-left: 20px; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.sp-list .muted { color: var(--muted); }
+.sp-asks { margin: 0 0 12px; }
+
+.dumps { margin-top: 8px; }
+.source.dump { border-color: rgba(127, 209, 199, 0.5); }
+.source.dump .dump-time { padding: 0; font-size: 0.86rem; }
+.source.dump .dump-placed { color: #7ee2a8; }
+.source.dump .dump-problem { color: var(--gold-2); }
+.dump-form { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 6px; }
+.dump-form input {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+  color-scheme: dark;
+}
+.dump-form .hint { margin: 0; font-size: 0.84rem; }
+.dump-error { color: var(--red); font-size: 0.9rem; }
+.dump-asks { list-style: none; }
+.dump-notes { list-style: none; margin: 0; padding: 10px 12px; border: 1px dashed rgba(232, 184, 90, 0.6); border-radius: 10px;
+  display: grid; gap: 6px; }
+.dump-notes li { font-size: 0.9rem; }
+.dump-notes .dump-add { margin-left: 6px; padding: 3px 12px; font-size: 0.86rem; }
+.dump-notes .hint { color: var(--muted); font-size: 0.82rem; }
+.dump-said { color: var(--muted); font-size: 0.9rem; }
+.rd-dumps { margin-top: 18px; }
+.rd-dumps .actions { margin-top: 6px; }
+.rd-dumps .source .detail .muted { color: var(--muted); }

@@ -41,6 +41,9 @@ public sealed class RaidEntity : ITableEntity
     public string? Building { get; set; }
     public DateTimeOffset? BuildingSince { get; set; }
     public int Uploads { get; set; }
+    // The raid dumps added (RaidApi.AddDump), a JSON array of DumpView, oldest first; their rows are in the clips
+    // container's dumps/<raid>/<dump>.json.
+    public string? Dumps { get; set; }
 }
 
 // One row per upload in the "uploads" table (partition = raid id, row key = upload id).

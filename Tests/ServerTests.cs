@@ -229,6 +229,9 @@ public sealed class ServerTests
         foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Tanking)) Assert.IsTrue(files.Remove(name), name);
         Assert.IsTrue(manifest.Roles);
         foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Roles)) Assert.IsTrue(files.Remove(name), name);
+        Assert.IsTrue(manifest.Support);
+        foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Support).Append(Builder.SupportFile))
+            Assert.IsTrue(files.Remove(name), name);
         CollectionAssert.AreEqual(new[] { manifest.FileName }, files.ToArray());
         Assert.IsTrue(manifest.Fights >= 1);
         Assert.IsFalse(File.ReadAllText(Path.Combine(output, Builder.Note)).Contains('\r'));
@@ -295,6 +298,12 @@ public sealed class ServerTests
         Assert.AreNotEqual(first, Builder.Signature(["a"], none));
         Assert.AreNotEqual(first, Builder.Signature(["a", "b"], none with { Reference = "Aria" }));
         Assert.AreNotEqual(first, Builder.Signature(["a", "b"], new BuildSettings(null, Start, Start.AddHours(1))));
+        // Raid dumps added change it, in any order; a raid without any keeps the signature it had before they were kept.
+        Assert.AreEqual(first, Builder.Signature(["a", "b"], none, []));
+        var dumped = Builder.Signature(["a", "b"], none, ["d1", "d2"]);
+        Assert.AreNotEqual(first, dumped);
+        Assert.AreEqual(dumped, Builder.Signature(["a", "b"], none, ["d2", "d1"]));
+        Assert.AreNotEqual(dumped, Builder.Signature(["a", "b"], none, ["d1"]));
     }
 
     [TestMethod]
@@ -591,6 +600,7 @@ public sealed class ServerTests
         await Send(storage, raid, aria);
         await new Rebuild(storage, NullLogger<Rebuild>.Instance).Process(raid.RowKey, 1, default);
         var waiting = await Send(storage, raid, borin);
+        Assert.AreEqual(201, Status(await Api(storage, null).AddDump(Request(body: DumpBody()), raid.RowKey, default)));
         Assert.IsTrue((await Results(storage, raid.RowKey)).Count > 0);
 
         var api = Api(storage, null);
@@ -609,9 +619,111 @@ public sealed class ServerTests
     private static async Task<List<string>> Blobs(Storage storage, string raid)
     {
         var names = new List<string>();
-        foreach (var prefix in new[] { $"incoming/{raid}/", $"clean/{raid}/" })
+        foreach (var prefix in new[] { $"incoming/{raid}/", $"clean/{raid}/", $"dumps/{raid}/" })
             await foreach (var blob in storage.Clips.GetBlobsAsync(new GetBlobsOptions { Prefix = prefix })) names.Add(blob.Name);
         return names;
+    }
+
+    // A raid dump of the test raid (Aria and Borin in group 1), named as the game names it.
+    private static string DumpBody(string fileName = "RaidRoster_teek-20261227-190200.txt", string? text = null) =>
+        JsonSerializer.Serialize(new
+        {
+            fileName, source = "name",
+            text = text ?? "1\tAria\t125\tCleric\tGroup Leader\t\t\tYes\t\r\n1\tBorin\t125\tWarrior\tRaid Leader\t\t\tYes\t\r\n"
+        });
+
+    private static async Task<int> DumpBlobs(Storage storage, string raid) =>
+        (await Blobs(storage, raid)).Count(b => b.StartsWith("dumps/", StringComparison.Ordinal));
+
+    // Anyone may add a raid dump (POST raids/{id}/dumps): only its rows are kept, one that can't be the raid's is refused,
+    // and adding or removing one merges the raid again with its groups. Only the raid's creator removes one.
+    [TestMethod]
+    public async Task ARaidDumpKeepsOnlyItsRowsMergesTheRaidAgainAndOnlyItsCreatorRemovesIt()
+    {
+        var storage = await Azurite();
+        var editToken = Tokens.NewEditToken();
+        var raid = new RaidEntity { RowKey = Tokens.NewId(), Title = "Hate", EditHash = Tokens.Hash(editToken), Created = DateTimeOffset.UtcNow };
+        await storage.Raids.AddEntityAsync(raid);
+        var (aria, borin) = RaidZips();
+        await Send(storage, raid, aria);
+        await Send(storage, raid, borin);
+        var job = new Rebuild(storage, NullLogger<Rebuild>.Instance);
+        await job.Process(raid.RowKey, 1, default);
+        await storage.Queue.ClearMessagesAsync();
+        var api = Api(storage, null);
+
+        // Not a raid dump, another server's, made two days later, or far too big: refused, and nothing kept.
+        foreach (var refused in new[]
+                 {
+                     DumpBody(text: "1\tAria\t125\tCleric\t\t\t\tYes\tsecret"), DumpBody("RaidRoster_other-20261227-190200.txt"),
+                     DumpBody("RaidRoster_teek-20261229-190200.txt"), DumpBody(text: new string('x', 40 * 1024)),
+                     DumpBody("renamed.txt")
+                 })
+            Assert.AreEqual(400, Status(await api.AddDump(Request(body: refused), raid.RowKey, default)), refused[..60]);
+        Assert.AreEqual(0, await DumpBlobs(storage, raid.RowKey));
+        Assert.IsFalse(await Queued(storage, raid.RowKey));
+
+        var added = await api.AddDump(Request(body: DumpBody()), raid.RowKey, default);
+        Assert.AreEqual(201, Status(added));
+        using (var view = JsonDocument.Parse(((ContentResult)added).Content!))
+        {
+            var dump = view.RootElement.GetProperty("dumps").EnumerateArray().Single();
+            Assert.AreEqual(("RaidRoster_teek-20261227-190200.txt", "2026-12-27 19:02:00", "name", 2, 1),
+                (dump.GetProperty("fileName").GetString(), dump.GetProperty("made").GetString(), dump.GetProperty("source").GetString(),
+                    dump.GetProperty("raiders").GetInt32(), dump.GetProperty("groups").GetInt32()));
+        }
+        var id = RaidState.Dumps((await storage.Raid(raid.RowKey, default))!).Single().Id;
+        var stored = (await storage.Clips.GetBlobClient(Storage.Dump(raid.RowKey, id)).DownloadContentAsync()).Value.Content;
+        var rows = JsonSerializer.Deserialize(stored.ToMemory().Span, SupportJson.Default.RaidDump)!.Rows;
+        CollectionAssert.AreEqual(new RaidDumpRow[] { new(1, "Aria", 125, "Cleric", "Group Leader"), new(1, "Borin", 125, "Warrior", "Raid Leader") }, rows);
+        Assert.IsTrue(await Queued(storage, raid.RowKey));
+        // The same dump again changes nothing.
+        Assert.AreEqual(200, Status(await api.AddDump(Request(body: DumpBody()), raid.RowKey, default)));
+        Assert.AreEqual(1, RaidState.Dumps((await storage.Raid(raid.RowKey, default))!).Length);
+
+        // The merge places it on the raid's clock and takes the raid's groups from it.
+        await job.Process(raid.RowKey, 1, default);
+        var after = (await storage.Raid(raid.RowKey, default))!;
+        Assert.AreEqual(("ready", RaidState.Signature(after, await storage.UploadsOf(raid.RowKey, default))),
+            (RaidState.Status(after, await storage.UploadsOf(raid.RowKey, default)).Status, after.BuiltSignature));
+        var support = (await storage.Results.GetBlobClient($"{raid.RowKey}/{after.BuiltSignature}/{Builder.SupportFile}")
+            .DownloadContentAsync()).Value.Content.ToString();
+        using (var overview = JsonDocument.Parse(support))
+        {
+            var placed = overview.RootElement.GetProperty("dumps").EnumerateArray().Single();
+            Assert.AreEqual((id, 2), (placed.GetProperty("id").GetString(), placed.GetProperty("matched").GetInt32()));
+            Assert.IsFalse(placed.TryGetProperty("problem", out _));
+            Assert.AreEqual("Warrior", overview.RootElement.GetProperty("classes").GetProperty("Borin").GetString());
+            // From the dump on, both are in group 1 as it says (before it, that's taken as an estimate).
+            var stints = overview.RootElement.GetProperty("stints").EnumerateArray()
+                .Select(s => (Name: s[0].GetInt32(), Group: s[1].GetInt32(), Source: s[4].GetInt32())).ToArray();
+            Assert.IsTrue(stints.All(s => s.Group == 1));
+            Assert.AreEqual(2, stints.Where(s => s.Source == 0).Select(s => s.Name).Distinct().Count());
+        }
+
+        // Removing it takes the raid's edit link.
+        await storage.Queue.ClearMessagesAsync();
+        Assert.AreEqual(403, Status(await api.RemoveDump(Request(), raid.RowKey, id, default)));
+        Assert.AreEqual(403, Status(await api.RemoveDump(Request(Tokens.NewEditToken()), raid.RowKey, id, default)));
+        Assert.AreEqual(1, await DumpBlobs(storage, raid.RowKey));
+        var removed = await api.RemoveDump(Request(editToken), raid.RowKey, id, default);
+        Assert.AreEqual(200, Status(removed));
+        using (var view = JsonDocument.Parse(((ContentResult)removed).Content!))
+            Assert.AreEqual(0, view.RootElement.GetProperty("dumps").GetArrayLength());
+        Assert.AreEqual(0, await DumpBlobs(storage, raid.RowKey));
+        Assert.IsTrue(await Queued(storage, raid.RowKey));
+        Assert.AreEqual(200, Status(await api.RemoveDump(Request(editToken), raid.RowKey, id, default)));
+        Assert.AreEqual(404, Status(await api.RemoveDump(Request(editToken), raid.RowKey, "not-an-id", default)));
+
+        // A raid holding as many as it takes refuses another.
+        after = (await storage.Raid(raid.RowKey, default))!;
+        after.Dumps = JsonSerializer.Serialize(Enumerable.Range(0, RaidApi.MaxDumps)
+            .Select(_ => new DumpView(Tokens.NewId(), null, "2026-12-27 19:00:00", "asked", null, 2, 1, "")).ToArray(),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        await storage.Raids.UpdateEntityAsync(after, Azure.ETag.All, Azure.Data.Tables.TableUpdateMode.Replace);
+        Assert.AreEqual(400, Status(await api.AddDump(Request(body: DumpBody()), raid.RowKey, default)));
+        Assert.AreEqual(0, await DumpBlobs(storage, raid.RowKey));
+        Assert.AreEqual(404, Status(await api.AddDump(Request(body: DumpBody()), Tokens.NewId(), default)));
     }
 
     [TestMethod]

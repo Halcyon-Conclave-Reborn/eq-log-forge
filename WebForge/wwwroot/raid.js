@@ -101,6 +101,12 @@
         case 'roles':
           // Raids built before the role views have no roles-N.json; roles.js says so.
           return manifest.roles ? get(`roles-${args.number}.json`) : null;
+        case 'support':
+          // Raids built before the Support tab have no support-N.json; support.js says so. The raid dumps added on the
+          // page are in them already (raid-dumps.js).
+          return manifest.support ? get(`support-${args.number}.json`) : null;
+        case 'supportRaid':
+          return manifest.support ? get('support.json') : null;
         default:
           // timelineDetail and whatDiffered need the engine; the views manage without them.
           throw new Error('Not available on a shared raid page.');
@@ -341,6 +347,8 @@
     window.ForgeViews?.buffs?.clear();
     window.ForgeViews?.cc?.clear();
     window.ForgeViews?.tanking?.clear();
+    window.ForgeViews?.support?.clear();
+    window.ForgeViews?.dumps?.clear();
     $('step-result').hidden = true;
     $('head-download').hidden = $('head-copy').hidden = true;
     if (!base) {
@@ -411,6 +419,8 @@
     window.ForgeViews?.buffs?.show(call, r);
     window.ForgeViews?.cc?.show(call, r);
     window.ForgeViews?.tanking?.show(call, r);
+    window.ForgeViews?.support?.show(call, r);
+    window.ForgeViews?.dumps?.show(call);
     state.report = state.seen = true;
     document.body.classList.add('has-report');
     $('head-download').hidden = !r.exportable;

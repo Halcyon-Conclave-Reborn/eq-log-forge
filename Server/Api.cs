@@ -11,6 +11,11 @@ public sealed record EditRaidRequest(string? Title, bool? Listed, string? Refere
 public sealed record UploadRequest(string? Name, string? FileName, long? Size, int? UtcOffset = null);
 // A raid someone is about to start a page for: its times on their clock, and the characters in it (RaidRoster).
 public sealed record MatchRequest(string? Start, string? End, string? Reference, string[]? Characters);
+// A raid dump (EverQuest's /outputfile raid) for a raid page: the file's text and name. Source says how the time it was made
+// is known: "name" (the game's file name, RaidRoster_<server>-<yyyyMMdd>-<HHmmss>.txt), else Made ('yyyy-MM-dd HH:mm:ss' on
+// its maker's clock), "modified" (the file's last change) or "asked" (typed in). UtcOffset: the sender's time zone, as for
+// UploadRequest. Only the rows read from Text are kept (RaidDumps.Make), and the file name only when it's the game's.
+public sealed record DumpRequest(string? FileName, string? Made, string? Source, int? UtcOffset, string? Text);
 
 public sealed record CreatedRaid(string Id, string EditToken, RaidView Raid);
 // Fought: what the last merge found the raid fought ("Tick Tock, The Roots of Evil"), null until merged or when no boss was.
@@ -21,10 +26,17 @@ public sealed record RaidListItem(string Id, string Title, string Created, strin
 public sealed record RaidList(RaidListItem[] Raids);
 // Status: empty (no logs yet), checking (a new clip is being re-filtered), queued, building, ready or failed.
 // Results, when set, is the folder of the last finished merge; it stays while a newer one is being made.
+// Dumps: the raid dumps added, oldest first.
 public sealed record RaidView(string Id, string Title, bool Listed, string Created, string? Server, string? Reference,
-    string? Start, string? End, string Status, string? Message, bool Editor, UploadView[] Uploads, ResultsView? Results);
+    string? Start, string? End, string Status, string? Message, bool Editor, UploadView[] Uploads, ResultsView? Results,
+    DumpView[] Dumps);
 public sealed record UploadView(string Id, string Name, string FileName, long Size, string State, string? Message,
     string[] Characters, int Lines, string Created);
+// A raid dump added to a raid (RaidDumps.Id): the game's file name (null when it was renamed), when it was made on its
+// maker's clock and how that's known (DumpRequest.Source), their time zone when known, how many raiders and groups it
+// lists, and when it was added. Where it falls on the raid's clock, and whether it's used, is in the results' support.json.
+public sealed record DumpView(string Id, string? FileName, string Made, string Source, int? UtcOffset, int Raiders, int Groups,
+    string Added);
 // Fought and Suggested: what the merge found the raid fought, and the raid page name that suggests (the Title stays the
 // creator's). UtcOffset: the time zone of the Reference's clock, as for RaidListItem.
 public sealed record ResultsView(string Base, string Reference, string Start, string End, string Built, string? Fought,
@@ -42,6 +54,8 @@ public sealed record Problem(string Error);
 [JsonSerializable(typeof(EditRaidRequest))]
 [JsonSerializable(typeof(UploadRequest))]
 [JsonSerializable(typeof(MatchRequest))]
+[JsonSerializable(typeof(DumpRequest))]
+[JsonSerializable(typeof(DumpView[]))]
 [JsonSerializable(typeof(RaidMatches))]
 [JsonSerializable(typeof(CreatedRaid))]
 [JsonSerializable(typeof(RaidList))]

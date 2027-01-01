@@ -33,6 +33,8 @@
   <script src="buffs.js" defer></script>
   <script src="cc.js" defer></script>
   <script src="tanking.js" defer></script>
+  <script src="support.js" defer></script>
+  <script src="raid-dumps.js" defer></script>
   <script src="send.js" defer></script>
   <script src="raid.js" defer></script>
   <script src="raid-send.js" defer></script>
@@ -103,11 +105,12 @@
             keeps; tells and every chat channel are thrown away, and players' says left out, even if you send a whole log.</p>
         </details>
       </div>
+      <div id="raid-dumps" class="rd-dumps" hidden></div>
     </section>
 
     <section class="card" id="editor" data-view="logs" hidden>
       <h2>Raid settings</h2>
-      <p class="hint">You opened this page with its edit link, so you can change these and remove uploads.</p>
+      <p class="hint">You opened this page with its edit link, so you can change these and remove uploads and raid dumps.</p>
       <form id="edit-form" class="raid-form">
         <label class="field">Name <input type="text" id="edit-title" maxlength="80" required spellcheck="false"></label>
         <label class="check"><input type="checkbox" id="edit-unlisted"> Unlisted: only people with the link can find it</label>
@@ -195,6 +198,7 @@
     <section class="card cc" id="cc-view" data-view="cc" hidden></section>
     <section class="card ac-card" id="abilities-view" data-view="abilities" hidden></section>
     <section class="card ac-card" id="buffs-view" data-view="buffs" hidden></section>
+    <section class="card ac-card sp-card" id="support-view" data-view="support" hidden></section>
     <section class="card graphs" id="graphs-view" data-views="summary damageDone healing damageTaken" hidden></section>
     <section class="card events" id="events-view" data-view="events" hidden></section>
   </main>

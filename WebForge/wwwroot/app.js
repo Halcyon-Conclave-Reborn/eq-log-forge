@@ -211,6 +211,8 @@
   const same = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
 
   async function addFiles(files) {
+    // Raid dumps (dumps.js) are kept by the page, not the engine's logs.
+    files = await (window.ForgeDumps?.take(files, call) ?? files);
     const fresh = [];
     for (const file of files) {
       if (!LOG_FILE.test(file.name)) continue;
@@ -251,6 +253,7 @@
     startEngine();
     status(null);
     clearResult();
+    window.ForgeDumps?.reset();
     $('step-raid').hidden = true;
     render();
   }
@@ -432,6 +435,8 @@
     window.ForgeViews?.buffs?.clear();
     window.ForgeViews?.cc?.clear();
     window.ForgeViews?.tanking?.clear();
+    window.ForgeViews?.support?.clear();
+    window.ForgeViews?.dumps?.clear();
   }
 
   function metric(label, value) {
@@ -473,6 +478,8 @@
     window.ForgeViews?.buffs?.show(call, r);
     window.ForgeViews?.cc?.show(call, r);
     window.ForgeViews?.tanking?.show(call, r);
+    window.ForgeViews?.support?.show(call, r);
+    window.ForgeViews?.dumps?.show(call);
   }
 
   async function download() {

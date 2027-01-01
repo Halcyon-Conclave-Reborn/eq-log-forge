@@ -42,6 +42,9 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // And every fight's roles-N.json, the cast times and healing by target of the role views on the Abilities tab: not for
     // raids built before them, nor when they failed.
     public bool Roles { get; init; }
+    // And every fight's support-N.json and the raid's support.json, the Support tab's buffs, groups and raid dumps: not for
+    // raids built before it, nor when they failed.
+    public bool Support { get; init; }
     // How far each merged log's clock is from the reference's, in seconds to add to its times (Alignment.Offset), by
     // character: what RaidTimeZone reads the raid's time zone from. Not stored in manifest.json.
     [JsonIgnore]
@@ -78,13 +81,20 @@ public static class Builder
     public static string Tanking(int number) => $"tanking-{number}.json";
     // A fight's cast times and healing by target (RaidRoles), numbered like fight-N.json.
     public static string Roles(int number) => $"roles-{number}.json";
+    // A fight's group buffs, what they added and its groups (RaidSupport), numbered like fight-N.json; and the raid's groups
+    // over the night and its raid dumps (RaidSupport.Overview).
+    public static string Support(int number) => $"support-{number}.json";
+    public const string SupportFile = "support.json";
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
     // Merges the clips, in this order, exactly as the command-line Forge would (Raid.Build, then Raid.Export for the
     // master log), and writes the view files into output. Skipped hears of an optional view that failed and was left out.
+    // Dumps: the raid dumps added to the raid, for the Support tab's groups; zone gives the raid clock's time zone from the
+    // logs' shifts and the reference (RaidTimeZone), which places a dump no log's note pins.
     public static Manifest Run(IReadOnlyList<string> clips, BuildSettings settings, string output, CancellationToken token = default,
-        Action<string, Exception>? skipped = null)
+        Action<string, Exception>? skipped = null, IReadOnlyList<RaidDump>? dumps = null,
+        Func<IReadOnlyDictionary<string, int>, string, int?>? zone = null)
     {
         var sources = LogReader.Discover(clips);
         if (sources.Count == 0) throw new RuleException("No logs to merge yet.");
@@ -275,22 +285,42 @@ public static class Builder
         var shifts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var alignment in raid.Result.Alignments)
             if (alignment.Offset is int shift) shifts[alignment.Character] = shift;
+        var support = false;
+        try
+        {
+            var groups = RaidGroups.Build(raid, RaidDumps.Place(raid, dumps ?? [], zone?.Invoke(shifts, raid.Reference)));
+            foreach (var fight in RaidSupport.Build(view, groups, SupportSpells.Game))
+            {
+                token.ThrowIfCancellationRequested();
+                Write(Support(fight.Number), JsonSerializer.Serialize(fight, SupportJson.Default.SupportFight));
+            }
+            Write(SupportFile, JsonSerializer.Serialize(RaidSupport.Overview(raid, groups), SupportJson.Default.SupportRaid));
+            support = true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            foreach (var file in Directory.EnumerateFiles(output, "support*.json")) File.Delete(file);
+            skipped?.Invoke("support-N.json", e);
+        }
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
             encounters.Fought, RaidRoster.Of(raid))
         {
             Segments = segments is not null, Breakdown = breakdowns, Events = events, Deaths = deaths, Graphs = graphs,
-            Actions = actions, Cc = cc, Tanking = tanking, Roles = roles, Shifts = shifts
+            Actions = actions, Cc = cc, Tanking = tanking, Roles = roles, Support = support, Shifts = shifts
         };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
     }
 
-    // Changes whenever the merge's inputs do: the clips (in upload order) and the creator's choices.
-    public static string Signature(IEnumerable<string> uploads, BuildSettings settings)
+    // Changes whenever the merge's inputs do: the clips (in upload order), the creator's choices and the raid dumps added
+    // (in any order; a raid without any keeps the signature it had before raid dumps were kept).
+    public static string Signature(IEnumerable<string> uploads, BuildSettings settings, IEnumerable<string>? dumps = null)
     {
         var text = string.Join("\n", uploads) + "\n" + settings.Reference + "\n" +
             (settings.Start is { } s ? Rules.Stamp(s) : "") + "\n" + (settings.End is { } e ? Rules.Stamp(e) : "");
+        var added = (dumps ?? []).Order(StringComparer.Ordinal).ToArray();
+        if (added.Length > 0) text += "\n" + string.Join("\n", added);
         return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Utf8.GetBytes(text)))[..20];
     }
 }

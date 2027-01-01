@@ -69,6 +69,8 @@ public sealed class Storage
 
     public static string Incoming(string raid, string upload) => $"incoming/{raid}/{upload}.zip";
     public static string Clean(string raid, string upload) => $"clean/{raid}/{upload}.zip";
+    // A raid dump's rows (RaidDump, SupportJson), as RaidApi.AddDump read them.
+    public static string Dump(string raid, string dump) => $"dumps/{raid}/{dump}.json";
 
     public Task Ready() => prepared.Value;
 
@@ -110,10 +112,11 @@ public sealed class Storage
     public async Task Enqueue(string raid, CancellationToken token, TimeSpan? delay = null) =>
         await Queue.SendMessageAsync(raid, delay, cancellationToken: token);
 
-    // Everything stored for a raid: uploads, clean clips, results and its lock (skipped while a job holds it).
+    // Everything stored for a raid: uploads, clean clips, raid dumps, results and its lock (skipped while a job holds it).
     public async Task DeleteRaidBlobs(string raid, CancellationToken token)
     {
-        foreach (var (container, prefix) in new[] { (Clips, $"incoming/{raid}/"), (Clips, $"clean/{raid}/"), (Results, $"{raid}/") })
+        foreach (var (container, prefix) in new[] { (Clips, $"incoming/{raid}/"), (Clips, $"clean/{raid}/"), (Clips, $"dumps/{raid}/"),
+                     (Results, $"{raid}/") })
             await foreach (var blob in container.GetBlobsAsync(new GetBlobsOptions { Prefix = prefix }, token))
                 await container.DeleteBlobIfExistsAsync(blob.Name, cancellationToken: token);
         try { await Clips.DeleteBlobIfExistsAsync(RaidLock.Name(raid), cancellationToken: token); }

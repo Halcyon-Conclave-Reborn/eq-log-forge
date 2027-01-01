@@ -1,8 +1,10 @@
 using System.Globalization;
+using System.Text.Json;
 using Azure;
 using Azure.Data.Tables;
 using Azure.Storage.Blobs.Models;
 using Azure.Storage.Queues.Models;
+using Forge;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
 
@@ -90,12 +92,14 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
                 await storage.Clips.GetBlobClient(Storage.Clean(id, ready[i].RowKey)).DownloadToAsync(path, token);
                 clips.Add(path);
             }
+            var dumps = await Dumps(raid, token);
             var output = Path.Combine(work, "out");
             Manifest manifest;
             try
             {
                 manifest = Builder.Run(clips, RaidState.Settings(raid), output, token,
-                    (file, e) => log.LogError(e, "Raid {Raid} merged without {File}", id, file));
+                    (file, e) => log.LogError(e, "Raid {Raid} merged without {File}", id, file), dumps,
+                    (shifts, reference) => RaidTimeZone.Offset(ready, shifts, reference));
             }
             catch (Exception e) when (e is RuleException or ArgumentException or InvalidDataException or InvalidOperationException)
             {
@@ -243,6 +247,31 @@ public sealed class Rebuild(Storage storage, ILogger<Rebuild> log)
     }
 
     private const string Changed = "The upload changed after it was sent. Send it again.";
+
+    // The raid dumps added to the raid, as stored. One removed meanwhile is left out: the raid's signature has changed
+    // with it, so the merge is dropped at Commit and made again.
+    private async Task<List<RaidDump>> Dumps(RaidEntity raid, CancellationToken token)
+    {
+        var dumps = new List<RaidDump>();
+        foreach (var added in RaidState.Dumps(raid))
+        {
+            try
+            {
+                var blob = storage.Clips.GetBlobClient(Storage.Dump(raid.RowKey, added.Id));
+                var content = (await blob.DownloadContentAsync(token)).Value.Content;
+                if (JsonSerializer.Deserialize(content.ToMemory().Span, SupportJson.Default.RaidDump) is { } dump) dumps.Add(dump);
+            }
+            catch (RequestFailedException e) when (e.Status == 404)
+            {
+                log.LogWarning("Raid {Raid}'s raid dump {Dump} is gone", raid.RowKey, added.Id);
+            }
+            catch (JsonException e)
+            {
+                log.LogError(e, "Raid {Raid}'s raid dump {Dump} couldn't be read", raid.RowKey, added.Id);
+            }
+        }
+        return dumps;
+    }
 
     private static void Reject(UploadEntity upload, string message)
     {

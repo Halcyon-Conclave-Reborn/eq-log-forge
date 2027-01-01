@@ -1,0 +1,723 @@
+// EQ Log Forge page: the Support tab. What raiders' group buffs and songs added to the others' damage, and how each group
+// did. Two views of the fights picked in the segment picker (segments.js; a mob picked alone shows its whole fight):
+// - Buffers: each raider who gave group buffs or songs, each buff with its casts, the players it reached, the exact damage
+//   of the procs it added to the others' hits ("Kegroll hit a gnoll for 1100 points of magic damage by Tiger Maw III."), and
+//   an estimate of what its crit and damage effects added, with a 95% range, each as a share of the damage of those it
+//   reached. A buff opens to its receivers (the estimate's parts, their crits with and without it) and its casts.
+// - Groups: each group's members and classes, damage, DPS, healing and deaths, and the support its members gave and got.
+//   Groups come from raid dumps (exact), the uploader's own group messages (exact) or the group buffs and heals that landed
+//   on several players at once (an estimate), and each group says which.
+// Every fight's support comes from the engine once (Core/RaidSupport.cs through Bridge.Support.cs, or a shared raid's
+// support-N.json), and the raid's groups over the night from RaidSupport.Overview (support.json). On the merge page the raid
+// dumps added (dumps.js, window.ForgeDumps) go with each call. Spell names say what they do on hover (actions.js).
+//
+//   ForgeViews.support.show(call) / clear(); current() is what's drawn, for the end-to-end checks (Tools/web-e2e/support.cjs).
+//   'forge:open' { tab: 'support', view: 'buffers' | 'groups', buffer, spell, group } opens the tab on that view, a buffer's
+//   buff (spell, as shown; buffer '(not known)' for procs no one can be named for) or a group (its id).
+//   'forge:dumps' (dumps.js) says the raid dumps changed.
+(function () {
+  'use strict';
+
+  const TITLE = 'Support';
+  const UNKNOWN = '(not known)';
+  // RaidSupport.MinSwings and AroundSeconds; how a cast's reach is known (RaidSupport.ByLandings, ByGroup, ByMass).
+  const MIN_SWINGS = 30;
+  const AROUND = 'the two minutes around it';
+  const REACH = ['its landings', "the caster's group", 'everyone nearby'];
+  const REACH_TITLE = [
+    'The logs show it landing on each of them.',
+    "The logs show none of its landings (most songs), so it reached the caster's group as the Groups view has it.",
+    'Cast after Tranquil Blessings or Mass Group Buff, or it landed on more than a group: it reached everyone nearby.'
+  ];
+  // RaidGroups' sources, surest first.
+  const SOURCES = ['raid dump', 'group messages', 'inferred from group buffs'];
+  const SOURCE_LABEL = { 'raid dump': 'raid dump', 'group messages': 'group messages', 'inferred from group buffs': 'inferred (estimate)' };
+  const SOURCE_TITLE = {
+    'raid dump': 'Exact: from a raid dump (/outputfile raid) made during the raid.',
+    'group messages': 'Exact: from the group\'s own messages in a log ("X has joined the group.").',
+    'inferred from group buffs': 'An estimate: from group buffs and group heals that landed on several players at once. A missing ' +
+      'landing never moves anyone (out of range, dead or zoned players get none); only a raid dump, a group message or ' +
+      'landings with another group do.'
+  };
+  const BUFFER_ROWS = 40, CAST_ROWS = 12, LIST_ROWS = 8, CHANGE_ROWS = 16;
+  const OLD = `This raid was merged before the ${TITLE} tab existed. It will appear after the next merge, for example when ` +
+    'someone adds a log.';
+
+  // ---------- Formatting (times are 'yyyy-MM-dd HH:mm:ss' on the reference clock) ----------
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const count = (n) => Math.round(n).toLocaleString('en-US').replace('-', '−');
+  const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
+  const parse = (text) => {
+    const m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/.exec(text ?? '');
+    return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : NaN;
+  };
+  const clock = (ms) => {
+    const d = new Date(ms);
+    return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+  };
+  const into = (s) => `${s < 0 ? '−' : ''}${Math.floor(Math.abs(s) / 60)}:${pad(Math.abs(s) % 60)}`;
+  const percent = (part, whole) => {
+    if (!whole || !Number.isFinite(part / whole)) return '';
+    const p = (100 * part) / whole, a = Math.abs(p), sign = p < 0 ? '−' : '';
+    if (a === 0) return '0%';
+    return a < 0.05 ? `${sign}<0.1%` : `${sign}${a.toFixed(a < 10 ? 1 : 0)}%`;
+  };
+  const byName = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' });
+  const entry = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
+  const lower = (s) => (s ?? '').toLowerCase();
+  const range = (variance) => 1.96 * Math.sqrt(variance);
+  // A group's label when no raid dump numbered it: A, B, … Z, AA…
+  const letters = (id) => {
+    let s = '';
+    for (let n = id; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+    return s;
+  };
+
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === null || value === undefined || value === false) continue;
+      if (key === 'class') node.className = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? '' : value);
+    }
+    for (const child of children.flat(Infinity)) if (child !== null && child !== undefined && child !== false) node.append(child);
+    return node;
+  }
+  const th = (text, cls, title) => el('th', { scope: 'col', class: cls ?? null, title: title ?? null }, text);
+  const td = (text, cls, title) => el('td', { class: cls ?? null, title: title ?? null }, text);
+  // A spell name that says what it does on hover (actions.js gives every [data-spell] in an .ac-card its description).
+  const spell = (shown, cast) => el('span', { class: 'sp-spell', 'data-spell': cast || shown }, shown);
+  const share = (part, whole, estimate) => {
+    const text = percent(part, whole);
+    return text ? el('span', { class: 'sp-share', title: 'Of the damage of those it reached, in the fights it reached them' },
+      ` · ${estimate ? '≈' : ''}${text}`) : null;
+  };
+
+  // ---------- State ----------
+
+  let call = null;
+  let root = null;
+  let watch = null;
+  let visible = false;
+  let dirty = true;
+  let drawing = 0;
+  let loaded = new Map();   // fight number -> Promise of its SupportFight, or null for a raid built before the tab
+  let raid = null;          // Promise of the raid's SupportRaid (null for a raid built before the tab)
+  let shown = null;         // the pick's support, as drawn
+  let last = null;          // what's drawn, for the end-to-end checks
+  const waited = new WeakSet();   // the class guesses (classes.js) a redraw waits for
+  const fresh = () => ({ view: 'buffers', buffer: '', spell: '', group: 0, open: new Set(), all: false, casts: false });
+  let view = fresh();
+
+  const dumps = () => window.ForgeDumps?.list?.() ?? [];
+
+  function load(number) {
+    if (!loaded.has(number)) {
+      loaded.set(number, Promise.resolve(call('support', { number, dumps: dumps() })).catch((error) => {
+        loaded.delete(number);
+        throw error;
+      }));
+    }
+    return loaded.get(number);
+  }
+
+  function overview() {
+    if (!raid) {
+      raid = Promise.resolve(call('supportRaid', { dumps: dumps() })).catch((error) => {
+        raid = null;
+        throw error;
+      });
+    }
+    return raid;
+  }
+
+  const header = () => el('div', { class: 'sp-head' },
+    el('p', { class: 'hint' }, 'What group buffs and songs added to the others\' damage, and how each group did. ',
+      el('b', {}, 'Exact'), ': the damage of the procs a buff adds to the others\' hits (Tiger Maw, song procs), which the ' +
+      'logs name. ', el('b', {}, 'Estimated'), ': what crit and damage buffs added, from each receiver\'s same attacks with ' +
+      'and without the buff, with a 95% range.'));
+  const say = (text, kind = 'ac-loading') => root.replaceChildren(header(), el('p', { class: kind }, text));
+
+  function show(engineCall) {
+    clear();
+    call = engineCall;
+    root = document.getElementById('support-view');
+    if (!root) return;
+    root.hidden = false;
+    watch = new IntersectionObserver((entries) => {
+      visible = entries.some((e) => e.isIntersecting);
+      if (visible && dirty) draw();
+    });
+    watch.observe(root);
+    say('Loading when shown…');
+  }
+
+  function clear() {
+    watch?.disconnect();
+    watch = null;
+    call = shown = last = raid = null;
+    visible = false;
+    dirty = true;
+    loaded = new Map();
+    drawing++;
+    view = fresh();
+    root = document.getElementById('support-view');
+    if (root) {
+      root.hidden = true;
+      root.replaceChildren();
+    }
+  }
+
+  function again() {
+    dirty = true;
+    if (visible) draw();
+  }
+
+  // Every pick, the first (whole raid) one included; and a picker with nothing to pick (a raid page built before it).
+  document.addEventListener('forge:segments-pick', () => {
+    Object.assign(view, { all: false, casts: false });
+    again();
+  });
+  document.addEventListener('forge:segments-ready', (event) => { if (!event.detail?.ok) again(); });
+  // The raid dumps changed (dumps.js): every fight's support again, with them.
+  document.addEventListener('forge:dumps', () => {
+    if (!call) return;
+    loaded = new Map();
+    raid = null;
+    again();
+  });
+  // A raid dump's classes, in or out.
+  document.addEventListener('forge:classes', () => { if (shown && !dirty && view.view === 'groups') render(shown); });
+  // A tab click (no params) keeps what's open; the address's params, or a link's, say all of it.
+  document.addEventListener('forge:open', (event) => {
+    const d = event.detail ?? {};
+    if (d.tab !== 'support' || !call || !root) return;
+    visible = true;
+    if (['view', 'buffer', 'spell', 'group'].some((k) => k in d)) {
+      const buffer = typeof d.buffer === 'string' ? d.buffer : '';
+      Object.assign(view, { view: d.view === 'groups' ? 'groups' : 'buffers', buffer,
+        spell: buffer && typeof d.spell === 'string' ? d.spell : '', group: Number(d.group) || 0, casts: false });
+      if (buffer) view.open.add(buffer);
+    }
+    if (shown && !dirty) render(shown);
+    else draw();
+  });
+  const go = (params) => document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: 'support', ...params } }));
+
+  async function draw() {
+    if (!root || !call) return;
+    if (!visible) {
+      dirty = true;
+      return;
+    }
+    dirty = false;
+    const mine = ++drawing;
+    const segments = window.ForgeViews?.segments;
+    const pick = segments?.breakdown?.();
+    if (!pick && segments?.ready && !segments.ready()) {
+      dirty = true;
+      say('Waiting for the fight picker…');
+      return;
+    }
+    if (!pick || !pick.fights.length) {
+      const stored = await Promise.resolve(call('support', { number: 1, dumps: dumps() })).then((d) => d !== null, () => true);
+      if (mine !== drawing) return;
+      shown = null;
+      last = { old: !stored, fights: [] };
+      say(stored ? 'Pick one or more fights in the fight picker above to see them here.' : OLD, 'notice');
+      return;
+    }
+    if (!shown) say('Working out who buffed whom…');
+    let fights, groups;
+    try {
+      [fights, groups] = await Promise.all([
+        Promise.all(pick.fights.map(async (f) => ({ number: f.number, mobs: f.mobs, data: await load(f.number) }))),
+        overview().catch((error) => {
+          console.error(error);
+          return null;
+        })
+      ]);
+    } catch (error) {
+      if (mine !== drawing) return;
+      say(`${TITLE} couldn't be loaded: ${error.message || error}`, 'notice error');
+      return;
+    }
+    if (mine !== drawing) return;
+    if (fights.some((f) => !f.data)) {
+      shown = null;
+      last = { old: true, fights: fights.map((f) => f.number) };
+      say(OLD, 'notice');
+      return;
+    }
+    try {
+      render(gather(pick, fights, groups));
+    } catch (error) {
+      console.error(error);
+      say(`${TITLE} couldn't be drawn: ${error.message || error}`, 'notice error');
+    }
+  }
+
+  // ---------- The pick's support ----------
+
+  // Every buffer's buffs and every group over the picked fights, whole fights each.
+  function gather(pick, list, overviewData) {
+    const fights = list.map((f) => ({
+      number: f.number, partial: !!f.mobs, data: f.data, start: parse(f.data.start),
+      rows: new Map(f.data.players.map((p) => [f.data.names[p.name], p])),
+      label: pick.labels?.[f.number] ?? `Fight ${f.number}`
+    })).sort((a, b) => a.start - b.start || a.number - b.number);
+    const byNumber = new Map(fights.map((f) => [f.number, f]));
+    const buffers = new Map();   // the buffer's name (UNKNOWN when no one can be named) -> its buffs
+    const players = new Map();   // name -> { name, cls, damage, healing, deaths }
+    const groups = new Map();    // group id (0: none known) -> its members and support over the pick
+    let seconds = 0;
+    const spellOf = (buffer, key) => entry(entry(buffers, buffer || UNKNOWN, () => ({ key: buffer || UNKNOWN, name: buffer,
+      spells: new Map() })).spells, key, () => ({ key, spellings: new Map(), giftCast: '', proc: 0, procs: 0, receivers: new Map(),
+      casts: [], reached: new Set(), touched: new Set() }));
+    const groupOf = (id) => entry(groups, id, () => ({ id, numbers: new Map(), sources: new Set(), members: new Map(),
+      given: new Map(), received: new Map() }));
+    const tally = (map, buffer, key, add) => {
+      const t = entry(map, `${buffer}\n${key}`, () => ({ buffer, key, proc: 0, procs: 0, gain: 0, variance: 0, estimated: 0 }));
+      t.proc += add.proc;
+      t.procs += add.procs;
+      if (add.estimate) {
+        t.gain += add.estimate.gain;
+        t.variance += add.estimate.error ** 2;
+        t.estimated++;
+      }
+    };
+
+    for (const f of fights) {
+      const d = f.data, names = d.names;
+      seconds += d.seconds;
+      for (const p of d.players) {
+        const name = names[p.name];
+        const x = entry(players, name, () => ({ name, cls: '', damage: 0, healing: 0, deaths: 0 }));
+        x.damage += p.damage;
+        x.healing += p.healing;
+        x.deaths += p.deaths;
+        if (p.class) x.cls = p.class;
+        if (!p.damage && !p.healing && !p.deaths && !p.group) continue;
+        const m = entry(groupOf(p.group).members, name, () => ({ name, damage: 0, healing: 0, deaths: 0, fights: 0 }));
+        m.damage += p.damage;
+        m.healing += p.healing;
+        m.deaths += p.deaths;
+        m.fights++;
+      }
+      for (const sg of d.groups) {
+        const g = groupOf(sg.id);
+        if (sg.number) g.numbers.set(sg.number, (g.numbers.get(sg.number) ?? 0) + 1);
+        g.sources.add(sg.source);
+      }
+      for (const gift of d.gifts) {
+        const buffer = gift.buffer >= 0 ? names[gift.buffer] : '';
+        const key = names[gift.spell], receiver = names[gift.receiver];
+        const s = spellOf(buffer, key);
+        s.giftCast ||= names[gift.cast];
+        s.proc += gift.proc;
+        s.procs += gift.procs;
+        s.touched.add(`${f.number}\n${receiver}`);
+        const r = entry(s.receivers, receiver, () => ({ name: receiver, proc: 0, procs: 0, estimates: [], few: 0 }));
+        r.proc += gift.proc;
+        r.procs += gift.procs;
+        const estimate = gift.estimate && gift.estimate.swings >= MIN_SWINGS ? gift.estimate : null;
+        if (estimate) r.estimates.push(estimate);
+        else if (gift.estimate) r.few++;
+        const add = { proc: gift.proc, procs: gift.procs, estimate };
+        tally(groupOf(f.rows.get(receiver)?.group ?? 0).received, buffer, key, add);
+        if (buffer) tally(groupOf(f.rows.get(buffer)?.group ?? 0).given, buffer, key, add);
+      }
+      for (const [caster, key, cast, at, how, ...reached] of d.casts) {
+        const s = spellOf(names[caster], names[key]);
+        s.spellings.set(names[cast], (s.spellings.get(names[cast]) ?? 0) + 1);
+        const who = reached.map((i) => names[i]);
+        s.casts.push({ fight: f, at, how, spell: names[cast], reached: who });
+        for (const name of who) {
+          s.reached.add(name);
+          s.touched.add(`${f.number}\n${name}`);
+        }
+      }
+    }
+
+    // The damage of everyone a buff reached, in each fight it reached them.
+    const damageOf = (touched) => {
+      let n = 0;
+      for (const k of touched) {
+        const cut = k.indexOf('\n');
+        n += byNumber.get(+k.slice(0, cut))?.rows.get(k.slice(cut + 1))?.damage ?? 0;
+      }
+      return n;
+    };
+    const span = [fights[0].start, Math.max(...fights.map((f) => f.start + f.data.seconds * 1000))];
+    return {
+      fights, seconds, partial: fights.some((f) => f.partial), players, overview: overviewData,
+      buffers: [...buffers.values()].map((b) => finishBuffer(b, damageOf)).sort((a, b) =>
+        (a.key === UNKNOWN) - (b.key === UNKNOWN) || b.score - a.score || b.casts - a.casts || byName(a.key, b.key)),
+      groups: finishGroups(groups, overviewData, span)
+    };
+  }
+
+  function finishBuffer(b, damageOf) {
+    const spells = [...b.spells.values()].map((s) => {
+      let gain = 0, variance = 0, swings = 0, few = 0, more = 0, crits = 0, hits = 0, estimated = 0;
+      for (const r of s.receivers.values()) {
+        for (const e of r.estimates) {
+          gain += e.gain;
+          variance += e.error ** 2;
+          swings += e.swings;
+          more += e.moreCrits;
+          crits += e.biggerCrits;
+          hits += e.biggerHits;
+          estimated++;
+        }
+        few += r.few;
+      }
+      const reached = new Set([...s.reached, ...s.receivers.keys()]);
+      reached.delete(b.name);
+      s.casts.sort((x, y) => (x.fight.start + x.at * 1000) - (y.fight.start + y.at * 1000));
+      const cast = [...s.spellings].sort((x, y) => y[1] - x[1])[0]?.[0] || s.giftCast || s.key;
+      return { key: s.key, cast, casts: s.casts, receivers: s.receivers, reached, touched: s.touched, proc: s.proc, procs: s.procs,
+        gain, range: range(variance), swings, few, more, crits, hits, estimated, damage: damageOf(s.touched),
+        score: s.proc + (estimated ? Math.max(0, gain) : 0) };
+    }).sort((x, y) => y.score - x.score || y.casts.length - x.casts.length || byName(x.key, y.key));
+    const best = spells.filter((s) => s.estimated).sort((x, y) => y.gain - x.gain)[0] ?? null;
+    const exact = spells.reduce((n, s) => n + s.proc, 0);
+    return {
+      key: b.key, name: b.name, spells, best, exact, procs: spells.reduce((n, s) => n + s.procs, 0),
+      casts: spells.reduce((n, s) => n + s.casts.length, 0), reached: new Set(spells.flatMap((s) => [...s.reached])),
+      damage: damageOf(new Set(spells.flatMap((s) => [...s.touched]))), score: exact + Math.max(0, best?.gain ?? 0)
+    };
+  }
+
+  function finishGroups(groups, overviewData, span) {
+    const list = [...groups.values()].filter((g) => g.members.size).map((g) => {
+      const members = [...g.members.values()].sort((a, b) => b.damage - a.damage || byName(a.name, b.name));
+      const number = [...g.numbers].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+      const source = [...SOURCES].reverse().find((s) => g.sources.has(s)) ?? SOURCES[2];
+      const changes = [];
+      if (overviewData && g.id) {
+        const start = parse(overviewData.start), names = overviewData.names;
+        for (const [p, group, from, to, src] of overviewData.stints) {
+          if (group !== g.id) continue;
+          const joined = start + from * 1000, left = start + to * 1000;
+          if (from > 0 && joined >= span[0] && joined <= span[1]) changes.push({ at: joined, name: names[p], joined: true, source: SOURCES[src] });
+          if (to < overviewData.seconds - 1 && left >= span[0] && left <= span[1]) {
+            changes.push({ at: left, name: names[p], joined: false, source: SOURCES[src] });
+          }
+        }
+        changes.sort((a, b) => a.at - b.at || byName(a.name, b.name));
+      }
+      const order = (a, b) => b.proc + Math.max(0, b.gain) - (a.proc + Math.max(0, a.gain));
+      return {
+        id: g.id, number, source, members, changes,
+        damage: members.reduce((n, m) => n + m.damage, 0), healing: members.reduce((n, m) => n + m.healing, 0),
+        deaths: members.reduce((n, m) => n + m.deaths, 0),
+        given: [...g.given.values()].sort(order), received: [...g.received.values()].sort(order)
+      };
+    }).sort((a, b) => (a.id === 0) - (b.id === 0) || (a.number || 99) - (b.number || 99) || b.damage - a.damage);
+    // "Group 3" as a raid dump numbered it, else a letter; the same number twice gets its letter too.
+    for (const g of list) g.name = g.id === 0 ? 'No known group' : g.number ? `Group ${g.number}` : `Group ${letters(g.id)}`;
+    const seen = new Map();
+    for (const g of list) seen.set(g.name, (seen.get(g.name) ?? 0) + 1);
+    for (const g of list) if (g.id && g.number && seen.get(g.name) > 1) g.name += ` (${letters(g.id)})`;
+    return list;
+  }
+
+  // ---------- Drawing ----------
+
+  function render(got) {
+    shown = got;
+    const parts = [header(), el('div', { class: 'ac-top' },
+      el('p', { class: 'ac-scope' }, got.fights.length === 1 ? got.fights[0].label : `${plural(got.fights.length, 'fight')} picked`),
+      el('div', { class: 'ac-modes', role: 'group', 'aria-label': 'Support view' },
+        [['buffers', 'Buffers'], ['groups', 'Groups']].map(([key, name]) => el('button', { type: 'button',
+          class: `ac-mode${view.view === key ? ' on' : ''}`, 'aria-pressed': view.view === key ? 'true' : 'false', 'data-sp-view': key,
+          onclick: () => go({ view: key }) }, name))))];
+    if (got.partial) parts.push(el('p', { class: 'hint sp-whole' }, 'Support counts whole fights: a mob picked alone shows its whole fight.'));
+    parts.push(...(view.view === 'groups' ? groupsView(got) : buffersView(got)));
+    root.replaceChildren(...parts);
+    last = snapshot(got);
+  }
+
+  // What the end-to-end checks compare: the numbers as drawn.
+  function snapshot(got) {
+    return {
+      old: false, view: view.view, fights: got.fights.map((f) => f.number), buffer: view.buffer, spell: view.spell, group: view.group,
+      buffers: got.buffers.map((b) => ({ name: b.name || null, exact: b.exact, casts: b.casts, reached: b.reached.size,
+        best: b.best ? { spell: b.best.key, gain: b.best.gain, range: Math.round(b.best.range) } : null,
+        spells: b.spells.map((s) => ({ spell: s.key, cast: s.cast, casts: s.casts.length, reached: s.reached.size, exact: s.proc,
+          procs: s.procs, gain: s.estimated ? s.gain : null, range: s.estimated ? Math.round(s.range) : null, few: s.few,
+          damage: s.damage, receivers: [...s.receivers.keys()] })) })),
+      groups: got.groups.map((g) => ({ id: g.id, name: g.name, number: g.number, source: g.source, members: g.members.map((m) => m.name),
+        damage: g.damage, healing: g.healing, deaths: g.deaths, changes: g.changes.length }))
+    };
+  }
+
+  function stat(key, value, sub) {
+    return el('div', { class: 'ac-stat' }, el('div', { class: 'k' }, key), el('div', { class: 'v' }, value),
+      el('div', { class: 's', title: sub }, sub));
+  }
+
+  // An estimate's cell: "≈2,443,059 ± 405,324", with its share; "too few swings" when every one had too few.
+  function estimateCell(gain, spread, estimated, few, damage) {
+    const left = few ? `${plural(few, 'estimate')} from fewer than ${MIN_SWINGS} swings with the buff left out: too few to tell.` : '';
+    if (!estimated) return few ? td('too few swings', 'num muted', left) : td('—', 'num muted');
+    return td([`≈${count(gain)}`, el('span', { class: 'sp-range' }, ` ± ${count(spread)}`), damage ? share(gain, damage, true) : null],
+      'num', `95% range: ${count(gain - spread)} to ${count(gain + spread)}.${left ? ` ${left}` : ''}`);
+  }
+  const exactCell = (proc, procs, damage) => proc
+    ? td([count(proc), damage ? share(proc, damage, false) : null], 'num', `${plural(procs, 'proc')} for the others`)
+    : td('—', 'num muted');
+
+  function buffersView(got) {
+    const all = got.buffers;
+    if (!all.length) {
+      return [el('p', { class: 'ac-loading' }, 'No group buff or song that adds procs, crits or damage reached anyone in ' +
+        `${got.fights.length === 1 ? 'this fight' : 'these fights'}.`)];
+    }
+    const parts = [];
+    const reached = new Set(all.flatMap((b) => [...b.reached]));
+    parts.push(el('div', { class: 'ac-stats' },
+      stat('Procs for others', count(all.reduce((n, b) => n + b.exact, 0)), 'exact: the procs\' damage'),
+      stat('Buffers', count(all.filter((b) => b.name).length), 'raiders who gave group buffs or songs'),
+      stat('Casts', count(all.reduce((n, b) => n + b.casts, 0)), 'of group buffs and songs'),
+      stat('Players reached', count(reached.size), 'by at least one')));
+    parts.push(el('p', { class: 'hint sp-caveat' }, `Estimates compare each receiver's same attack with the buff and in ${AROUND} ` +
+      `without it, and leave out those from fewer than ${MIN_SWINGS} swings with it. Burns and other buffs used at the same ` +
+      'moment count in them too, and buffs held at the same time overlap, so a buffer\'s estimates aren\'t added up: their row ' +
+      'shows the largest. Shares are of the damage of those each buff reached, in the fights it reached them.'));
+
+    const rows = [];
+    for (const b of view.all ? all : all.slice(0, BUFFER_ROWS)) {
+      const open = view.open.has(b.key);
+      const toggle = () => {
+        if (!open) {
+          view.open.add(b.key);
+          render(shown);
+        } else {
+          view.open.delete(b.key);
+          if (view.buffer === b.key) go({ view: 'buffers' });
+          else render(shown);
+        }
+      };
+      rows.push(el('tr', { class: `sp-buffer${open ? ' on' : ''}`, 'data-buffer': b.key },
+        el('td', { class: 'name strong' }, el('button', { type: 'button', class: 'ac-link sp-toggle', 'aria-expanded': open ? 'true' : 'false',
+          title: b.name ? `${open ? 'Hide' : 'Show'} ${b.name}'s buffs` : 'Procs of buffs the logs can\'t say who gave', onclick: toggle },
+        `${open ? '▾' : '▸'} ${b.name || 'Not known'}`), classTag(got, b.name)),
+        td(count(b.casts), 'num'),
+        td(count(b.reached.size), 'num', [...b.reached].sort(byName).join(', ') || null),
+        exactCell(b.exact, b.procs, b.damage),
+        b.best ? td([`≈${count(b.best.gain)}`, el('span', { class: 'sp-range' }, ` ± ${count(b.best.range)}`)], 'num',
+          `The largest estimate: ${b.best.key}. Buffs held at the same time overlap, so they aren't added up.`) : td('—', 'num muted')));
+      if (!open) continue;
+      for (const s of b.spells) {
+        const on = view.buffer === b.key && view.spell === s.key;
+        rows.push(el('tr', { class: `sp-spell-row${on ? ' on' : ''}`, 'data-buffer': b.key, 'data-spell-key': s.key },
+          el('td', { class: 'name sp-indent' }, el('button', { type: 'button', class: 'ac-link', 'aria-expanded': on ? 'true' : 'false',
+            title: on ? 'Hide who it reached' : 'Show whom it helped and its casts',
+            onclick: () => go(on ? { view: 'buffers', buffer: b.key } : { view: 'buffers', buffer: b.key, spell: s.key }) },
+          spell(s.key, s.cast))),
+          td(count(s.casts.length), 'num'),
+          td(count(s.reached.size), 'num', [...s.reached].sort(byName).join(', ') || null),
+          exactCell(s.proc, s.procs, s.damage),
+          estimateCell(s.gain, s.range, s.estimated, s.few, s.damage)));
+        if (on) rows.push(el('tr', { class: 'sp-detail-row' }, el('td', { colspan: '5' }, spellDetail(got, b, s))));
+      }
+    }
+    parts.push(el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-buffers' },
+      el('thead', {}, el('tr', {},
+        th('Buffer / buff'), th('Casts', 'num', 'Casts that buffed these fights'),
+        th('Reached', 'num', 'Players its casts reached, the caster not counted'),
+        th('Procs (exact)', 'num', 'The damage of the procs it added to the others\' hits, and its share of their damage'),
+        th('Estimated gain', 'num', 'What its crit and damage effects added, with a 95% range'))),
+      el('tbody', {}, rows))));
+    if (!view.all && all.length > BUFFER_ROWS) {
+      parts.push(el('button', { type: 'button', class: 'more', onclick: () => { view.all = true; render(shown); } },
+        `Show all ${count(all.length)}`));
+    }
+    return parts;
+  }
+
+  function spellDetail(got, b, s) {
+    const box = el('div', { class: 'sp-detail' });
+    const reach = [0, 1, 2].map((how) => s.casts.filter((c) => c.how === how).length);
+    if (s.casts.length) {
+      box.append(el('p', {}, `${plural(s.casts.length, 'cast')} reached ${plural(s.reached.size, 'player')}`,
+        reach[0] === s.casts.length ? '' : ` (known by ${reach.map((n, i) => n ? `${REACH[i]}: ${count(n)}` : null).filter(Boolean).join(', ')})`,
+        '.'));
+    }
+    if (s.proc) {
+      box.append(el('p', {}, el('b', {}, 'Exact: '), `its procs hit for ${count(s.proc)} (${plural(s.procs, 'proc')}) for the others, ` +
+        `${percent(s.proc, s.damage) || '0%'} of their damage in these fights.`));
+    }
+    if (s.estimated) {
+      box.append(el('p', {}, el('b', {}, 'Estimated: '), `its effects added about ${count(s.gain)} (95% range ` +
+        `${count(s.gain - s.range)} to ${count(s.gain + s.range)}): more crits ${count(s.more)}, bigger crits ${count(s.crits)}, ` +
+        `bigger hits ${count(s.hits)}, from ${plural(s.swings, 'swing')} with it, about ${percent(s.gain, s.damage) || '0%'} of ` +
+        'their damage.'));
+    }
+    if (s.few) {
+      box.append(el('p', { class: 'muted' }, `${plural(s.few, 'estimate')} from fewer than ${MIN_SWINGS} swings with it ` +
+        `${s.few === 1 ? 'is' : 'are'} left out: too few to tell.`));
+    }
+
+    const receivers = [...s.receivers.values()].map((r) => {
+      const e = { gain: 0, moreCrits: 0, biggerCrits: 0, biggerHits: 0, swings: 0, crits: 0, critDamage: 0, without: 0, critsWithout: 0,
+        critDamageWithout: 0, variance: 0 };
+      for (const x of r.estimates) {
+        for (const k of Object.keys(e)) if (k !== 'variance') e[k] += x[k] ?? 0;
+        e.variance += x.error ** 2;
+      }
+      return { ...r, e, estimated: r.estimates.length > 0 };
+    }).sort((x, y) => (y.proc + (y.estimated ? y.e.gain : 0)) - (x.proc + (x.estimated ? x.e.gain : 0)) || byName(x.name, y.name));
+    if (receivers.length) {
+      const rate = (crits, swings) => swings ? `${Math.round((100 * crits) / swings)}%` : '—';
+      const avg = (damage, crits) => crits ? count(damage / crits) : '—';
+      const pair = (r, text) => r.estimated ? td(text, 'num') : td('—', 'num muted');
+      box.append(el('h4', {}, `Whom ${b.name ? `${b.name}'s ` : ''}${s.key} helped`),
+        el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-receivers' },
+          el('thead', {}, el('tr', {},
+            th('Receiver'), th('Procs', 'num'), th('Proc damage', 'num', 'Exact'),
+            th('Estimated gain', 'num', 'With a 95% range'),
+            th('More crits / bigger crits / bigger hits', 'num', 'The estimate\'s parts'),
+            th('Crit rate with / without', 'num', `Over the attacks the estimate counts, with the buff and in ${AROUND} without it`),
+            th('Average crit with / without', 'num'), th('Swings with / without', 'num'))),
+          el('tbody', {}, receivers.map((r) => el('tr', { 'data-receiver': r.name },
+            td(r.name, 'name'),
+            td(r.procs ? count(r.procs) : '—', r.procs ? 'num' : 'num muted'),
+            td(r.proc ? count(r.proc) : '—', r.proc ? 'num' : 'num muted'),
+            estimateCell(r.e.gain, range(r.e.variance), r.estimated, r.few, 0),
+            pair(r, `${count(r.e.moreCrits)} / ${count(r.e.biggerCrits)} / ${count(r.e.biggerHits)}`),
+            pair(r, `${rate(r.e.crits, r.e.swings)} / ${rate(r.e.critsWithout, r.e.without)}`),
+            pair(r, `${avg(r.e.critDamage, r.e.crits)} / ${avg(r.e.critDamageWithout, r.e.critsWithout)}`),
+            pair(r, `${count(r.e.swings)} / ${count(r.e.without)}`)))))));
+    }
+
+    if (s.casts.length) {
+      const many = got.fights.length > 1;
+      const casts = view.casts ? s.casts : s.casts.slice(0, CAST_ROWS);
+      box.append(el('h4', {}, b.name ? `${b.name}'s casts` : 'Casts'), el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-casts' },
+        el('thead', {}, el('tr', {}, th('Time'), many ? th('Fight') : null, th('Into', 'num', 'Into the fight; a minus is before the pull'),
+          th('Cast'), th('Reach known by', null, 'How the logs tell whom it reached'), th('Reached'))),
+        el('tbody', {}, casts.map((c) => el('tr', {},
+          td(clock(c.fight.start + c.at * 1000), 'muted'),
+          many ? td(c.fight.label, 'muted sp-fight', c.fight.label) : null,
+          td(into(c.at), 'num muted'),
+          el('td', {}, spell(c.spell, c.spell)),
+          td(REACH[c.how] ?? '', null, REACH_TITLE[c.how] ?? null),
+          td(c.reached.length ? c.reached.join(', ') : 'no one else', `sp-names${c.reached.length ? '' : ' muted'}`,
+            c.reached.join(', ') || null)))))));
+      if (!view.casts && s.casts.length > CAST_ROWS) {
+        box.append(el('button', { type: 'button', class: 'more', onclick: () => { view.casts = true; render(shown); } },
+          `Show all ${count(s.casts.length)} casts`));
+      }
+    }
+    return box;
+  }
+
+  // A raid dump's class next to a buffer's name.
+  function classTag(got, name) {
+    const cls = name ? got.players.get(name)?.cls : '';
+    return cls ? el('span', { class: 'sp-class', title: `${cls}, from raid dump` }, cls) : null;
+  }
+
+  // A player's class: a raid dump's, else the spells' guess (classes.js), drawn again once worked out.
+  function classOf(got, name) {
+    const cls = got.players.get(name)?.cls;
+    if (cls) return { name: cls, text: `${cls}, from raid dump`, dump: true };
+    const pick = window.ForgeViews?.segments?.breakdown?.();
+    const known = pick ? window.ForgeClasses?.of?.(pick) : null;
+    if (!known) return null;
+    if (known.result === undefined) {
+      if (!waited.has(known)) {
+        waited.add(known);
+        known.promise.then(() => { if (shown === got && view.view === 'groups') render(shown); });
+      }
+      return null;
+    }
+    const guess = known.result.get(lower(name));
+    return guess ? { name: guess.name, text: window.ForgeClasses.inferredText(guess), dump: !!guess.dump } : null;
+  }
+
+  function groupsView(got) {
+    const parts = [];
+    const groups = got.groups;
+    const used = (got.overview?.dumps ?? []).filter((d) => !d.problem);
+    const inferred = groups.some((g) => g.id && g.source === SOURCES[2]);
+    const start = parse(got.overview?.start);
+    parts.push(el('p', { class: 'hint sp-caveat' },
+      'Each group\'s members (where each was longest in each fight), their damage, DPS, healing and deaths, and the exact damage ' +
+      'of the procs its members\' buffs gave others and got from them. ',
+      used.length ? `Groups from ${plural(used.length, 'raid dump')} (made at ${used.map((d) => clock(start + d.at * 1000)).join(', ')}) ` +
+        'or from group messages are exact. ' : 'Groups from group messages are exact. ',
+      inferred ? el('b', {}, 'Groups inferred from group buffs and heals are estimates. ') : null,
+      used.length ? null : 'A raid dump (/outputfile raid in EverQuest) made during the raid gives every group exactly.'));
+    const asks = window.ForgeDumps?.prompts?.(got.overview);
+    if (asks) parts.push(el('div', { class: 'sp-asks' }, asks));
+    if (!groups.some((g) => g.id)) {
+      parts.push(el('p', { class: 'ac-loading' }, `No groups could be told for ${got.fights.length === 1 ? 'this fight' : 'these fights'}.`));
+    }
+    const rows = [];
+    for (const g of groups) {
+      // The players in no known group open as group -1.
+      const id = g.id || -1;
+      const on = view.group === id;
+      const given = g.given.reduce((n, t) => n + t.proc, 0), received = g.received.reduce((n, t) => n + t.proc, 0);
+      const names = g.members.map((m) => m.name).join(', ');
+      rows.push(el('tr', { class: `sp-group${on ? ' on' : ''}`, 'data-group': String(g.id) },
+        el('td', { class: 'name strong' }, el('button', { type: 'button', class: 'ac-link', 'aria-expanded': on ? 'true' : 'false',
+          onclick: () => go({ view: 'groups', group: on ? 0 : id }) }, `${on ? '▾' : '▸'} ${g.name}`)),
+        td(names, 'sp-names', names),
+        td(count(g.damage), 'num'), td(count(got.seconds ? g.damage / got.seconds : 0), 'num'), td(count(g.healing), 'num'),
+        td(count(g.deaths), g.deaths ? 'num' : 'num muted'),
+        td(given ? count(given) : '—', given ? 'num' : 'num muted'), td(received ? count(received) : '—', received ? 'num' : 'num muted'),
+        g.id ? td(SOURCE_LABEL[g.source] ?? g.source, g.source === SOURCES[2] ? 'sp-inferred' : 'sp-exact', SOURCE_TITLE[g.source])
+          : td('—', 'muted', 'Players no raid dump, group message, group buff or group heal placed in a group')));
+      if (on) rows.push(el('tr', { class: 'sp-detail-row' }, el('td', { colspan: '9' }, groupDetail(got, g))));
+    }
+    parts.push(el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-groups' },
+      el('thead', {}, el('tr', {}, th('Group'), th('Members'), th('Damage', 'num'), th('DPS', 'num', 'Over the picked fights\' time'),
+        th('Healing', 'num'), th('Deaths', 'num'),
+        th('Procs given', 'num', 'Exact: the damage of the procs its members\' buffs added to others\' hits'),
+        th('Procs received', 'num', 'Exact: the damage of the procs others\' buffs added to its members\' hits'),
+        th('Known from', null, 'How its members are known; an inferred group is an estimate'))),
+      el('tbody', {}, rows))));
+    return parts;
+  }
+
+  function groupDetail(got, g) {
+    const box = el('div', { class: 'sp-detail' });
+    const many = got.fights.length > 1;
+    box.append(el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-members' },
+      el('thead', {}, el('tr', {}, th('Member'), th('Class'), th('Damage', 'num'), th('DPS', 'num'), th('Healing', 'num'),
+        th('Deaths', 'num'), many ? th('Fights', 'num', 'The picked fights they were in this group for') : null)),
+      el('tbody', {}, g.members.map((m) => {
+        const c = classOf(got, m.name);
+        return el('tr', { 'data-member': m.name },
+          td(m.name, 'name'),
+          c ? td(c.name, c.dump ? null : 'muted', c.text) : td('—', 'muted'),
+          td(count(m.damage), 'num'), td(count(got.seconds ? m.damage / got.seconds : 0), 'num'), td(count(m.healing), 'num'),
+          td(count(m.deaths), m.deaths ? 'num' : 'num muted'), many ? td(`${count(m.fights)} of ${count(got.fights.length)}`, 'num muted') : null);
+      })))));
+    const what = (t) => [t.proc ? `${count(t.proc)} from ${plural(t.procs, 'proc')}` : null,
+      t.estimated ? `≈${count(t.gain)} ± ${count(range(t.variance))} estimated` : null].filter(Boolean).join(', ');
+    const received = g.received.filter((t) => what(t)).slice(0, LIST_ROWS).map((t) =>
+      el('li', {}, spell(t.key), t.buffer ? ` from ${t.buffer}` : ' (giver not known)', `: ${what(t)}`));
+    const given = g.given.filter((t) => what(t)).slice(0, LIST_ROWS).map((t) => el('li', {}, `${t.buffer}'s `, spell(t.key), `: ${what(t)}`));
+    if (received.length) box.append(el('h4', {}, 'Support its members got'), el('ul', { class: 'sp-list' }, received));
+    if (given.length) box.append(el('h4', {}, 'Support its members gave'), el('ul', { class: 'sp-list' }, given));
+    if (received.length || given.length) {
+      box.append(el('p', { class: 'hint' }, 'Estimates of buffs held at the same time overlap, so they aren\'t added up.'));
+    }
+    if (g.changes.length) {
+      box.append(el('h4', {}, 'Changes in these fights'), el('ul', { class: 'sp-list' }, g.changes.slice(0, CHANGE_ROWS).map((c) =>
+        el('li', {}, `${clock(c.at)} `, el('b', {}, c.name), c.joined ? ' joined' : ' left',
+          el('span', { class: 'muted' }, ` (${SOURCE_LABEL[c.source] ?? c.source})`)))));
+    }
+    return box;
+  }
+
+  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { support: { show, clear, current: () => last } });
+})();

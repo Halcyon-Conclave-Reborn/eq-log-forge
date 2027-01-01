@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 
 namespace ForgeServer;
 
@@ -9,7 +10,22 @@ public static class RaidState
         string.IsNullOrEmpty(raid.Start) ? null : Rules.Time(raid.Start), string.IsNullOrEmpty(raid.End) ? null : Rules.Time(raid.End));
 
     public static string Signature(RaidEntity raid, IEnumerable<UploadEntity> uploads) =>
-        Builder.Signature(uploads.Where(u => u.State == UploadState.Ready).Select(u => u.RowKey), Settings(raid));
+        Builder.Signature(uploads.Where(u => u.State == UploadState.Ready).Select(u => u.RowKey), Settings(raid),
+            Dumps(raid).Select(d => d.Id));
+
+    // The raid dumps added to the raid (RaidEntity.Dumps), oldest first.
+    public static DumpView[] Dumps(RaidEntity raid)
+    {
+        if (string.IsNullOrEmpty(raid.Dumps)) return [];
+        try
+        {
+            return JsonSerializer.Deserialize(raid.Dumps, ApiJson.Default.DumpViewArray) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
 
     public static (string Status, string? Message) Status(RaidEntity raid, IReadOnlyCollection<UploadEntity> uploads)
     {
@@ -33,7 +49,7 @@ public static class RaidState
                 raid.BuiltAt?.ToString("O") ?? "", Value(raid.BuiltFought), Value(raid.BuiltTitle), Clock(raid))
             : null;
         return new(raid.RowKey, raid.Title, raid.Listed, raid.Created.ToString("O"), Value(raid.Server), Value(raid.Reference), Value(raid.Start), Value(raid.End),
-            status, message, editor, uploads.Where(u => u.State != UploadState.Waiting).Select(Upload).ToArray(), results);
+            status, message, editor, uploads.Where(u => u.State != UploadState.Waiting).Select(Upload).ToArray(), results, Dumps(raid));
     }
 
     // An upload link that was never confirmed: its link has long expired, so the row only takes up room.

@@ -11,11 +11,11 @@ using Microsoft.Extensions.Logging;
 
 namespace ForgeServer;
 
-// The pages' API. No logins: anyone may list raids, open one and send a clip; starting a raid takes the guild code
-// (X-Create-Code, checked against the RaidCreateCodeHash setting). The creator gets a secret edit token (sent back as
-// the X-Edit-Token header) to rename the raid, hide it from the list, choose its clock and times, remove uploads and
-// delete the raid.
-public sealed class RaidApi(Storage storage, Limiter limiter, IConfiguration config, ILogger<RaidApi> log)
+// The pages' API. No logins: anyone may list raids, open one and send a clip or a raid dump (RaidApi.Dumps.cs); starting a
+// raid takes the guild code (X-Create-Code, checked against the RaidCreateCodeHash setting). The creator gets a secret edit
+// token (sent back as the X-Edit-Token header) to rename the raid, hide it from the list, choose its clock and times, remove
+// uploads and raid dumps and delete the raid.
+public sealed partial class RaidApi(Storage storage, Limiter limiter, IConfiguration config, ILogger<RaidApi> log)
 {
     private const int MaxBody = 8 * 1024;
 
@@ -270,16 +270,16 @@ public sealed class RaidApi(Storage storage, Limiter limiter, IConfiguration con
         catch (JsonException) { return Error(400, "The request wasn't understood."); }
     }
 
-    private static async Task<T> Read<T>(HttpRequest request, JsonTypeInfo<T> type, CancellationToken token)
+    private static async Task<T> Read<T>(HttpRequest request, JsonTypeInfo<T> type, CancellationToken token, int max = MaxBody)
     {
-        if (request.ContentLength > MaxBody) throw new RuleException("The request is too large.");
+        if (request.ContentLength > max) throw new RuleException("The request is too large.");
         using var buffer = new MemoryStream();
         var chunk = new byte[4096];
         int read;
         while ((read = await request.Body.ReadAsync(chunk, token)) > 0)
         {
             buffer.Write(chunk, 0, read);
-            if (buffer.Length > MaxBody) throw new RuleException("The request is too large.");
+            if (buffer.Length > max) throw new RuleException("The request is too large.");
         }
         return JsonSerializer.Deserialize(buffer.ToArray(), type) ?? throw new RuleException("The request was empty.");
     }
