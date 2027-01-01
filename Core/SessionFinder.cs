@@ -30,6 +30,12 @@ public static partial class SessionFinder
     // A clock set back by at most this much (the computer correcting its time) doesn't end a session.
     private static readonly TimeSpan ClockStep = TimeSpan.FromMinutes(5);
     private const string Welcome = "Welcome to EverQuest!";
+    // Camping out: "It will take you about 30 seconds to prepare your camp.", then "It will take about 25 more seconds to
+    // prepare your camp." every five seconds until the game logs out, unless the player moves (Abandon), zones or logs in.
+    private const string Camping = " to prepare your camp.";
+    private const string Abandon = "You abandon your preparations to camp.";
+    // After the last of those the game may still write tells and chat channel lines for up to about a minute.
+    private static readonly TimeSpan CampTail = TimeSpan.FromMinutes(2);
 
     [GeneratedRegex(@"^(?<who>[A-Za-z]+) (?<verb>joined|has joined|has left|was removed from|has been removed from) the raid[.!]$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -47,28 +53,38 @@ public static partial class SessionFinder
     public static IReadOnlyList<LogSession> Find(LogSource source, CancellationToken token = default) =>
         Relogs(Scan(source, token)).Select(t => t.Session).OrderByDescending(s => s.Start).ToArray();
 
-    // The earliest and latest stamps of the files scanned.
+    // The earliest and latest stamps of the files scanned, and whether the file with the latest one ends camping out.
     private sealed class Bounds
     {
-        private DateTime? first, last;
+        private DateTime? first, last, ending;
+        private bool camped;
 
-        public FileSpan? Span => first is { } from && last is { } to ? new(from, to) : null;
+        public LogExtent? Extent => first is { } from && last is { } to ? new(new(from, to), camped) : null;
 
         public void See(DateTime time)
         {
             if (first is null || time < first) first = time;
             if (last is null || time > last) last = time;
         }
+
+        // A file read to its end: its latest stamp, and whether it ends camping out.
+        public void Ended(DateTime? latest, bool camp)
+        {
+            if (latest is not { } at || at < ending) return;
+            camped = at == ending ? camped || camp : camp;
+            ending = at;
+        }
     }
 
     // Keep only the current interval and completed suggestions, never the whole multi-day event stream.
     // logins: collects when the log shows logging in, for a relog whose login and rejoin are in different files.
-    // bounds: collects the earliest and latest stamps, as LogReader.Span reads them.
+    // bounds: collects the earliest and latest stamps, as LogReader.Span reads them, and whether the file ends camping out:
+    // a camp line that no login, zoning or abandoning follows, then at most CampTail of other lines.
     private static List<Trace> Scan(LogSource source, CancellationToken token, List<DateTime>? logins = null,
         Bounds? bounds = null)
     {
         List<Trace> sessions = [];
-        DateTime? start = null, invite = null, acceptedInvite = null, context = null, login = null;
+        DateTime? start = null, invite = null, acceptedInvite = null, context = null, login = null, camp = null, latest = null;
         Trace? previous = null;
         DateTime last = default, lastCombat = default;
         bool joined = false, roster = false, hasCombat = false, relog = false;
@@ -117,8 +133,15 @@ public static partial class SessionFinder
 
         LogReader.Scan(source, token, (time, line, action) =>
         {
-            bounds?.See(time);
             var text = action.TrimEnd();
+            if (bounds != null)
+            {
+                bounds.See(time);
+                if (latest is null || time > latest) latest = time;
+                if (text.EndsWith(Camping, StringComparison.Ordinal) && text.StartsWith("It will take ", StringComparison.Ordinal))
+                    camp = time;
+                else if (camp != null && text is Welcome or Abandon or "LOADING, PLEASE WAIT...") camp = null;
+            }
             if (text is Welcome)
             {
                 // Names seen so far belong to the session open before logging in, never to one that starts after it.
@@ -227,6 +250,7 @@ public static partial class SessionFinder
             if (signal == Signal.Roster && who != null) names.Add(who);
         });
         Finish();
+        bounds?.Ended(latest, latest - camp <= CampTail);
         return sessions;
     }
 
@@ -274,16 +298,16 @@ public static partial class SessionFinder
     public static IReadOnlyList<LogSession> Find(IReadOnlyCollection<LogSource> parts, CancellationToken token = default) =>
         Find(parts, out _, token);
 
-    // span: the earliest and latest stamps in all the files together (null when they have none), for telling whether a
-    // raid starts or stops where the files do (LogCut).
-    public static IReadOnlyList<LogSession> Find(IReadOnlyCollection<LogSource> parts, out FileSpan? span,
+    // extent: the earliest and latest stamps in all the files together (null when they have none), and whether they end
+    // camping out, for telling whether a raid starts or stops where the files do (LogCut).
+    public static IReadOnlyList<LogSession> Find(IReadOnlyCollection<LogSource> parts, out LogExtent? extent,
         CancellationToken token = default)
     {
         var bounds = new Bounds();
         var sessions = parts.Count == 1
             ? Relogs(Scan(parts.First(), token, bounds: bounds)).Select(t => t.Session).OrderByDescending(s => s.Start).ToArray()
             : Joined(parts, bounds, token);
-        span = bounds.Span;
+        extent = bounds.Extent;
         return sessions;
     }
 

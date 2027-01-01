@@ -219,19 +219,19 @@ public static partial class Bridge
         // UTC offsets run from -12 to +14 hours.
         int? hours = double.IsFinite(difference) && difference % 60 == 0 && Math.Abs(difference) <= 26 * 60 &&
             Own(SendIdentified(id)) ? (int)(difference / 60) : null;
-        var sessions = SendSessions(id, out var span);
+        var sessions = SendSessions(id, out var extent);
         if (RaidWindowMatch.Find(sessions, Parse(start), Parse(end), hours: hours) is not { } match) return "null";
         return Send(new SendMatched(Listed(match.Session), match.Hours, match.Fit.ToString().ToLowerInvariant(),
             (int)match.Overlap.TotalMinutes, match.Pieces.Count > 1 ? [.. match.Pieces.Select(Listed)] : [], match.Known,
-            Cut(match, span, Parse(start), Parse(end))));
+            Cut(match, extent, Parse(start), Parse(end))));
     }
 
-    // Where a log's files (span) begin or end inside a raid that ran from `from` to `to` on the clock match.Hours from
+    // Where a log's files (extent) begin or end inside a raid that ran from `from` to `to` on the clock match.Hours from
     // the log's: the times on the log's clock, and how many minutes after the raid began and before it ended.
-    private static SendCut? Cut(WindowMatch match, FileSpan? span, DateTime from, DateTime to)
+    private static SendCut? Cut(WindowMatch match, LogExtent? extent, DateTime from, DateTime to)
     {
         (from, to) = (from.AddHours(-match.Hours), to.AddHours(-match.Hours));
-        if (LogCut.Find(match.Session, span, from, to) is not { } cut) return null;
+        if (LogCut.Find(match.Session, extent, from, to) is not { } cut) return null;
         return new(cut.Begins is { } begins ? Stamp(begins) : null, (int)Math.Round((cut.Begins - from)?.TotalMinutes ?? 0),
             cut.Ends is { } ends ? Stamp(ends) : null, (int)Math.Round((to - cut.Ends)?.TotalMinutes ?? 0));
     }
@@ -240,21 +240,21 @@ public static partial class Bridge
         new(Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence);
 
     // Reading a big log for its sessions takes a while, so the last one's are kept until one of its files changes.
-    // Span: the earliest and latest stamps in its files.
-    private static (SendLog[] Files, IReadOnlyList<LogSession> Sessions, FileSpan? Span)? sendSessions;
+    // Extent: its files' earliest and latest stamps, and whether they end camping out.
+    private static (SendLog[] Files, IReadOnlyList<LogSession> Sessions, LogExtent? Extent)? sendSessions;
 
     private static IReadOnlyList<LogSession> SendSessions(string id) => SendSessions(id, out _);
 
-    private static IReadOnlyList<LogSession> SendSessions(string id, out FileSpan? span)
+    private static IReadOnlyList<LogSession> SendSessions(string id, out LogExtent? extent)
     {
         var log = SendIdentified(id);
         if (sendSessions is { } kept && kept.Files.SequenceEqual(log.Files, ReferenceEqualityComparer.Instance))
         {
-            span = kept.Span;
+            extent = kept.Extent;
             return kept.Sessions;
         }
-        var sessions = SessionFinder.Find(log.Sources, out span);
-        sendSessions = (log.Files, sessions, span);
+        var sessions = SessionFinder.Find(log.Sources, out extent);
+        sendSessions = (log.Files, sessions, extent);
         return sessions;
     }
 
@@ -372,11 +372,11 @@ public static partial class Bridge
         var sameClock = own && sendMainOwn;
         if (sameClock && !log.Renamed) return Send(new SendOtherLog(null, null));
         WindowMatch? match;
-        FileSpan? span;
+        LogExtent? extent;
         ClipPart? part = null;
         try
         {
-            match = RaidWindowMatch.Find(SendSessions(id, out span), sendStart, sendEnd,
+            match = RaidWindowMatch.Find(SendSessions(id, out extent), sendStart, sendEnd,
                 sameClock ? 0 : RaidWindowMatch.MaxHours);
             if (match != null) part = RaidClip.Collect(log.Sources, match.Session.Start, match.Session.End);
         }
@@ -397,7 +397,7 @@ public static partial class Bridge
         sendOthers[id] = (part, own);
         return Send(new SendOtherLog(new OtherRaider(id, log.Source.Label, log.Source.Character, log.Source.Server,
             Listed(match.Session), match.Hours, match.Fit.ToString().ToLowerInvariant(), Part(part), own, match.Pieces.Count,
-            Cut(match, span, sendStart, sendEnd), Files(log)), null));
+            Cut(match, extent, sendStart, sendEnd), Files(log)), null));
     }
 
     // Another raider's clip (SendOther) as its own zip, named as the clipper names one. The bytes come from SendZip.

@@ -9,22 +9,28 @@ namespace Forge;
 // first stamp, when the raid starts within RaidWindowMatch.Edge of it, well after the page's raid began, and without a
 // raid join of the raider's own there, or only one soon after the files begin (SessionFinder.Reinvite: a raid invites a
 // raider back after a relog, and a log archiver starts the new file at the login). Ends: the files' last stamp, when
-// the raid stops within Edge of it, well before the page's raid ended, and the raider never left it. All times are on
-// the log's own clock.
+// the raid stops within Edge of it, well before the page's raid ended, and the raider neither left it nor camped out
+// there (LogExtent.Camped). All times are on the log's own clock.
 public sealed record LogCut(DateTime? Begins, DateTime? Ends)
 {
-    // raid: the session matched to the page's raid, which ran from `from` to `to` (on the log's clock). span: the
-    // earliest and latest stamps of the raider's files together.
-    public static LogCut? Find(LogSession raid, FileSpan? span, DateTime from, DateTime to)
+    // raid: the session matched to the page's raid, which ran from `from` to `to` (on the log's clock). extent: the
+    // raider's files together (SessionFinder.Find).
+    public static LogCut? Find(LogSession raid, LogExtent? extent, DateTime from, DateTime to)
     {
-        if (span is null) return null;
-        var edge = RaidWindowMatch.Edge;
+        if (extent is null) return null;
+        var (span, edge) = (extent.Span, RaidWindowMatch.Edge);
         DateTime? begins = span.First > from + edge && raid.Start - span.First <= edge &&
             (!raid.Joined || raid.Start - span.First <= SessionFinder.Reinvite) ? span.First : null;
-        DateTime? ends = span.Last < to - edge && span.Last - raid.End <= edge && !raid.Left ? span.Last : null;
+        DateTime? ends = span.Last < to - edge && span.Last - raid.End <= edge && !raid.Left && !extent.Camped
+            ? span.Last : null;
         return begins is null && ends is null ? null : new(begins, ends);
     }
 }
+
+// A raider's log files together: their earliest and latest stamps, and whether the file with the latest one ends with
+// the raider camping out. Camping writes no raid leave line and the game writes nothing after it, so a raid that stops
+// there stops because the raider left, not because the file does.
+public sealed record LogExtent(FileSpan Span, bool Camped);
 
 public enum LogCopy
 {

@@ -82,9 +82,9 @@ public sealed class LogPartsTests
         }
         StringAssert.Contains(LogReader.LegacyEncoding.GetString(expected.Text), $"{Line(Start, 10, Hit)}\r\n{Line(Start, 10, Hit)}\r\n");
 
-        var sessions = SessionFinder.Find([current, archived], out var span);
+        var sessions = SessionFinder.Find([current, archived], out var extent);
         CollectionAssert.AreEqual(SessionFinder.Find(whole).ToArray(), sessions.ToArray());
-        Assert.AreEqual(LogReader.Span(whole), span);
+        Assert.AreEqual(new LogExtent(LogReader.Span(whole)!, false), extent);
     }
 
     [TestMethod]
@@ -149,17 +149,27 @@ public sealed class LogPartsTests
     private static readonly DateTime PageStart = new(2026, 12, 30, 15, 51, 0);
     private static readonly DateTime Evening = PageStart.AddHours(3);
 
-    private LogCut? Cut(string name, params (int Seconds, string Action)[] rows)
+    private LogCut? Cut(string name, params (int Seconds, string Action)[] rows) => Cut([(name, rows)]);
+
+    // A log in several files, rows in each.
+    private LogCut? Cut(params (string Name, (int Seconds, string Action)[] Rows)[] files)
     {
-        var sessions = SessionFinder.Find([Source(name, Lines(Evening, rows))], out var span);
+        var sessions = SessionFinder.Find([.. files.Select(f => Source(f.Name, Lines(Evening, f.Rows)))], out var extent);
         var match = RaidWindowMatch.Find(sessions, PageStart, PageStart.AddMinutes(150), hours: -3);
-        Assert.IsNotNull(match, name);
-        return LogCut.Find(match.Session, span, Evening, Evening.AddMinutes(150));
+        Assert.IsNotNull(match, files[0].Name);
+        return LogCut.Find(match.Session, extent, Evening, Evening.AddMinutes(150));
     }
 
     // A hit every five minutes from `from` through `to`.
     private static (int, string)[] Fight(int from, int to) =>
         [.. Enumerable.Range(0, (to - from) / 300 + 1).Select(i => (from + i * 300, Hit))];
+
+    // Camping out from `at`: thirty seconds counted down, then the game logs out.
+    private static (int, string)[] Camp(int at) =>
+    [
+        (at, "It will take you about 30 seconds to prepare your camp."),
+        .. Enumerable.Range(1, 5).Select(i => (at + i * 5, $"It will take about {30 - i * 5} more seconds to prepare your camp."))
+    ];
 
     [TestMethod]
     public void ALogThatEndsOrBeginsInsideTheRaidIsCutThere()
@@ -176,6 +186,19 @@ public sealed class LogPartsTests
         // Both, in a file that holds only the middle of the raid.
         Assert.AreEqual(new LogCut(Evening.AddSeconds(2100), Evening.AddSeconds(5430)),
             Cut("eqlog_Aria_teek_3.txt", [(2100, "You have entered Plane of Hate."), .. Fight(2130, 5430)]));
+        // Camped half an hour in and logged straight back in, where a log archiver moves the file away.
+        Assert.AreEqual(new LogCut(null, Evening.AddSeconds(1798)),
+            Cut("eqlog_Aria_teek_4.txt", [(0, Invite), (60, Join), .. Fight(120, 1620), .. Camp(1700),
+                (1790, "You are not currently assigned to an adventure."), (1798, Welcome)]));
+        // Started camping, then went on fighting to where the file ends.
+        Assert.AreEqual(new LogCut(null, Evening.AddSeconds(1790)),
+            Cut("eqlog_Aria_teek_5.txt", [(0, Invite), (60, Join), .. Fight(120, 1620), .. Camp(1700)[..3],
+                (1712, "You abandon your preparations to camp."), (1790, Hit)]));
+        // Camped, then played on from another computer, whose file ends an hour early: the later file says how the log ends.
+        Assert.AreEqual(new LogCut(null, Evening.AddSeconds(5430)),
+            Cut(("eqlog_Aria_teek_6.txt", [(0, Invite), (60, Join), .. Fight(120, 1620), .. Camp(1700)]),
+                (Path.Combine("other", "eqlog_Aria_teek_6.txt"),
+                    [(1900, Welcome), (1950, Invite), (1960, Join), .. Fight(2130, 5430)])));
     }
 
     [TestMethod]
@@ -192,5 +215,12 @@ public sealed class LogPartsTests
         Assert.IsNull(Cut("eqlog_Aria_teek_3.txt", [(2100, Welcome), (3100, Invite), (3180, Join), .. Fight(3200, 8900)]));
         // A log that begins well before the raid.
         Assert.IsNull(Cut("eqlog_Aria_teek_4.txt", [(-7200, Hit), (2700, Invite), (2760, Join), .. Fight(2800, 8900)]));
+        // Camped out an hour early without leaving the raid, which writes no leave line; a tell came in as it logged out.
+        Assert.IsNull(Cut("eqlog_Aria_teek_5.txt",
+            [(0, Join), .. Fight(120, 5220), .. Camp(5500), (5570, "Bob tells you, 'gn'")]));
+        // The same after a relog half an hour in, where a log archiver moved the file away and started a new one.
+        Assert.IsNull(Cut(("eqlog_Aria_teek_6.txt", [(0, Invite), (60, Join), .. Fight(120, 1620), (1798, Welcome)]),
+            ("eqlog_Aria_teek_6_202612301921_04123.txt", [(1800, "You have entered Plane of Hate."), (1830, Invite),
+                (1840, Join), .. Fight(1900, 5200), .. Camp(5500)])));
     }
 }

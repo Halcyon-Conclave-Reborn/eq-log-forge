@@ -62,11 +62,7 @@
     return `${DAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}${year}`;
   };
   const length = (ms) => `${Math.floor(ms / 3600000)}h ${pad(Math.floor(ms / 60000) % 60)}m`;
-  // "7:21 PM", and how long a gap is in words: exact under an hour, else to the nearest 5 minutes.
-  const twelve = (text) => {
-    const d = new Date(wall(text));
-    return `${d.getUTCHours() % 12 || 12}:${pad(d.getUTCMinutes())} ${d.getUTCHours() < 12 ? 'AM' : 'PM'}`;
-  };
+  // How long a gap is in words: exact under an hour, else to the nearest 5 minutes.
   const gap = (minutes) => {
     const plural = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
     if (minutes < 60) return plural(minutes, 'minute');
@@ -804,21 +800,21 @@
   const ELSEWHERE = "another EverQuest install or computer, or an archive folder if you use EQLogParser's log archiving";
   function cutNote(cut) {
     if (cut.begins && cut.ends) {
-      return `Your log starts at ${twelve(cut.begins)}, ${gap(cut.late)} after this raid began, and ends at ` +
-        `${twelve(cut.ends)}, ${gap(cut.early)} before it ended. If the rest is in other files — ${ELSEWHERE} — add ` +
+      return `Your log starts at ${clock(cut.begins)}, ${gap(cut.late)} after this raid began, and ends at ` +
+        `${clock(cut.ends)}, ${gap(cut.early)} before it ended. If the rest is in other files — ${ELSEWHERE} — add ` +
         'those files too.';
     }
     return cut.ends
-      ? `Your log ends at ${twelve(cut.ends)}, ${gap(cut.early)} before this raid ended. If the rest is in another ` +
+      ? `Your log ends at ${clock(cut.ends)}, ${gap(cut.early)} before this raid ended. If the rest is in another ` +
         `file — ${ELSEWHERE} — add that file too.`
-      : `Your log starts at ${twelve(cut.begins)}, ${gap(cut.late)} after this raid began. If the start is in another ` +
+      : `Your log starts at ${clock(cut.begins)}, ${gap(cut.late)} after this raid began. If the start is in another ` +
         `file — ${ELSEWHERE} — add that file too.`;
   }
 
   // The same for another raider's log (Bridge OtherRaider), on their clock as the rest of its row.
   function theirCut(cut) {
-    const starts = cut.begins && `starts at ${twelve(cut.begins)}, ${gap(cut.late)} after this raid began`;
-    const ends = cut.ends && `ends at ${twelve(cut.ends)}, ${gap(cut.early)} before ${starts ? 'it' : 'this raid'} ended`;
+    const starts = cut.begins && `starts at ${clock(cut.begins)}, ${gap(cut.late)} after this raid began`;
+    const ends = cut.ends && `ends at ${clock(cut.ends)}, ${gap(cut.early)} before ${starts ? 'it' : 'this raid'} ended`;
     return `Their log ${[starts, ends].filter(Boolean).join(', and ')}. If they have the rest in ` +
       `${starts && ends ? 'other files, add those' : 'another file, add it'} too.`;
   }

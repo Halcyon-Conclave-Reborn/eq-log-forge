@@ -112,12 +112,8 @@ const stamp = (at) => {
     `${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} ${d.getUTCFullYear()}] `;
 };
 const clockOf = (at) => stamp(at).slice(12, 17);
-// As the page shows a time on the raider's clock ("4:39 PM"), and how long a gap is in words (exact under an hour, else
-// to the nearest 5 minutes), for a number of minutes the page may have rounded either way.
-const twelve = (at) => {
-  const d = new Date(at);
-  return `${d.getUTCHours() % 12 || 12}:${pad(d.getUTCMinutes())} ${d.getUTCHours() < 12 ? 'AM' : 'PM'}`;
-};
+// As the page says how long a gap is in words (exact under an hour, else to the nearest 5 minutes), for a number of
+// minutes the page may have rounded either way. It gives the times themselves as clockOf does, on the raider's clock.
 const words = (minutes) => {
   const plural = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
   if (minutes < 60) return plural(minutes, 'minute');
@@ -439,7 +435,7 @@ const moved = (text, by) => Buffer.from(text.toString('latin1').replace(/^\[\w{3
       if (!/^Picked /.test(r.note) || /you left before it ended/.test(r.note)) problem(`the note says "${r.note}"`);
       r.cut = await cut(page);
       const early = (wallOf(raidWindow?.end) - ends) / MINUTE;
-      const warning = new RegExp(`^Your log ends at ${esc(twelve(ends))}, (${gaps(early)}) before this raid ended\\. If the ` +
+      const warning = new RegExp(`^Your log ends at ${esc(clockOf(ends))}, (${gaps(early)}) before this raid ended\\. If the ` +
         `rest is in another file ${elsewhere} add that file too\\.$`);
       if (!warning.test(r.cut ?? '')) problem(`the warning: "${r.cut}", the raid page's raid ending ${raidWindow?.end}`);
       for (const width of [1280, 1920]) {
@@ -493,7 +489,7 @@ const moved = (text, by) => Buffer.from(text.toString('latin1').replace(/^\[\w{3
       if (!/^Picked /.test(r.note) || /you joined after it began/.test(r.note)) problem(`the note says "${r.note}"`);
       r.cut = await cut(page);
       const late = (begins - wallOf(raidWindow?.start)) / MINUTE;
-      const warning = new RegExp(`^Your log starts at ${esc(twelve(begins))}, (${gaps(late)}) after this raid began\\. If ` +
+      const warning = new RegExp(`^Your log starts at ${esc(clockOf(begins))}, (${gaps(late)}) after this raid began\\. If ` +
         `the start is in another file ${elsewhere} add that file too\\.$`);
       if (!warning.test(r.cut ?? '')) problem(`the warning: "${r.cut}", the raid page's raid starting ${raidWindow?.start}`);
       await page.locator('#send-raid').scrollIntoViewIfNeeded();
@@ -519,7 +515,7 @@ const moved = (text, by) => Buffer.from(text.toString('latin1').replace(/^\[\w{3
       await page.waitForFunction(() => window.ForgeRaidPage?.window()?.start, null, { timeout: 60000 });
       await choose(page, [files.sender, files.theirFirst], sender);
       r.first = await theirs();
-      const warning = new RegExp(`^Their log ends at ${esc(twelve(ends + shift))}, .+ before this raid ended\\. If they ` +
+      const warning = new RegExp(`^Their log ends at ${esc(clockOf(ends + shift))}, .+ before this raid ended\\. If they ` +
         'have the rest in another file, add it too\\.$');
       if (!r.first || r.first.hours !== HOURS || !r.first.ticked || / files/.test(r.first.text) ||
         !warning.test(r.first.cut ?? '')) problem(`with the first file, ${character}'s log is listed as ${JSON.stringify(r.first)}`);
