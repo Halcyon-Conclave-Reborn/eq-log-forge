@@ -1924,3 +1924,76 @@ details.cc-landings > summary { font-size: 1rem; font-weight: 600; margin-bottom
 /* partial: a raider's log in several files (send.js): where the log stops or starts inside the raid page's raid */
 #send-raid-cut { margin: 0 0 12px; }
 #send-others-list .cut { display: block; color: var(--gold-2); font-size: 0.9rem; margin-top: 2px; }
+
+/* loot: spell runes, keys and items never looted (loot.js), and Loot across raids (loot.html, loot-raids.js) */
+.loot-kind { margin-top: 18px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.loot-kind-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 12px; background: var(--card-2);
+}
+.loot-kind-head .title { font-weight: 600; }
+.loot-kind-head .side { margin-left: auto; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.loot-kind .grid th:first-child, .loot-kind .grid td:first-child { padding-left: 12px; }
+.loot-kind > .scroll .grid tr:last-child td { border-bottom: none; }
+.place.rune { color: #160f26; background: #b9a2ff; border-color: transparent; }
+.place.key { color: #0d2320; background: var(--teal); border-color: transparent; }
+.loot-kind-list { border-top: 1px solid var(--line); padding: 8px 12px; margin: 0; }
+.loot-kind-list summary { color: var(--teal); cursor: pointer; }
+.loot-kind-list .grid { margin-top: 8px; }
+.loot-kind-list .grid th:first-child, .loot-kind-list .grid td:first-child { padding-left: 8px; }
+.loot-rune-people td.num, .loot-rune-people th.num { width: 6.5rem; }
+.loot .from { font-size: 0.85rem; }
+.loot .tag.key { color: var(--teal); white-space: nowrap; }
+.loot .tag.late { white-space: nowrap; }
+.loot .unlooted, .loot-players td.unlooted { color: var(--red); font-weight: 600; }
+.loot-items tr.unlooted td, .loot-key-list tr.unlooted td { background: rgba(240, 128, 128, 0.07); }
+.loot-key-list td { overflow-wrap: anywhere; }
+.loot-key-list td.num { white-space: nowrap; }
+.loot-not-looted { margin: 14px 0 0; border-color: var(--red); color: #ffd6d6; }
+.loot-not-looted details { margin-top: 6px; color: var(--text); }
+.loot-not-looted summary { color: var(--teal); cursor: pointer; }
+.loot-old { margin: 14px 0 0; }
+
+.lr-filters { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: end; }
+.lr-filters .field input { width: 11rem; }
+.lr-filters .field input[type="text"] { width: 15rem; }
+.lr-filters .field input[type="date"] {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; color-scheme: dark;
+}
+.lr-filters .actions { gap: 4px 14px; }
+.lr-filters button.link { padding: 9px 0; }
+.lr-section h2 .muted { color: var(--muted); font-weight: 400; font-size: 0.95rem; }
+.lr-section .hint { margin: 0 0 10px; }
+.lr-section .notice { margin: 0 0 12px; }
+.lr-table td.num, .lr-table th.num { white-space: nowrap; }
+.lr-table td.person { font-weight: 600; white-space: nowrap; }
+.lr-table .unlooted { color: var(--red); font-weight: 600; }
+.lr-table .muted, .lr-list .muted { color: var(--muted); }
+.lr-table .runes { display: flex; flex-wrap: wrap; gap: 4px; }
+.lr-chip {
+  display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 0.8rem; line-height: 1.6; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--card-2);
+}
+.lr-chip.rune { border-color: rgba(185, 162, 255, 0.55); color: #d9ccff; }
+.lr-chip.key { border-color: rgba(127, 209, 199, 0.55); color: var(--teal); }
+.lr-chip.unlooted { border-color: rgba(240, 128, 128, 0.6); color: #ffd6d6; }
+.lr-item { border: 1px solid var(--line); border-radius: 10px; margin-top: 12px; overflow: hidden; }
+.lr-item-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 9px 12px; background: var(--card-2); }
+.lr-item-head .title { font-weight: 600; }
+.lr-item-head .side { margin-left: auto; color: var(--muted); font-size: 0.9rem; }
+.lr-item-body { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; padding: 8px 12px 10px; }
+.lr-item-body h3 { margin: 4px 0 6px; font-size: 0.8rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.lr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.lr-list li { border: 1px solid var(--line); border-radius: 8px; padding: 1px 8px; font-size: 0.88rem; }
+.lr-list li .muted { font-size: 0.8rem; }
+.lr-list.missing li { border-style: dashed; color: var(--muted); }
+.lr-raids td.title { font-weight: 600; overflow-wrap: anywhere; }
+.lr-raids td.note { color: var(--muted); font-size: 0.88rem; }
+.lr-raids tr.old td.note { color: var(--gold-2); }
+.lr-raids tr.failed td.note { color: var(--red); }
+#list-loot { margin-top: 6px; }
+
+@media (max-width: 760px) {
+  .lr-item-body { grid-template-columns: 1fr; }
+  .lr-filters .field input, .lr-filters .field input[type="text"] { width: 100%; }
+}
