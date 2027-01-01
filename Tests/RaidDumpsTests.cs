@@ -113,4 +113,36 @@ public sealed class RaidDumpsTests
             [new("renamed", "roster.txt", new(2026, 12, 17, 17, 1, 30), null, RaidDumps.FromModified, Ours)], null).Single();
         Assert.AreEqual("clock", far.How);
     }
+
+    [TestMethod]
+    public void ADumpFromAnotherServerIsntUsed()
+    {
+        var placed = RaidDumps.Place(Raid(), [new("other", "RaidRoster_bertox-20261217-163000.txt", Start.AddMinutes(30), null,
+            RaidDumps.FromName, Ours)], null).Single();
+        StringAssert.Contains(placed.Problem, "from the bertox server");
+    }
+
+    [TestMethod]
+    public void AnAddedDumpTakesItsTimeFromItsNameElseTheTimeGivenAndTheSameDumpHasTheSameId()
+    {
+        var text = string.Join("\n", Row("1", "Aria"), Row("1", "Borin", type: "Bard"), Row("2", "Cleo", type: "Rogue"));
+        var named = RaidDumps.Make(text, "RaidRoster_Teek-20261217-170058 (1).txt", null, RaidDumps.FromName, -300);
+        Assert.AreEqual(("RaidRoster_teek-20261217-170058.txt", new DateTime(2026, 12, 17, 17, 0, 58), -300, 3),
+            (named.FileName, named.Stamp, named.UtcOffset, named.Rows.Length));
+        Assert.AreEqual(22, named.Id.Length);
+        Assert.AreEqual(named.Id, RaidDumps.Make(text.Replace("\n", "\r\n"), "RaidRoster_teek-20261217-170058.txt", null,
+            RaidDumps.FromName, null).Id);
+        var renamed = RaidDumps.Make(text, "roster.txt", new DateTime(2026, 12, 17, 17, 0, 58, 700), RaidDumps.FromModified, null);
+        Assert.IsNull(renamed.FileName);
+        Assert.AreEqual((new DateTime(2026, 12, 17, 17, 0, 58), named.Id), (renamed.Stamp, renamed.Id));
+        Assert.AreNotEqual(named.Id, RaidDumps.Make(text.Replace("Cleo", "Dara"), "roster.txt", new DateTime(2026, 12, 17, 17, 0, 58),
+            RaidDumps.FromAsked, null).Id);
+        Assert.AreNotEqual(named.Id, RaidDumps.Make(text, null, new DateTime(2026, 12, 17, 17, 0, 59), RaidDumps.FromAsked, null).Id);
+        StringAssert.Contains(Assert.ThrowsExactly<FormatException>(() => RaidDumps.Make(text, "roster.txt", null, RaidDumps.FromName, null))
+            .Message, "doesn't say when");
+        StringAssert.Contains(Assert.ThrowsExactly<FormatException>(() => RaidDumps.Make(text, null, null, RaidDumps.FromAsked, null))
+            .Message, "When was");
+        Assert.ThrowsExactly<FormatException>(() => RaidDumps.Make(text, null, Start, "guessed", null));
+        Assert.ThrowsExactly<FormatException>(() => RaidDumps.Make(text, null, Start, RaidDumps.FromAsked, 15 * 60));
+    }
 }

@@ -12,6 +12,8 @@ public sealed class GroupTimeline(IReadOnlyList<GroupStint> stints, IReadOnlyLis
     private readonly ILookup<string, GroupStint> byPlayer = stints.ToLookup(s => s.Player, Names);
 
     public IReadOnlyList<GroupStint> Stints => stints;
+    // The numbers raid dumps gave the groups, and when.
+    public IReadOnlyList<(int Group, DateTime Time, int Number)> Numbers => numbers;
     // The classes raid dumps give (the latest dump's), by name.
     public IReadOnlyDictionary<string, string> Classes => classes;
     public IReadOnlyList<PlacedDump> Dumps => dumps;

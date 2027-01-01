@@ -88,6 +88,12 @@ const commands = {
   cc: ({ number }) => JSON.parse(bridge.CrowdControl(number)),
   // One fight's swings at the raid, aggro abilities, aggro pulls and early deaths, for the Tanking tab (tanking.js).
   tanking: ({ number }) => JSON.parse(bridge.Tanking(number)),
+  // A raid dump's file read and checked, one fight's support and the raid's groups, for the Support tab (support.js) and
+  // the raid dumps added (dumps.js); dumps is the list of those (readDump's), which the page keeps.
+  readDump: ({ text, fileName, made, source, utcOffset }) =>
+    JSON.parse(bridge.ReadDump(text, fileName ?? '', made ?? '', source, utcOffset ?? 0)),
+  support: ({ number, dumps }) => JSON.parse(bridge.Support(number, JSON.stringify(dumps ?? []))),
+  supportRaid: ({ dumps }) => JSON.parse(bridge.SupportRaid(JSON.stringify(dumps ?? []))),
   // One fight's cast times and healing by target, for the role views on the Abilities tab (roles.js).
   roles: ({ number }) => JSON.parse(bridge.Roles(number)),
   // The Loot view (loot.js).

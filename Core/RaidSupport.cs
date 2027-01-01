@@ -49,6 +49,35 @@ public static class RaidSupport
     public static SupportFight[] Build(Analysis view, GroupTimeline groups, SupportSpells spells) =>
         new Reader(view, groups, spells).Fights();
 
+    // The raid's groups and raid dumps (SupportRaid), from RaidGroups.Build's timeline of it.
+    public static SupportRaid Overview(Raid raid, GroupTimeline groups)
+    {
+        int At(DateTime time) => (int)Math.Floor((time - raid.Start).TotalSeconds);
+        var names = new List<string>();
+        var index = new Dictionary<string, int>(Names);
+        int Name(string name)
+        {
+            if (!index.TryGetValue(name, out var i))
+            {
+                index[name] = i = names.Count;
+                names.Add(name);
+            }
+            return i;
+        }
+        string[] sources = [RaidGroups.FromDump, RaidGroups.FromMessages, RaidGroups.Inferred];
+        var stints = groups.Stints.OrderBy(s => s.Group).ThenBy(s => s.Start).ThenBy(s => s.Player, Names)
+            .Select(s => (int[])[Name(s.Player), s.Group, At(s.Start), At(s.End), Math.Max(0, Array.IndexOf(sources, s.Source))]).ToArray();
+        return new(Stamp(raid.Start), (int)(raid.End - raid.Start).TotalSeconds + 1,
+            [.. RaidDumps.Notes(raid).Select(n => new SupportNote(At(n.Time), n.Dumper, n.File))],
+            [.. groups.Dumps.Select(d => new SupportDump(d.Dump.Id, d.Dump.FileName, Stamp(d.Dump.Stamp), d.Dump.Source, d.Dump.UtcOffset,
+                At(d.Time), d.How, d.Dumper, d.Dump.Rows.Length, d.Dump.Rows.Where(r => r.Group > 0).Select(r => r.Group).Distinct().Count(),
+                d.Matched, d.Problem))],
+            [.. names], stints, [.. groups.Numbers.Select(n => (int[])[n.Group, At(n.Time), n.Number])],
+            new Dictionary<string, string>(groups.Classes, Names));
+    }
+
+    private static string Stamp(DateTime time) => time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+
     // The name the page shows for a spell: without its rank or the numerals that end its line ("Talisman of the Tiger").
     public static string Key(string spell) =>
         spell.Contains(" / ", StringComparison.Ordinal) ? spell : SpellTable.Base(SpellBook.Family(spell));
@@ -697,7 +726,32 @@ public sealed record SupportGift(int Buffer, int Spell, int Cast, int Receiver, 
 public sealed record SupportEstimate(long Gain, long Error, long MoreCrits, long BiggerCrits, long BiggerHits, int Swings,
     int Crits, long CritDamage, long HitDamage, int Without, int CritsWithout, long CritDamageWithout, long HitDamageWithout);
 
+// The raid's groups and raid dumps (RaidSupport.Overview), for the Support tab's Groups view and the pages' raid dump lists
+// (a shared raid's support.json). Start is the raid's, 'yyyy-MM-dd HH:mm:ss' on the reference clock, and the times (At,
+// from, to) are whole seconds after it.
+// - Notes: the game's notes that raiders saved a raid dump (RaidDumps.Notes), added or not.
+// - Dumps: the raid dumps added, on the raid's clock (RaidDumps.Place).
+// - Names and Stints: everyone's group over the raid (RaidGroups.Build), one row per stint: [player (in Names), group, from,
+//   to, how it's known (0 raid dump, 1 group messages, 2 inferred from group buffs)]. Numbers: [group, at, number], the
+//   numbers the dumps gave the groups.
+// - Classes: the classes the dumps give, by name.
+public sealed record SupportRaid(string Start, int Seconds, SupportNote[] Notes, SupportDump[] Dumps, string[] Names,
+    int[][] Stints, int[][] Numbers, Dictionary<string, string> Classes);
+
+// The game's note that someone saved a raid dump: At on the raid's clock, in Dumper's log, File the dump's file name.
+public sealed record SupportNote(int At, string Dumper, string File);
+
+// A raid dump added: Id (RaidDumps.Id), FileName (the game's; null when it was renamed), Made (on its maker's clock,
+// 'yyyy-MM-dd HH:mm:ss'), Source (how that's known: RaidDumps.FromName, FromModified or FromAsked), UtcOffset (its maker's
+// time zone, when known), At on the raid's clock and How that's known (PlacedDump), Dumper (whose log has its note),
+// Raiders and Groups (how many it lists), Matched (its raiders in the raid) and Problem (why it isn't used, else null).
+public sealed record SupportDump(string Id, string? FileName, string Made, string Source, int? UtcOffset, int At, string How,
+    string? Dumper, int Raiders, int Groups, int Matched, string? Problem);
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(SupportFight))]
+[JsonSerializable(typeof(SupportRaid))]
+[JsonSerializable(typeof(RaidDump))]
+[JsonSerializable(typeof(RaidDump[]))]
 public sealed partial class SupportJson : JsonSerializerContext;

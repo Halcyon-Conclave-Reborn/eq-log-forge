@@ -24,6 +24,7 @@
     { key: 'cc', name: 'Crowd Control', soon: 'Mesmerized mobs: who woke them, whose mezzes landed and how long they held.' },
     { key: 'abilities', name: 'Abilities', soon: 'Every ability and spell used in the pick: who used it, on whom, and how often.' },
     { key: 'buffs', name: 'Buffs & Debuffs', soon: 'Which buffs and debuffs were up, on whom, and for how long.' },
+    { key: 'support', name: 'Support', soon: 'What group buffs and songs added to the others\' damage, and how each group did.' },
     { key: 'events', name: 'Events', soon: 'Every event of the pick, one line each, to read through or filter.' },
     { key: 'loot', name: 'Loot' },
     { key: 'logs', name: 'Logs' }

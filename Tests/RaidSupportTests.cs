@@ -203,4 +203,30 @@ public sealed class RaidSupportTests
         Assert.AreEqual(0, fight.Gifts.Length);
         Assert.AreEqual(1, fight.Casts.Length);
     }
+
+    [TestMethod]
+    public void TheRaidsOverviewHasTheDumpNotesTheDumpsAndEveryonesGroups()
+    {
+        var raid = Raid([Line(600, "Outputfile Complete: RaidRoster_teek-20261217-171000.txt"), .. Fight(590, 700)]);
+        var dump = RaidDumps.Make(string.Join("\n", "1\tCleo\t125\tBard\tGroup Leader\t\t\tYes\t", "1\tDara\t125\tRogue\t\t\t\tYes\t",
+            "2\tEno\t125\tCleric\t\t\t\tYes\t", "2\tFay\t125\tWarrior\t\t\t\tYes\t"), "RaidRoster_teek-20261217-171000.txt", null,
+            RaidDumps.FromName, null);
+        var overview = RaidSupport.Overview(raid, RaidGroups.Build(raid, RaidDumps.Place(raid, [dump], null), Spells));
+        Assert.AreEqual(("2026-12-17 16:00:00", 7201), (overview.Start, overview.Seconds));
+        // The note pins the dump its maker's clock called 17:10:00 to the raid's 16:10:00.
+        Assert.AreEqual(new SupportNote(600, "Aria", "RaidRoster_teek-20261217-171000.txt"), overview.Notes.Single());
+        var shown = overview.Dumps.Single();
+        Assert.AreEqual((dump.Id, "2026-12-17 17:10:00", 600, "log", "Aria", 4, 2, 4), (shown.Id, shown.Made, shown.At, shown.How,
+            shown.Dumper, shown.Raiders, shown.Groups, shown.Matched));
+        Assert.IsNull(shown.Problem);
+        // Before it, nothing placed them: the dump's groups are taken back to the raid's start, as an estimate.
+        CollectionAssert.AreEquivalent(new[]
+            {
+                "Cleo 1 0-600 2", "Dara 1 0-600 2", "Eno 2 0-600 2", "Fay 2 0-600 2",
+                "Cleo 1 600-7200 0", "Dara 1 600-7200 0", "Eno 2 600-7200 0", "Fay 2 600-7200 0"
+            },
+            overview.Stints.Select(s => $"{overview.Names[s[0]]} {overview.Numbers.First(n => n[0] == s[1])[2]} {s[2]}-{s[3]} {s[4]}").ToArray());
+        Assert.AreEqual("Rogue", overview.Classes["dara"]);
+        StringAssert.Contains(JsonSerializer.Serialize(overview, SupportJson.Default.SupportRaid), "\"notes\":[{\"at\":600,\"dumper\":\"Aria\"");
+    }
 }
