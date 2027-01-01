@@ -2,12 +2,14 @@ using System.Globalization;
 
 namespace Forge;
 
-// One boss the raid fought: a named NPC (not "a dragon", nobody's pet, nobody in the raid) it fought for a while, or, for a
-// raid the game names that it fought with no such boss found in it, the raid itself (Name is then the raid's name).
+// One boss the raid fought: a named NPC (not "a dragon", nobody's pet, nobody in the raid) it fought for a while in one of
+// the game's raids, or, for a raid the game names that it fought with no such boss found in it, the raid itself (Name is
+// then the raid's name). A named NPC fought anywhere else is named trash, not a boss: its loot is trash's.
 // Attempts counts its attempts: pulls up to a wipe (RaidFight.Wipe) or a reset, so a boss that left and came back, or a
 // raid that zoned out and back, is still on one attempt; Killed is when it died, if it did. Zone is where the logs that
 // saw the fight were, by the zone lines the clips keep; null when no log says. Raid is the game's raid it was part of
-// (RaidNames), by its zone being that raid's instance (else a raid task or the boss: Places.RaidOf); null when none is.
+// (RaidNames), by its zone being that raid's instance (else a raid task or the boss: Places.RaidOf); never null in what
+// RaidEncounters.Find returns.
 public sealed record RaidEncounter(string Name, string? Zone, DateTime Start, DateTime End, int Attempts, DateTime? Killed,
     int Events)
 {
@@ -131,9 +133,9 @@ public sealed class RaidSide
 }
 
 // The bosses a raid fought, read from the merged combat (Analysis.Periods) and the logs' zone lines, so it finds them on any
-// server and expansion without a list of bosses; RaidNames only names the raid they were part of. Several bosses a night,
-// in several zones, are several encounters; pulling the same boss again after a wipe is another attempt at the same one,
-// and pulling it again after it died starts another.
+// server and expansion without a list of bosses; RaidNames names the raid they were part of, and a named NPC in none of
+// the game's raids is trash. Several bosses a night, in several zones, are several encounters; pulling the same boss again
+// after a wipe is another attempt at the same one, and pulling it again after it died starts another.
 public static class RaidEncounters
 {
     // A shorter pull that neither killed it nor wiped is a stray hit or a body pull, not part of an attempt.
@@ -160,10 +162,18 @@ public static class RaidEncounters
 
     public static RaidInstance[] Instances(Analysis view) => Read(view).Instances;
 
+    // The bosses the raid fought (Find) and the zones it fought in (something pulled for a while there), in the order it met
+    // them, which name a raid page (Title) when it fought no raid boss.
+    public static (RaidEncounter[] Encounters, string[] Zones) Fought(Analysis view)
+    {
+        var (fights, _, encounters, side, _) = Read(view);
+        return (encounters, [.. fights.Where(f => f.Zone != null && Pulled(f, side)).Select(f => f.Zone!).Distinct(Names)]);
+    }
+
     // Each fight, the raid instances, the bosses and the raid's side at once, for RaidSegments. Resets: when the raid's
     // events reset (RaidResets), each ending the attempt it falls in.
-    // Bosses: the named NPCs a fight was led on that died in it, wiped the raid or held it for MinAttempt; one dying in any
-    // fight is a boss kill.
+    // Bosses: the named NPCs a fight was led on (Led) in one of the game's raids, by their encounter or a fight led on them
+    // in a raid instance; one dying in any fight is a boss kill. Named trash, fought only outside the game's raids, is none.
     internal static (RaidFight[] Fights, RaidInstance[] Instances, RaidEncounter[] Encounters, RaidSide Side,
         IReadOnlySet<string> Bosses) Read(Analysis view)
     {
@@ -171,9 +181,12 @@ public static class RaidEncounters
         var side = RaidSide.Of(view.Raid);
         var places = new Places(view);
         var fights = Fights(view, side, places);
-        var bosses = fights.Where(f => Led(f, side)).Select(f => f.Period.Target).ToHashSet(Names);
-        var instances = Instances(fights, side, bosses, resets);
-        return (fights, instances, Find(side, places, fights, instances, bosses, resets), side, bosses);
+        var led = fights.Where(f => Led(f, side)).Select(f => f.Period.Target).ToHashSet(Names);
+        var instances = Instances(fights, side, led, resets);
+        var encounters = Find(side, places, fights, instances, led, resets);
+        var bosses = encounters.Select(e => e.Name).Concat(fights.Where(f => f.Raid != null && Led(f, side))
+            .Select(f => f.Period.Target)).Where(led.Contains).ToHashSet(Names);
+        return (fights, instances, encounters, side, bosses);
     }
 
     // The fight was led on a boss: a named NPC that died in it, wiped the raid or held it for a while.
@@ -318,7 +331,9 @@ public static class RaidEncounters
             pulls[^1] = pulls[^1] with { Ended = wiped ? RaidOutcome.Wipe : RaidOutcome.Stopped };
             found.Add(Encounter(name, pulls));
         }
-        var bosses = found.Select(e => e with { Raid = places.RaidOf(e.Start, e.Killed ?? e.End, e.Zone, e.Name) }).ToList();
+        // A named NPC fought outside the game's raids is named trash, however long it held the raid.
+        var bosses = found.Select(e => e with { Raid = places.RaidOf(e.Start, e.Killed ?? e.End, e.Zone, e.Name) })
+            .Where(e => e.Raid != null).ToList();
         // A raid fought without a boss found in it (waves the raid wiped on, say): one encounter named after the raid, from
         // its long pulls, in the raid instance's attempts.
         var named = bosses.Select(e => e.Raid).OfType<string>().ToHashSet(Names);
@@ -390,24 +405,35 @@ public static class RaidEncounters
         }
     }
 
-    // A name for a raid page: its day, then the raids it fought, or the bosses when none was in a raid the game names, in
-    // the order it met them, as many as fit in MaxTitle. Only the ones it killed, when it killed any.
-    public static string Title(DateTime start, IReadOnlyList<RaidEncounter> encounters)
+    // A name for a raid page: its day, then the raids it fought (Raids), else the zones it fought in (zones: Fought), as
+    // many as fit in MaxTitle; "Raid on" the day with neither. Named trash never names it.
+    public static string Title(DateTime start, IReadOnlyList<RaidEncounter> encounters, IReadOnlyList<string>? zones = null)
     {
         var day = start.ToString("ddd MMM d", CultureInfo.InvariantCulture);
+        IReadOnlyList<string> names = Raids(encounters) is { Length: > 0 } raids ? raids : zones ?? [];
+        return names.Count == 0 ? $"Raid on {day}" : Fit($"{day} · ", names, MaxTitle);
+    }
+
+    // The game's raids the encounters were part of, in the order it met them: only the ones a boss died in, when any did.
+    internal static string[] Raids(IReadOnlyList<RaidEncounter> encounters)
+    {
         var raids = encounters.Where(e => e.Raid != null).ToArray();
-        var fought = raids.Length > 0 ? raids : encounters;
-        var killed = fought.Where(e => e.Killed != null).ToArray();
-        var bosses = (killed.Length > 0 ? killed : fought).Select(e => e.Raid ?? e.Name).Distinct(Names).ToArray();
-        if (bosses.Length == 0) return $"Raid on {day}";
-        for (var shown = bosses.Length; shown > 1; shown--)
+        var killed = raids.Where(e => e.Killed != null).ToArray();
+        return [.. (killed.Length > 0 ? killed : raids).Select(e => e.Raid!).Distinct(Names)];
+    }
+
+    // The prefix, then as many of the names as fit in max characters ("A, B + 2 more"); the first cut short if it alone
+    // doesn't.
+    internal static string Fit(string prefix, IReadOnlyList<string> names, int max)
+    {
+        for (var shown = names.Count; shown > 1; shown--)
         {
-            var more = bosses.Length - shown;
-            var title = $"{day} · {string.Join(", ", bosses.Take(shown))}" + (more > 0 ? $" + {more} more" : "");
-            if (title.Length <= MaxTitle) return title;
+            var more = names.Count - shown;
+            var text = prefix + string.Join(", ", names.Take(shown)) + (more > 0 ? $" + {more} more" : "");
+            if (text.Length <= max) return text;
         }
-        var only = $"{day} · {bosses[0]}" + (bosses.Length > 1 ? $" + {bosses.Length - 1} more" : "");
-        return only.Length <= MaxTitle ? only : only[..(MaxTitle - 1)] + "…";
+        var only = prefix + names[0] + (names.Count > 1 ? $" + {names.Count - 1} more" : "");
+        return only.Length <= max ? only : only[..(max - 1)] + "…";
     }
 
     // When each log was in a raid's task (one RaidNames knows; group missions and other tasks are passed over): from being
