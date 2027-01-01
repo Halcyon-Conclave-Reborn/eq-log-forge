@@ -726,13 +726,11 @@ form.handoff .hint { margin: 0; }
   background: linear-gradient(90deg, rgba(232, 184, 90, 0.13), rgba(232, 184, 90, 0) 70%), var(--card-2);
   border-bottom: 1px solid var(--line);
 }
-.enc-group.other .enc-group-head { background: var(--card-2); }
 .enc-group-head h3 { margin: 0; font-size: 1.08rem; color: var(--text); }
 .enc-group-head .kind {
   align-self: center; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
   color: #1b1408; background: var(--gold); border-radius: 999px; padding: 1px 8px;
 }
-.enc-group.other .enc-group-head .kind { color: var(--muted); background: none; border: 1px solid var(--line); }
 .enc-group-head .zone { color: var(--muted); font-size: 0.9rem; }
 .enc-group-head .side { margin-left: auto; color: var(--muted); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 
@@ -978,6 +976,7 @@ table.bd-events { border: 1px solid var(--line); border-radius: 8px; }
 .ev-chip.interrupt, .ev-kind.interrupt { --kind: #f0c27f; }
 .ev-chip.taunt, .ev-kind.taunt { --kind: #f08fbf; }
 .ev-chip.unconscious, .ev-kind.unconscious { --kind: #e88080; }
+.ev-chip.mez, .ev-kind.mez { --kind: #9fd8e8; }
 .ev-chip.loot, .ev-kind.loot { --kind: var(--gold); }
 .ev-chip.zone, .ev-kind.zone { --kind: var(--teal); }
 @media (max-width: 900px) {
@@ -1389,13 +1388,14 @@ button.ac-back { padding: 4px 12px; font-size: 0.85rem; }
 }
 .raids-start span { color: var(--muted); font-size: 0.85rem; max-width: 19rem; }
 
-/* The start card shows only while it holds the steps or a handed-over clip (raid-start.js shows and hides those). */
-#start:not(:has(> #send-view:not([hidden]), > #start-handoff:not([hidden]))) { display: none; }
-#start { border-color: rgba(232, 184, 90, 0.45); }
+/* The start card shows only while it holds the steps or a handed-over clip (raid-start.js shows and hides those).
+   section#start, not #start: the merge page's From box is input#start. */
+section#start:not(:has(> #send-view:not([hidden]), > #start-handoff:not([hidden]))) { display: none; }
+section#start { border-color: rgba(232, 184, 90, 0.45); }
 .start-head { display: flex; align-items: baseline; gap: 12px; }
 .start-head h2 { margin-bottom: 8px; }
 #start-close { margin-left: auto; padding: 0; }
-#start:has(> #send-view[hidden]) #start-close { display: none; }
+section#start:has(> #send-view[hidden]) #start-close { display: none; }
 
 .list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 4px; }
 .list-head h2 { margin: 0; }
@@ -1653,4 +1653,189 @@ button.ac-same.add { border-color: rgba(232, 184, 90, 0.55); color: var(--gold-2
 
 @media (max-width: 700px) {
   .meter-table th.overheal, .meter-table td.overheal { display: none; }
+}
+
+/* navigation: the fight bar (segments.js) says what's picked in words, with Previous, Next and Whole raid, over the night's
+   fights in order: each boss fight by name, the trash between them as a dot per fight. The bar is opaque and, folded,
+   sticks to the top of the page from the moment it would scroll away; the quick picks and the tick-box list open under
+   it, in the page or, pinned, over it, with one scroll bar. */
+.report-top { background: #131a26; }
+.report-top:has(> .seg.tree-closed) { position: sticky; top: 0; }
+.report-top .seg-head { flex-wrap: nowrap; align-items: flex-start; gap: 6px 14px; }
+.report-top .seg-head h3 { flex: none; margin-top: 5px; }
+.seg-picked { flex: 1 1 auto; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; min-width: 0; }
+.seg-picked > .seg-mark { margin-top: 3px; }
+.nav-text { min-width: 0; }
+.nav-title { font-size: 1.05rem; line-height: 1.4; color: var(--text); font-variant-numeric: tabular-nums; }
+.seg-picked b.nav-name { font-weight: 600; color: var(--gold-2); }
+.nav-word { font-weight: 600; }
+.nav-word.killed { color: rgb(91, 242, 196); }
+.nav-word.wipe { color: #f08080; }
+.nav-word.reset { color: rgb(135, 206, 250); }
+.nav-word.stopped { color: var(--muted); }
+.nav-sub { color: var(--muted); font-size: 0.85rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.nav-buttons { flex: none; display: flex; align-items: center; gap: 6px; }
+.nav-buttons button { padding: 4px 12px; font-size: 0.86rem; white-space: nowrap; }
+.nav-buttons button[aria-disabled="true"], .nav-buttons button[aria-disabled="true"]:hover { opacity: 0.5; cursor: default; border-color: var(--line); }
+.nav-buttons button.seg-tree-toggle { margin-left: 0; }
+
+.nav-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; user-select: none; }
+.nav-boss {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px 3px 5px; border-radius: 999px;
+  font-size: 0.84rem; line-height: 1.5; background: var(--bg); white-space: nowrap;
+}
+.nav-boss.fought { padding-left: 11px; }
+.nav-boss.killed { border-color: rgba(91, 242, 196, 0.35); }
+.nav-boss.wipe { border-color: rgba(240, 128, 128, 0.5); }
+.nav-boss .seg-mark { width: 16px; height: 16px; font-size: 0.64rem; }
+.nav-boss-time { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+.nav-boss[aria-pressed="true"], .nav-boss[aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--gold-2); background: rgba(232, 184, 90, 0.2); border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold);
+}
+.nav-boss[aria-pressed="true"] .nav-boss-time { color: rgba(243, 201, 107, 0.8); }
+.nav-boss[aria-pressed="mixed"], .nav-boss[aria-pressed="mixed"]:hover:not(:disabled) { border-style: dashed; border-color: var(--gold); }
+.nav-trash {
+  flex: none; display: inline-flex; align-items: center; gap: 3px; min-height: 28px; padding: 0 6px 0 0;
+  border: 1px dashed var(--line); border-radius: 8px; box-sizing: border-box;
+}
+button.nav-trash-pick {
+  padding: 4px 6px; border: none; border-radius: 8px; background: none; color: var(--muted); font-size: 0.68rem;
+  font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase;
+}
+button.nav-trash-pick:hover { color: var(--text); }
+button.nav-trash-pick[aria-pressed="true"] { color: var(--gold-2); }
+.nav-trash:has(> .nav-trash-pick[aria-pressed="true"]) { border: 1px solid var(--gold); background: rgba(232, 184, 90, 0.1); }
+button.nav-dot {
+  flex: none; width: var(--w, 10px); height: 14px; padding: 0; border: 1px solid transparent; border-radius: 4px;
+  background: rgba(154, 166, 186, 0.5);
+}
+button.nav-dot.quiet { background: rgba(154, 166, 186, 0.2); }
+button.nav-dot:hover:not(:disabled) { border-color: var(--teal); background: rgba(213, 220, 234, 0.85); }
+button.nav-dot[aria-pressed="true"] { background: var(--gold); border-color: var(--gold-2); }
+button.nav-dot[aria-pressed="mixed"] { background: rgba(232, 184, 90, 0.35); border: 1px dashed var(--gold-2); }
+button.nav-dot:disabled { opacity: 0.3; }
+
+.nav-panel { margin-top: 10px; }
+.seg.tree-closed .nav-panel { display: none; }
+.nav-panel .seg-hint { margin: 0; }
+.report-top .nav-panel .seg-chips { margin: 10px 0; }
+.report-top .nav-panel .seg-tree, .nav-panel .seg-tree > .seg-root > .seg-kids { max-height: none; overflow: visible; padding-right: 0; }
+.report.pinned .seg.tree-open .seg-chips { display: flex; }
+.report.pinned .report-top .seg.tree-open .nav-panel {
+  position: absolute; top: 100%; left: 0; right: 0; margin: 0; padding: 10px 14px 14px;
+  max-height: calc(100vh - var(--report-top, 0px) - 20px); overflow: auto; background: #131a26;
+  border: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); box-shadow: 0 14px 28px rgba(0, 0, 0, 0.5);
+}
+.report.pinned .report-top .nav-panel .seg-tree {
+  position: static; max-height: none; margin: 0; padding: 0; background: none; border: none; border-radius: 0; box-shadow: none;
+}
+.report.pinned .nav-strip { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+button.seg-only { opacity: 0.55; }
+/* An inactive tab stays laid out for its view to measure, but no longer stretches the page past the end of the report,
+   into blank space with the bar gone. */
+.report-panel:not(.on) { max-height: 100%; overflow: clip; }
+
+@media (max-width: 760px) {
+  .report-top .seg-head { flex-wrap: wrap; }
+  .nav-buttons { flex-wrap: wrap; width: 100%; }
+}
+
+/* mez: the Crowd Control tab (cc.js): mez breaks, the AE ones flagged, who woke mezzed mobs and whose mezzes held */
+.card.cc {
+  --wide: min(1180px, calc(100vw - 56px));
+  --c: 240, 128, 128;
+  width: var(--wide); margin-left: calc(50% - var(--wide) / 2);
+}
+.cc-head h2 { margin-bottom: 4px; }
+.cc-head .hint { margin: 0 0 12px; max-width: 62rem; }
+.cc-loading, .cc-empty { color: var(--muted); margin: 12px 0 0; }
+.card.cc > .notice { margin: 12px 0 0; }
+.cc-scope { margin: 0 0 12px; color: var(--gold-2); font-size: 0.88rem; }
+.card.cc h3 { margin: 18px 0 8px; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
+.cc-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 0 0 14px; }
+.cc-stat {
+  --c: 232, 184, 90; padding: 9px 14px 10px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--line);
+  box-shadow: inset 0 2px 0 rgba(var(--c), 0.5); min-width: 0;
+}
+.cc-stat.ae { --c: 240, 128, 128; }
+.cc-stat.landed { --c: 169, 184, 255; }
+.cc-stat.held { --c: 127, 209, 199; }
+.cc-stat .k { color: var(--muted); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
+.cc-stat .v { font-size: 1.4rem; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; color: rgb(var(--c)); }
+.cc-stat .s { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-calm { margin: 0 0 4px; color: #7ee2a8; font-size: 0.9rem; }
+
+.cc-alerts {
+  margin: 0 0 6px; padding: 4px 14px 10px; border: 1px solid rgba(240, 128, 128, 0.45); border-left-width: 4px; border-radius: 10px;
+  background: rgba(240, 128, 128, 0.07);
+}
+.card.cc .cc-alerts h3 { margin: 8px 0 6px; color: #ffc9c9; }
+.cc-warn { color: var(--red); }
+.cc-alerts ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+li.cc-alert {
+  display: grid; grid-template-columns: 11.5rem minmax(0, 1fr) auto; align-items: baseline; gap: 4px 14px; padding: 4px 0;
+  border-top: 1px solid rgba(240, 128, 128, 0.16); font-size: 0.9rem;
+}
+li.cc-alert:first-child { border-top: 0; }
+.cc-when { font-variant-numeric: tabular-nums; color: var(--muted); }
+.cc-into { display: block; font-size: 0.78rem; }
+.cc-what b { color: var(--text); }
+.cc-mobs { color: var(--muted); }
+.cc-pet { margin-left: 6px; color: var(--muted); font-size: 0.78rem; font-weight: 400; }
+button.cc-go {
+  padding: 1px 9px; border-radius: 7px; font-size: 0.78rem; color: var(--teal); background: transparent; border-color: rgba(127, 209, 199, 0.35);
+}
+button.cc-go:hover:not(:disabled) { background: rgba(127, 209, 199, 0.1); }
+
+.cc-panels { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 18px; align-items: start; }
+.cc-scroll { border: 1px solid var(--line); border-radius: 10px; background: rgba(12, 17, 26, 0.6); overflow: auto; max-height: 340px; }
+.cc-scroll.tall { max-height: 480px; }
+table.cc-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+.cc-table th {
+  padding: 6px 8px; text-align: left; color: var(--muted); font-size: 0.68rem; font-weight: 600; letter-spacing: 0.07em;
+  text-transform: uppercase; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: #151c29; z-index: 1;
+}
+.cc-table th.num { text-align: right; }
+.cc-table th[title] { cursor: help; }
+.cc-table td { padding: 4px 8px; border-bottom: 1px solid rgba(45, 58, 82, 0.4); white-space: nowrap; }
+.cc-table td.num { text-align: right; }
+.cc-table .muted { color: var(--muted); }
+.cc-table td.warn { color: var(--red); font-weight: 600; }
+.cc-table td.name { font-weight: 600; max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
+.cc-table td.when, .cc-table td.into, .cc-table td.fight { color: var(--muted); }
+.cc-table td.fight { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.cc-table td.mob { max-width: 30em; overflow: hidden; text-overflow: ellipsis; }
+.cc-table td.go { width: 1%; text-align: right; padding-top: 2px; padding-bottom: 2px; }
+tr.cc-player { cursor: pointer; }
+tr.cc-player:hover td { background: rgba(255, 255, 255, 0.03); }
+tr.cc-player.on td { background: rgba(232, 184, 90, 0.1); }
+tr.cc-player.on td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
+button.cc-name { all: unset; cursor: pointer; border-radius: 4px; }
+button.cc-name:hover { text-decoration: underline; }
+button.cc-name:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+tr.cc-unnamed td { font-style: italic; }
+tr.cc-break.ae td { background: rgba(240, 128, 128, 0.07); }
+tr.cc-break.ae td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+.cc-at-once {
+  display: inline-block; padding: 0 7px; border-radius: 999px; border: 1px solid rgba(240, 128, 128, 0.55); color: #ffc9c9;
+  font-size: 0.74rem; font-weight: 600;
+}
+.cc-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 0 0 10px; font-size: 0.9rem; color: var(--muted); }
+.cc-filters select { padding: 5px 10px; font-size: 0.9rem; margin-left: 4px; max-width: 16rem; }
+.cc-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.cc-count { font-variant-numeric: tabular-nums; }
+.card.cc button.more { margin-top: 8px; padding: 4px 12px; font-size: 0.85rem; }
+details.cc-landings { margin-top: 18px; }
+details.cc-landings > summary { font-size: 1rem; font-weight: 600; margin-bottom: 8px; }
+.cc-spell.known { text-decoration: underline dotted rgba(255, 255, 255, 0.35); text-underline-offset: 3px; cursor: help; }
+.cc-end.broken { color: var(--red); }
+.cc-end.again { color: var(--gold-2); }
+.cc-end.off { color: #7ee2a8; }
+.cc-source { margin: 16px 0 0; color: var(--muted); font-size: 0.8rem; }
+
+@media (max-width: 900px) {
+  .cc-panels { grid-template-columns: minmax(0, 1fr); }
+  li.cc-alert { grid-template-columns: minmax(0, 1fr) auto; }
+  li.cc-alert .cc-when { grid-column: 1 / -1; }
+  .cc-into { display: inline; margin-left: 8px; }
 }

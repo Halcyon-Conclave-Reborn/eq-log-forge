@@ -4,12 +4,15 @@
 //   Core/SupportSpells.bin: the group spells, the procs and extra damage they give and the mass buffs, for the Support
 //     tab and group finding (SupportSpells.cs; embedded in Core too);
 //   WebForge/wwwroot/spells/*.js: the catalog the web pages load one piece at a time when a view describes a spell
-//     (wwwroot/spells.js): classes and levels, duration, target, resist, messages and what each effect does.
+//     (wwwroot/spells.js): classes and levels, duration, target, resist, messages and what each effect does;
+//   Core/MezSpells.txt: the mesmerize spells and the landing messages that are theirs, for the Crowd Control tab
+//     (embedded in Core, read by Core/MezSpells.cs).
 // The data is Daybreak Game Company's; the effect descriptions come from rumstil/eqspellparser's decoder (eqspellparser/).
 //   dotnet run -c Release --project Tools/SpellTable -- ["C:\Users\Public\EverQuest"] [--level 90] [--core Core/SpellTable.bin]
-//     [--support Core/SupportSpells.bin] [--catalog WebForge/wwwroot/spells]
+//     [--support Core/SupportSpells.bin] [--catalog WebForge/wwwroot/spells] [--mez Core/MezSpells.txt]
 // --level is the server's level cap (Teek, on House of Thule: 90): durations and effects are worked out at it. Raise it
 // and rebuild when the cap rises.
+using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -21,18 +24,20 @@ var folder = @"C:\Users\Public\EverQuest";
 var core = Path.Combine("Core", "SpellTable.bin");
 var support = Path.Combine("Core", "SupportSpells.bin");
 var catalog = Path.Combine("WebForge", "wwwroot", "spells");
+var mez = Path.Combine("Core", "MezSpells.txt");
 var level = 90;
 for (var i = 0; i < args.Length; i++)
 {
     if (args[i] == "--core" && i + 1 < args.Length) core = args[++i];
     else if (args[i] == "--support" && i + 1 < args.Length) support = args[++i];
     else if (args[i] == "--catalog" && i + 1 < args.Length) catalog = args[++i];
+    else if (args[i] == "--mez" && i + 1 < args.Length) mez = args[++i];
     else if (args[i] == "--level" && i + 1 < args.Length && int.TryParse(args[i + 1], out var cap) && cap is >= 1 and <= Spell.MAX_LEVEL)
         (level, i) = (cap, i + 1);
     else if (!args[i].StartsWith("--", StringComparison.Ordinal)) folder = args[i];
     else
     {
-        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--support file] [--catalog folder]");
+        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--support file] [--catalog folder] [--mez file]");
         return 1;
     }
 }
@@ -135,7 +140,53 @@ foreach (var piece in entries.GroupBy(p => Piece(p.Key)).OrderBy(g => g.Key))
     total += Encoding.UTF8.GetByteCount(text);
 }
 Console.WriteLine($"{chosen.Count:N0} spells, {entries.Count - chosen.Count:N0} other names -> {catalog} ({total:N0} bytes)");
+
+// The mez list: spell families with the game's Mesmerize effect (31) that hold their target for more than a tick (the
+// blinds and flashes that last a moment, "is momentarily blinded.", are left out), each with its longest cast, longest
+// duration and the message others see when it lands; and the messages others see that are mostly a mez's (most of the
+// families that use them are), so a landing the table can't name a spell for (" gazes happily into space." is dozens)
+// still counts. Numbered lines are also listed by the base a landing names them by ("Beam of Slumber").
+var named = spells.Where(s => !string.IsNullOrWhiteSpace(s.Name) && !s.Name.Contains(" / ", StringComparison.Ordinal))
+    .Select(s => (Family: SpellBook.Family(s.Name.Trim()), Spell: s)).Where(p => !Placeholder(p.Family)).ToList();
+bool Mesmerizes(Spell spell) => spell.DurationTicks >= 2 && spell.Slots.Any(slot => slot?.SPA == (int)SpellEffect.Mesmerize);
+string SeenByOthers(Spell spell) => Messages(spell).Other?.TrimEnd() is { Length: >= 6 } t && t[0] is ' ' or '\'' && t.Any(char.IsLetter) ? t : null;
+var mezzes = named.GroupBy(p => p.Family, names).Where(g => g.Any(p => Mesmerizes(p.Spell)))
+    .ToDictionary(g => g.Key, g => new Mez(g.Max(p => (int)Math.Ceiling(p.Spell.CastingTime)),
+        g.Where(p => Mesmerizes(p.Spell)).Max(p => Seconds(p.Spell) ?? 0),
+        g.Select(p => SeenByOthers(p.Spell)).OfType<string>().GroupBy(m => m).OrderByDescending(m => m.Count()).Select(m => m.Key).FirstOrDefault() ?? "",
+        g.Any(p => !string.IsNullOrEmpty(p.Spell.ClassesLevels))), names);
+var familyNames = named.Select(p => p.Family).ToHashSet(names);
+foreach (var group in mezzes.Keys.GroupBy(Base, names).ToList())
+    if (!familyNames.Contains(group.Key) && group.Count() > 1)
+    {
+        var members = group.Select(f => mezzes[f]).ToList();
+        mezzes[group.Key] = new(members.Max(m => m.Cast), members.Max(m => m.Seconds),
+            members.Select(m => m.Message).Distinct().Count() == 1 ? members[0].Message : "", members.Any(m => m.Player));
+    }
+var mezMessages = named.Select(p => (p.Family, Text: SeenByOthers(p.Spell))).Where(p => p.Text is not null)
+    .GroupBy(p => p.Text!, names)
+    .Select(g => (Text: g.Key, Families: g.Select(p => p.Family).Distinct(names).ToArray()))
+    .Where(m => m.Families.Count(mezzes.ContainsKey) * 2 > m.Families.Length)
+    .Select(m => (m.Text, Seconds: m.Families.Where(mezzes.ContainsKey).Max(f => mezzes[f].Seconds)))
+    .OrderBy(m => m.Text, StringComparer.Ordinal).ToList();
+var mezText = new StringBuilder();
+foreach (var line in (string[])[
+    "# The game's mesmerize spells and the landing messages that are theirs, for Forge's Crowd Control tab (Core/MezSpells.cs).",
+    "# Daybreak Game Company's data, from a raider's own spells_us.txt and spells_us_str.txt, written by Tools/SpellTable.",
+    "# spell<TAB>family<TAB>longest cast (s)<TAB>longest duration (s)<TAB>message others see when it lands",
+    "# message<TAB>message others see, most of whose spells are a mez<TAB>longest duration of those (s)"])
+    mezText.Append(line).Append('\n');
+foreach (var (name, info) in mezzes.Where(p => p.Value.Player).OrderBy(p => p.Key, StringComparer.Ordinal))
+    mezText.Append(CultureInfo.InvariantCulture, $"spell\t{name}\t{info.Cast}\t{info.Seconds}\t{info.Message}\n");
+foreach (var (text, seconds) in mezMessages) mezText.Append(CultureInfo.InvariantCulture, $"message\t{text}\t{seconds}\n");
+Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(mez))!);
+File.WriteAllText(mez, mezText.ToString(), new UTF8Encoding(false));
+Console.WriteLine($"{mezzes.Count(p => p.Value.Player):N0} mez spells, {mezMessages.Count:N0} mez messages -> {mez}");
 return 0;
+
+static bool Placeholder(string family) =>
+    family.StartsWith("N/A", StringComparison.Ordinal) || family.StartsWith("NA ", StringComparison.Ordinal) ||
+    family.Split(' ').Any(word => word.Equals("Test", StringComparison.OrdinalIgnoreCase));
 
 // FNV-1a (32-bit) over the lower-cased name without its rank; wwwroot/spells.js computes the same.
 static int Piece(string name)
@@ -149,3 +200,5 @@ sealed record Entry(int Id, string Name, string Classes, int? Duration, bool Ben
     string Self, string Other, string Gone, string[] Effects);
 
 sealed record Alias(string See);
+
+sealed record Mez(int Cast, int Seconds, string Message, bool Player);

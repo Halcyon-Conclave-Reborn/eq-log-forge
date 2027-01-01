@@ -90,6 +90,27 @@ public class EqParserTests
     }
 
     [TestMethod]
+    [DataRow("A gnoll has been awakened by Bob.", "Bob", "A gnoll")]
+    [DataRow("A gnoll has been awakened.", "", "A gnoll")]
+    [DataRow("An awakened rotdog has been awakened by Bob`s warder.", "Bob`s warder", "An awakened rotdog")]
+    [DataRow("A frost giant has been awakened by a hired Pyrilen.", "a hired Pyrilen", "A frost giant")]
+    public void AMezBreakNamesTheMobAndWhoWokeIt(string line, string actor, string target)
+    {
+        var parsed = EqParser.Parse(default, 1, "Aria", line)!;
+        Assert.AreEqual((EventKind.MezBreak, actor, target, 1L, line), (parsed.Kind, parsed.Actor, parsed.Target, parsed.Amount, parsed.Text));
+        Assert.IsTrue(parsed.Exportable && !parsed.IsCombat);
+        // Everyone nearby sees the same line, so every log's copy is one event.
+        Assert.AreEqual(parsed.Signature, EqParser.Parse(default, 2, "Cal", line)?.Signature);
+    }
+
+    [TestMethod]
+    [DataRow("Bob tells the raid,  'A gnoll has been awakened by Bob.'")]
+    [DataRow("Bob says, 'A gnoll has been awakened by Bob.'")]
+    [DataRow(":~ Bob A gnoll has been awakened by Bob.")]
+    [DataRow("A gnoll  has been awakened by Bob.")]
+    public void AMezBreakIsNeverReadFromChat(string line) => Assert.IsNull(EqParser.Parse(default, 1, "Aria", line));
+
+    [TestMethod]
     public void SpellDamageHasDistinctElementSpellAmountAndDirection()
     {
         string[] actions =

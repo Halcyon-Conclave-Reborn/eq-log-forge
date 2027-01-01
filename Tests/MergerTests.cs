@@ -230,4 +230,17 @@ public class MergerTests
         Assert.AreEqual(("B rolled a 5 on Ring.", Zero.AddSeconds(40)), (loot[2].Representative.Text, loot[2].Time));
         Assert.AreEqual(3, result.Events.Count(e => e.Representative.IsCombat));
     }
+
+    [TestMethod]
+    public void AnAeMezBreakEveryLogSawKeepsEachMobWokenOnce()
+    {
+        const string woke = "A gnoll has been awakened by Dara.";
+        Observation Break(string owner, int second) => EqParser.Parse(Zero.AddSeconds(second), 0, owner, woke)!;
+        // Dara wakes three gnolls in one second, and both logs write the same three lines.
+        var a = Log("A", [.. Sync(0), Break("A", 20), Break("A", 20), Break("A", 20)]);
+        var b = Log("B", [.. Sync(0), Break("B", 20), Break("B", 20), Break("B", 20)]);
+        var breaks = Merge(a, b).Events.Where(e => e.Representative.Kind == EventKind.MezBreak).ToArray();
+        Assert.AreEqual(3, breaks.Length);
+        Assert.IsTrue(breaks.All(e => e.Representative.Text == woke && e.Witnesses.Count == 2));
+    }
 }
