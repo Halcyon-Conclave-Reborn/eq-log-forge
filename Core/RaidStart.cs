@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Forge;
 
 // A new shared raid page's settings, read from one raider's clip (their own log, then the characters they boxed): the raid
-// they picked, on their own clock, and a name from the raids and bosses it fought (RaidEncounters), so a raider can start
+// they picked, on their own clock, and a name from the raids it fought (RaidEncounters.Title), so a raider can start
 // a page from their log without typing any of it. The web page (WebForge's Bridge.Start) shows these for them to change.
 public static class RaidStart
 {
