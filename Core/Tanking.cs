@@ -127,7 +127,8 @@ public static class Tanking
         var swings = new List<Swing>();
         var mobOf = new Dictionary<int, int>();
         // When each mob first swung or was hit in the fight, each player first damaged each mob, and every second each player
-        // damaged a mob in.
+        // damaged a mob in. A player's damage shield is the mob's doing (it fires when the mob hits them): it counts only for
+        // the mob.
         var first = new Dictionary<int, int>();
         var firstOn = new Dictionary<(int Player, int Mob), int>();
         var dealtAt = new Dictionary<int, List<int>>();
@@ -156,7 +157,7 @@ public static class Tanking
                     {
                         var mob = table.Name(e.Target);
                         First(first, mob, at);
-                        if (e.Kind == EventKind.Damage)
+                        if (e.Kind == EventKind.Damage && Breakdowns.Ability(e).Kind != Breakdowns.DamageShield)
                         {
                             var player = table.Name(e.Actor);
                             First(firstOn, (player, mob), at);

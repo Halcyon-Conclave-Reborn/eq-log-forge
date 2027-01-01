@@ -411,12 +411,13 @@
           el('label', { class: 'ac-check' }, box, 'Include tanks and pets')),
         el('p', { class: 'hint' }, 'A mob\'s melee hits on anyone but its main tank: it likely turned on them, if only for a ' +
           'moment. Rampages, wild rampages, flurries, ripostes and area hits (three or more of the raid in a second) are left ' +
-          'out, and hits 6 seconds or less apart are one pull. Against it, when they first hit the mob and when its tank first ' +
-          'used an aggro ability, after the mob\'s first swing or hit.'),
+          'out, and hits 6 seconds or less apart are one pull. Against it, when they first hit the mob (their damage shield, ' +
+          'which fires when it hits them, doesn\'t count) and when its tank first used an aggro ability, after the mob\'s first ' +
+          'swing or hit.'),
         ranked.length ? el('p', { class: 'tk-most' }, el('b', {}, 'Hit most often by a mob on someone else: '),
           ranked.map((m, i) => [i ? ', ' : '', el('span', { class: marked(m.name) ? 'on' : null }, m.name), ` ×${m.n}`])) : null,
         pulled.length ? table('tk-pulls', [fightHead, ['When', null, 'The first hit, and how long after the mob\'s first swing or hit'], ['Player'], ['What the logs show'],
-          ['Their first hit', 'num', 'Their first damage to the mob, after its first swing or hit'],
+          ['Their first hit', 'num', 'Their first damage to the mob, after its first swing or hit (their damage shield aside)'],
           ['Tank\'s first aggro', 'num', 'Its main tank\'s first aggro ability, after the mob\'s first swing or hit'],
           ['Died', null, 'Whether they died within 20 seconds of the last hit']], pulled, (r) => [
           fightCell(r.p),
@@ -446,7 +447,7 @@
           'they first hit a mob, the hits they took from mobs tanked by someone else, and the spells and abilities they used. ' +
           'Gold ones are on the tanks\' aggro list; "adds hate" is by the game\'s spell data.'),
         died.length ? table('tk-early', [fightHead, ['When', null, 'The death, and how long after the killer\'s first swing or hit (or the fight\'s start)'],
-          ['Player'], ['Killer'], ['First hit', 'num', 'Their first damage to a mob, after the killer\'s first swing or hit (or the fight\'s start)'],
+          ['Player'], ['Killer'], ['First hit', 'num', 'Their first damage to a mob, after the killer\'s first swing or hit (or the fight\'s start), their damage shield aside'],
           ['Tank\'s first aggro', 'num', 'The killer\'s main tank\'s first aggro ability, after the same start'],
           ['Hits taken', 'num', 'Hits from mobs tanked by someone else (rampages, flurries and area hits aside)'],
           ['Used', null, 'Their spells and abilities from a little before the start']], died, (r) => [

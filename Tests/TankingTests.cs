@@ -122,6 +122,29 @@ public sealed class TankingTests
     }
 
     [TestMethod]
+    public void ADamageShieldFiringOnTheMobThatHitItsWearerIsNoFirstHitOnIt()
+    {
+        var fight = Tanking.Build(Build([
+            .. Joined("Dara"),
+            .. Tanked(0, 40),
+            // Dara's thorns fire as the gnoll hits her, before Borin's first aggro ability; she first bashes it after.
+            Line(5, "A gnoll hits Dara for 900 points of damage."),
+            Line(5, "A gnoll is pierced by Dara's thorns for 50 points of non-melee damage."),
+            Line(6, "A gnoll hits Dara for 900 points of damage."),
+            Line(6, "A gnoll is pierced by Dara's thorns for 50 points of non-melee damage."),
+            Line(7, "Borin begins casting Warlord's Fury I."),
+            Line(8, "Dara bashes a gnoll for 20 points of damage."),
+            Line(10, "Dara has been slain by a gnoll!"),
+            Line(41, "A gnoll was slain by Borin!"),
+        ])).Single();
+        Assert.AreEqual(7, fight.Mobs.Single()[5]);
+        var pull = fight.Pulls.Single();
+        Assert.AreEqual("5-6 Dara 2 10 8", $"{pull[0]}-{pull[1]} {Name(fight, pull[3])} {pull[4]} {pull[8]} {pull[9]}");
+        var early = fight.Early.Single();
+        Assert.AreEqual("10 Dara 0 8 8 2", $"{early.At} {Name(fight, early.Who)} {early.Pull} {early.FirstDamage} {early.FirstOn} {early.Hits}");
+    }
+
+    [TestMethod]
     public void AggroUsesAreStartsAndLandingsNoStartExplainsWithEachClassesKeys()
     {
         var fight = Tanking.Build(Build([
