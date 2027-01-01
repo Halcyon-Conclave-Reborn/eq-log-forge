@@ -61,7 +61,27 @@ public class SpellTableTests
     [DataRow("Brynna 42 is soured.")]
     [DataRow("Brynna gleams faintly.")]
     [DataRow("is soured.")]
+    [DataRow("Your Hidden Hum spell has worn off of Tamsin.")]
+    [DataRow("Your pet's Sour Brew spell has worn off.")]
+    [DataRow("Your Sour Brew spell has worn off of Tamsin")]
+    [DataRow("Your Sour Brew spell has worn off of Brynna 42.")]
+    [DataRow("Your Sour Brew spell has worn off of you.")]
+    [DataRow("Your spell has worn off of Tamsin.")]
     public void IgnoresAnythingElse(string line) => Assert.IsNull(table.Landing(T, 1, "Aria", line));
+
+    // Only the caster sees it: theirs alone, never the master log's.
+    [TestMethod]
+    [DataRow("Your Glimmering Ward Rk. II spell has worn off of Tamsin.", "Tamsin", "Glimmering Ward")]
+    [DataRow("Your Sour Brew spell has worn off of a frost bat.", "a frost bat", "Sour Brew")]
+    [DataRow("Your Mending Tide II spell has worn off of Fennix`s warder.", "Fennix`s warder", "Mending Tide")]
+    public void ReadsTheCastersLineWhenTheirSpellWearsOffSomeone(string line, string target, string spell)
+    {
+        var e = table.Landing(T, 1, "Aria", line);
+        Assert.IsNotNull(e);
+        Assert.AreEqual((EventKind.Effect, "Aria", target, spell, 0L, line), (e.Kind, e.Actor, e.Target, e.Spell, e.Amount, e.Text));
+        Assert.IsTrue(e.Local);
+        Assert.IsFalse(e.Exportable);
+    }
 
     [TestMethod]
     public void NamesTheCasterWithoutChangingTheSignature()
@@ -173,6 +193,18 @@ public class SpellTableTests
         Assert.AreEqual(1, merged.Events[1].Witnesses.Count);
         Assert.AreEqual(1, ownEffects.Length);
         Assert.AreEqual((T.AddSeconds(40), "River Draught / Spring Draught"), (ownEffects[0].Time, ownEffects[0].Spell));
+    }
+
+    [TestMethod]
+    public void AnOwnEffectNamesWhomTheCastersSpellWoreOffAndNoOneWhenItWasTheOwners()
+    {
+        var gone = table.Landing(T, 1, "Aria", "You feel sweet again.")!;
+        var worn = table.Landing(T.AddSeconds(5), 2, "Aria", "Your Sour Brew spell has worn off of a frost bat.")!;
+        var result = new Reconstruction([new("Aria", 0, 10, "")], []);
+        var (_, own) = Raid.GetOwnEffects([new(new("Aria.txt", null, "Aria", "teek"), [gone, worn])], result,
+            T.AddMinutes(-1), T.AddMinutes(1), table);
+        CollectionAssert.AreEqual(new[] { "Aria  Sour Brew / Sour Mist 0", "Aria a frost bat Sour Brew 0" },
+            own.Select(o => $"{o.Character} {o.Target} {o.Spell} {o.Amount}").ToArray());
     }
 
     private static Observation Cast(string actor, string spell, DateTime time) =>

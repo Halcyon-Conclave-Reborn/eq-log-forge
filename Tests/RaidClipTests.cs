@@ -29,6 +29,8 @@ public sealed class RaidClipTests
             Line(5, "Cleric healed you for 9000 hit points by Complete Heal."),
             Line(6, "LOADING, PLEASE WAIT..."),
             Line(7, "Fennix says, 'My leader is Aria.'"),
+            Line(8, "A giant has been awakened by Bob."),
+            Line(8, "Your Mesmerize spell has worn off of a giant."),
             Line(9, "You have entered Plane of Fear."),
             Line(10, "Returning to Bind Location. Please wait..."),
             Line(299, "A fiery chest has been defeated by a group of hardy adventurers! Please join us in congratulating Bob " +
@@ -54,6 +56,7 @@ public sealed class RaidClipTests
             Line(1, "Bob has asked you to join the shared task 'secret fifteen'.        Would you like to join?"),
             Line(1, "Bob tells the raid,  'You hit a giant for 505 points of damage.'"),
             Line(1, "Bob tells the group, 'You have joined the raid.'"),
+            Line(1, "Bob tells the raid,  'A giant has been awakened by Bob.'"),
             Line(1, "You say, 'secret two'"),
             Line(1, "Bob tells General:1, 'secret three'"),
             Line(1, "Bob says out of character, 'secret four'"),

@@ -1,20 +1,23 @@
 namespace Forge;
 
-// The kinds after Reset are what a death timeline, the Abilities tab and the Buffs & Debuffs tab read; none of them is
-// combat, so they never start, extend or split a fight:
+// The kinds after Reset are what a death timeline, the Abilities, Buffs & Debuffs and Crowd Control tabs read; none of
+// them is combat, so they never start, extend or split a fight:
 // - Ability: Actor activated Spell ("Deadlifts activates Shield Topple Rk. III.").
 // - Effect: Spell's message landed on Target (Amount 1; "Deadlifts is fortified by Brell's Stone Balm.") or wore off
-//   (Amount 0). Actor is the caster only when the logs show it. Only the game's own spell messages are read, never
-//   typed emotes. SpellBook tells buffs from debuffs and how long they last.
+//   (Amount 0). Actor is the caster only when the logs show it, as in a caster's own "Your Mesmerize spell has worn off of
+//   a gnoll." (Local). Only the game's own spell messages are read, never typed emotes. SpellBook tells buffs from debuffs
+//   and how long they last.
 // - Interrupt: Actor's Spell was interrupted.
 // - Unconscious: Target was knocked unconscious (Amount 1), or came to again (Amount 0).
 // - Taunt: Actor taunted Target (Amount 1), or failed to (Amount 0).
 // - Speech: a mob, Actor, said, shouted or emoted Text; Target is the raider it named, if any. Never a player's chat.
+// - MezBreak: Target, a mesmerized mob, was woken by Actor ("A gnoll has been awakened by Dara."; Actor is empty when
+//   the game names no one). A pet's break names the pet. Everyone nearby sees it, so logs share its Signature.
 public enum EventKind
 {
     Damage, Heal, Defense, Death, Cast, Identity, Zone, Loading, Fear, ControlLost, FearEnd, ControlEnd,
     Release, Resurrection, Charm, CharmEnd, Loot, Task, Reset,
-    Ability, Effect, Interrupt, Unconscious, Taunt, Speech
+    Ability, Effect, Interrupt, Unconscious, Taunt, Speech, MezBreak
 }
 
 // Time is the observer's local wall clock, never converted to the machine's timezone.
@@ -23,11 +26,11 @@ public sealed record Observation(DateTime Time, int Line, EventKind Kind, string
 {
     public bool IsCombat => Kind is EventKind.Damage or EventKind.Heal or EventKind.Defense or EventKind.Death;
     public bool Exportable => !Local && (IsCombat || Kind is EventKind.Cast or EventKind.Loot or EventKind.Ability or
-        EventKind.Effect or EventKind.Interrupt or EventKind.Unconscious or EventKind.Taunt or EventKind.Speech ||
-        (Kind == EventKind.Identity && Actor.Length > 0));
+        EventKind.Effect or EventKind.Interrupt or EventKind.Unconscious or EventKind.Taunt or EventKind.Speech or
+        EventKind.MezBreak || (Kind == EventKind.Identity && Actor.Length > 0));
     // An Effect only the log's owner saw (a wear-off, or a landing with no message for others): kept out of the master
-    // log, it reaches the views through Raid.OwnEffects. Also a pet's report to its owner ("Fennix told you, 'Attacking
-    // a gnoll Master.'"), which reaches them through Raid.PetOwners.
+    // log, it reaches the views through Raid.OwnEffects. That includes their own spell wearing off someone else. Also a
+    // pet's report to its owner ("Fennix told you, 'Attacking a gnoll Master.'"), which reaches them through Raid.PetOwners.
     public bool Local { get; init; }
     // The spell, ability or effect a Cast, Ability, Effect or Interrupt names, as the game spells it.
     public string? Spell { get; init; }

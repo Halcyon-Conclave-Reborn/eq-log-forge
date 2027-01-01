@@ -2,15 +2,18 @@ namespace Forge;
 
 // Spell messages, exactly as the game writes them. Everyone nearby sees "<someone><the spell's message for others>"
 // ("The Nightmare Clock is rent by a savage maw."); its target sees its own message ("You feel ...") instead, and only
-// the target sees it wear off. A target's landing is written as the line the others saw (its name and the message for
-// others, the game's own text), so the merged log keeps one copy. A landing with no message for others, and every wear
-// off, is the log owner's alone (Observation.Local): it reaches the views through Raid.OwnEffects, never the master log.
-// A typed /em that copies a game message word for word can't be told apart; it is kept like the real one.
+// the target sees the spell's own wear-off message. A target's landing is written as the line the others saw (its name
+// and the message for others, the game's own text), so the merged log keeps one copy. A landing with no message for
+// others, and every wear-off, is the log owner's alone (Observation.Local): it reaches the views through Raid.OwnEffects,
+// never the master log. That includes the caster's own line when one of their spells wears off someone ("Your Mesmerize
+// spell has worn off of a gnoll."), which only the caster sees. A typed /em that copies a game message word for word can't
+// be told apart; it is kept like the real one.
 public sealed partial class SpellTable
 {
     private const int MaxSubject = 64;
     // A landing comes at most this long after its cast ends (whole-second stamps, travel time).
     private const int Slack = 3;
+    private const string Yours = "Your ", WornOffOf = " spell has worn off of ";
 
     // An Effect for a spell message, or null: Amount 1 when it landed, 0 when it wore off. Spell is the family, "A / B"
     // when several share the message, or null when too many do.
@@ -19,6 +22,7 @@ public sealed partial class SpellTable
         var text = action.AsSpan().Trim();
         if (text.Length is < 4 or > 256) return null;
         if (goneLookup.TryGetValue(text, out var gone)) return Own(time, line, character, 0, goneLabels[gone], text.ToString());
+        if (WornOff(time, line, character, text) is { } worn) return worn;
         if (selfLookup.TryGetValue(text, out var self))
         {
             var spell = selfLabels[self];
@@ -50,6 +54,22 @@ public sealed partial class SpellTable
     private static Observation Own(DateTime time, int line, string character, long amount, string? spell, string whole) =>
         new(time, line, EventKind.Effect, "", character, amount,
             $"{EventKind.Effect}||{character}|{whole}|{amount}|{spell}".ToUpperInvariant(), whole) { Spell = spell, Local = true };
+
+    // "Your Mesmerize spell has worn off of a gnoll.": one of the owner's spells wore off someone, which only the caster
+    // sees, when it ran out or broke early (a root or mez broken by a hit). Amount 0 with the owner as Actor, Target whom it
+    // wore off and Spell its family; only for a spell the table knows, on what reads as a name. "Your pet's ... spell has
+    // worn off." names no one and isn't read.
+    private Observation? WornOff(DateTime time, int line, string character, ReadOnlySpan<char> text)
+    {
+        if (!text.StartsWith(Yours, StringComparison.Ordinal) || text[^1] != '.') return null;
+        var at = text.IndexOf(WornOffOf, StringComparison.Ordinal);
+        if (at <= Yours.Length || !Subject(text[(at + WornOffOf.Length)..^1])) return null;
+        var family = SpellBook.Family(text[Yours.Length..at].ToString());
+        if (!byName.TryGetValue(family, out var index) && !byName.TryGetValue(Base(family), out index)) return null;
+        var (spell, target, whole) = (names[index], text[(at + WornOffOf.Length)..^1].ToString(), text.ToString());
+        return new(time, line, EventKind.Effect, character, target, 0,
+            $"{EventKind.Effect}|{character}|{target}|{whole}|0|{spell}".ToUpperInvariant(), whole) { Spell = spell, Local = true };
+    }
 
     private Observation? Others(DateTime time, int line, string action)
     {

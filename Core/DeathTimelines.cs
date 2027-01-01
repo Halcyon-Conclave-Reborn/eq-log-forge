@@ -147,8 +147,9 @@ public static class DeathTimelines
             if (row is not null) rows.Add(row);
         }
         // What only the victim's own log saw (they sent one): landings no one else had a message for, and wear-offs. They're
-        // never in the master log, so they join their second here, after what everyone saw in it.
-        var own = view.Raid.OwnEffects.Where(o => Names.Equals(o.Character, who) && o.Time <= death.Time &&
+        // never in the master log, so they join their second here, after what everyone saw in it. Their own spells wearing off
+        // someone else (OwnEffect.Target) didn't happen to them.
+        var own = view.Raid.OwnEffects.Where(o => Names.Equals(o.Character, who) && o.Target.Length == 0 && o.Time <= death.Time &&
             o.Time >= death.Time.AddSeconds(-StoredSeconds)).ToArray();
         if (own.Length > 0)
             rows = [.. rows.Concat(own.Select(o => Landed((int)(death.Time - o.Time).TotalSeconds, Own, "", o.Spell, o.Amount, o.Text)))
