@@ -37,6 +37,12 @@
 // A made-up raid's Loot view must list its spell runes on their own, out of the need count, with its keys and the items
 // never looted, as worked out by hand; no case's Loot view may show a stray null, undefined or NaN; a case named in the
 // private Tools/local-data/loot.json must flag the items never looted that it lists (loot.cjs; loot-sample-*.png).
+// The Support tab's buffers and groups must be each fight's support data summed again on their own, that data must keep
+// the engine's rules for groups, gifts and casts, and its exact proc damage can't be more than the downloaded master log's
+// lines of those procs; the first case drops a broken raid dump (refused) and a made-up one of its own groups beside its
+// logs (placed on the raid's clock, its groups exact and its classes known), then removes it; a raider's own case,
+// local-data/support.json beside CONFIG, must show the numbers it expects (support.cjs; support-*.png, dumps.png,
+// support/support-own-*.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -56,6 +62,7 @@ const cc = require('./cc.cjs');
 const tanking = require('./tanking.cjs');
 const roles = require('./roles.cjs');
 const loot = require('./loot.cjs');
+const support = require('./support.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -422,6 +429,17 @@ function native(c, start, end, folder) {
     r.lootKinds = lootCheck.r;
     problems.push(...lootCheck.problems.map((p) => `${c.name}: loot: ${p}`));
 
+    // The Support tab and its Groups view (support.cjs); the procs are checked against the master log once it's downloaded.
+    // The first case also takes a made-up raid dump of its own groups.
+    const supportCase = await support.checkCase(page, folder);
+    r.support = supportCase.r;
+    problems.push(...supportCase.problems.map((p) => `${c.name}: support: ${p}`));
+    if (!Object.keys(results).length) {
+      const drop = await support.checkDumpDrop(page, folder, supportCase.data);
+      r.support.dump = drop.r;
+      problems.push(...drop.problems.map((p) => `${c.name}: raid dumps: ${p}`));
+    }
+
     await showView(page, 'logs');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
     const saved = path.join(folder, download.suggestedFilename());
@@ -447,6 +465,9 @@ function native(c, start, end, folder) {
     const tankLog = tanking.countLog(web.toString('utf8'), tank.fights);
     Object.assign(r.tanking, tankLog.r);
     problems.push(...tankLog.problems.map((p) => `${c.name}: tanking: ${p}`));
+    const supportLog = support.countLog(web.toString('utf8'), supportCase.data, c.reference, supportCase.families);
+    Object.assign(r.support, supportLog.r);
+    problems.push(...supportLog.problems.map((p) => `${c.name}: support: ${p}`));
     if (!r.identical || !r.sameName) problems.push(`${c.name}: web master log differs from the command-line Forge`);
 
     // The Deaths tab, every death against the master log (deaths.cjs; deaths.png, deaths-detail.png).
@@ -485,6 +506,10 @@ function native(c, start, end, folder) {
   const extra = await tanking.checkExtra(browser, base, out, configPath);
   if (Object.keys(extra.r).length) results.tankingExtra = extra.r;
   problems.push(...extra.problems.map((p) => `tanking: ${p}`));
+  // A raider's own Support case (support.cjs), when local-data/support.json is there.
+  const own = await support.checkPrivate(browser, base, configPath, path.join(out, 'support'));
+  results.support = own.r;
+  problems.push(...own.problems.map((p) => `support: ${p}`));
   await browser.close();
   server.close();
   console.log(JSON.stringify({ results, problems }, null, 2));

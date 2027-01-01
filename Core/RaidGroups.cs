@@ -66,10 +66,12 @@ public sealed class GroupTimeline(IReadOnlyList<GroupStint> stints, IReadOnlyLis
 // when two casts within ten minutes show them with another group. A group holds six, mercenaries included: a player
 // shown in a full group pushes out the member seen least recently, if one wasn't seen since. Once a message or dump puts a
 // log's owner in a group, their messages show its every change while their log runs: casts move none of its members out,
-// and whoever casts show in it was in it by then. Casts before a message or dump placed a player say nothing more of them.
-// Players first seen in a group are taken to have been in it since the raid began, or since they joined the raid or left
-// their last group. Only known players count toward the six, or a cast's reach (Known): a name the logs show only getting
-// the raid's heals and buffs is mostly a pet no "My leader is" line named, and group spells reach the members' pets too.
+// and whoever casts show in it was in it by then. Casts before a message or dump placed a player say nothing more of them,
+// and a dump places everyone: it lists the whole raid, so its ungrouped raiders and whoever it doesn't list were in no group
+// then. Players first seen in a group are taken to have been in it since the raid began, or since they joined the raid or
+// left their last group, or from a second after the last raid dump. Only known players count toward the six, or a cast's
+// reach (Known): a name the logs show only getting the raid's heals and buffs is mostly a pet no "My leader is" line
+// named, and group spells reach the members' pets too.
 public static class RaidGroups
 {
     public const string FromDump = "raid dump", FromMessages = "group messages", Inferred = "inferred from group buffs";
@@ -413,6 +415,9 @@ public static class RaidGroups
         private readonly Dictionary<int, HashSet<string>> mercs = [];
         // When each player last left a group, the raid, or joined it: they were in no group since, as far as anyone knows.
         private readonly Dictionary<string, DateTime> free = new(Names);
+        // A second after the last raid dump: it lists the whole raid, so whoever it didn't put in a group joined one then at
+        // the earliest.
+        private DateTime floor = start;
         // A move a cast showed, waiting for another cast to agree: whom it showed them with.
         private readonly Dictionary<string, (HashSet<string> Mates, DateTime First, int Cast)> pending = new(Names);
         // When a message or dump last said where each player was: casts before then say nothing more of them.
@@ -435,7 +440,7 @@ public static class RaidGroups
         private int Size(int group) => groups[group].Count(known.Contains) + mercs[group].Count;
         private bool Real(int group) => Size(group) >= 2;
         private bool Fits(int group, string player) => !known.Contains(player) || Size(group) < GroupSize;
-        private DateTime Free(string player) => free.GetValueOrDefault(player, start);
+        private DateTime Free(string player) => free.TryGetValue(player, out var at) && at > floor ? at : floor;
 
         private void Close(string player, DateTime at)
         {
@@ -509,8 +514,10 @@ public static class RaidGroups
                 }
             }
             foreach (var player in of.Keys.Where(p => !listed.Contains(p)).ToArray()) Leave(player, dump.Time);
-            foreach (var row in dump.Dump.Rows.Where(r => r.Group == 0)) free[row.Name] = dump.Time;
-            foreach (var row in dump.Dump.Rows) exact[row.Name] = dump.Time;
+            // Its ungrouped raiders, and whoever it doesn't list (not in the raid then), were in no group at that moment;
+            // casts before it say nothing more of anyone.
+            floor = dump.Time.AddSeconds(1);
+            foreach (var player in known) exact[player] = dump.Time;
         }
 
         public void Message(Kind kind, string actor, string[] witnesses, DateTime at)

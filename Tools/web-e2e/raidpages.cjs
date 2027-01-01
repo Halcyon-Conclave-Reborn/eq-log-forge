@@ -65,9 +65,14 @@
 // Last, two made-up listed raids are sent their logs: their stored loot must keep the spell rune and key lists and the
 // items never looted, raid.html's Loot tab must show them as worked out by hand (and say so for a raid merged before),
 // and loot.html must add both up per person and per item, with its filters (loot.cjs; loot/loot-*.png).
+// The stored support-N.json and support.json must be the engine's and keep its rules for groups, gifts and casts, and
+// raid.html's Support tab must add them up, its exact proc damage no more than the stored master log's lines of those
+// procs; a raid merged before the tab must say so. The first raid refuses a raid dump from another server, takes a made-up
+// one of its own groups (merged in, placed by the time zones, its rows stored, not removable without the edit link), and
+// gives the first merge back once its creator removes it (support.cjs; support-*.png, support-old.png, raid-dumps.png).
 // Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, events-*.png, graphs-*.png,
-// tab-*.png, meter-*.png, overheal-*.png, tanking*.png, roles-*.png, address-fresh.png, add-my-log/*.png,
-// start-from-log/*.png, loot/*.png.
+// tab-*.png, meter-*.png, overheal-*.png, tanking*.png, roles-*.png, support-*.png, support-old.png, raid-dumps.png,
+// address-fresh.png, add-my-log/*.png, start-from-log/*.png, loot/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -94,6 +99,7 @@ const { checkCc } = require('./cc.cjs');
 const tanking = require('./tanking.cjs');
 const roles = require('./roles.cjs');
 const loot = require('./loot.cjs');
+const support = require('./support.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
@@ -396,6 +402,8 @@ function native(reference, start, end, clips, folder) {
       for (const f of got.fights.fights) got[`cc-${f.number}`] = await call('cc', { number: f.number });
       for (const f of got.fights.fights) got[`tanking-${f.number}`] = await call('tanking', { number: f.number });
       for (const f of got.fights.fights) got[`roles-${f.number}`] = await call('roles', { number: f.number });
+      for (const f of got.fights.fights) got[`support-${f.number}`] = await call('support', { number: f.number, dumps: [] });
+      got.supportRaid = await call('supportRaid', { dumps: [] });
       got.loot = await call('loot', { settings: JSON.stringify({ everything: true }) });
       got.lootSettings = [];
       for (const s of lootSettings) got.lootSettings.push(await call('loot', { settings: JSON.stringify(s) }));
@@ -478,6 +486,10 @@ function native(reference, start, end, clips, folder) {
     const tankStored = await tanking.checkStored({ read, engine, manifest, master });
     r.tanking = tankStored.r;
     for (const p of tankStored.problems) problem(`tanking: ${p}`);
+    // Each fight's support and the raid's groups, against the engine's and its rules (support.cjs).
+    const supportStored = await support.checkStored({ read, engine, manifest });
+    r.support = supportStored.r;
+    for (const p of supportStored.problems) problem(`support: ${p}`);
     // Each fight's roles data (cast times, healing by target), and how big they are.
     if (!manifest.roles) problem('the manifest doesn\'t say the roles data is stored');
     r.roles = { files: 0, bytes: 0, largest: 0 };
@@ -719,6 +731,21 @@ function native(reference, start, end, clips, folder) {
     r.page.deathBadge = badge.r;
     for (const p of badge.problems) problem(`raid.html, freshly loaded: ${p}`);
     await reader.close();
+
+    // The Support tab from the stored support-N.json, its procs against the stored master log; a raid merged before it says
+    // so; and the first raid's raid dumps, added and removed (support.cjs). Each dump merges the raid again.
+    const supportCase = await support.checkCase(page, folder, master ? { text: master.toString('utf8'), reference: manifest.reference } : null);
+    r.page.support = supportCase.r;
+    for (const p of supportCase.problems) problem(`raid.html's support: ${p}`);
+    const oldSupport = await support.checkOld(browser, `${base}raid.html#${id}`, stored, folder);
+    r.page.oldSupport = oldSupport.r;
+    for (const p of oldSupport.problems) problem(`raid.html's old support: ${p}`);
+    if (index === 0) {
+      const dumps = await support.checkDumpUpload({ page, id, folder, api, apiBase: API, blobs: () => helper('blobs', CONNECTION, id),
+        server: raid.server, data: supportCase.data });
+      r.page.dumps = dumps.r;
+      for (const p of dumps.problems) problem(`raid.html's raid dumps: ${p}`);
+    }
 
     // Rename through the editor, which the header's Settings opens in the Logs tab.
     await page.click('#head-settings');

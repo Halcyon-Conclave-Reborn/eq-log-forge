@@ -244,6 +244,22 @@ public sealed class RaidGroupsTests
     }
 
     [TestMethod]
+    public void WhoeverARaidDumpLeavesOutOfItsGroupsJoinsOneOnlyAfterIt()
+    {
+        var dump = new RaidDump("d1", "RaidRoster_teek-20261217-163000.txt", Start.AddMinutes(30), null, RaidDumps.FromName,
+            [new(3, "Cleo", 125, "Bard", ""), new(3, "Dara", 125, "Cleric", ""), new(0, "Hal", 125, "Druid", "")]);
+        var groups = Build([
+            // A cast just before the dump, read after it: Ivy and Jax, whom it doesn't list, were out of the raid then.
+            Line(1790, "Lux begins casting Chorus of Embers."),
+            .. Lands(1791, "Chorus of Embers", "Ivy", "Jax"),
+            Line(2000, "Lux begins casting Chorus of Embers."),
+            .. Lands(2001, "Chorus of Embers", "Hal", "Kip")
+        ], new PlacedDump(dump, Start.AddMinutes(30), "log", "Aria", 3, null));
+        Expect(groups, $"Cleo A 0 1800 {I}", $"Cleo A 1800 {Over} {D}", $"Dara A 0 1800 {I}", $"Dara A 1800 {Over} {D}",
+            $"Hal B 1801 {Over} {I}", $"Kip B 1801 {Over} {I}");
+    }
+
+    [TestMethod]
     public void AFightsGroupIsWhereEachPlayerSpentMostOfItKnownAsWeaklyAsItsLeastCertainPart()
     {
         var groups = new GroupTimeline(

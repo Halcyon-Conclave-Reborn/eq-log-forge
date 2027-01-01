@@ -3,7 +3,7 @@
 //                                      widened by HOURS each way (the other logs' clocks may be off by hours);
 //                                      prints {"start","end","clips":[...]}
 //   fetch CONNECTION RAID OUTPUT ID... downloads the raid's re-filtered clips in this order, named as the rebuild names them
-//   blobs CONNECTION RAID              prints the names of every blob stored for the raid (clips and results)
+//   blobs CONNECTION RAID              prints the names of every blob stored for the raid (clips, raid dumps and results)
 #:project ../../Core/Forge.Core.csproj
 #:package Azure.Storage.Blobs@12.30.2
 #:property PublishAot=false
@@ -45,7 +45,8 @@ switch (args[0])
     {
         var service = new BlobServiceClient(args[1]);
         var names = new List<string>();
-        foreach (var (container, prefix) in new[] { ("clips", $"incoming/{args[2]}/"), ("clips", $"clean/{args[2]}/"), ("results", $"{args[2]}/") })
+        foreach (var (container, prefix) in new[] { ("clips", $"incoming/{args[2]}/"), ("clips", $"clean/{args[2]}/"), ("clips", $"dumps/{args[2]}/"),
+                     ("results", $"{args[2]}/") })
         {
             var client = service.GetBlobContainerClient(container);
             if (!client.Exists()) continue;

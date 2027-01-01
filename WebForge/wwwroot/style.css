@@ -2012,6 +2012,8 @@ details.cc-landings > summary { font-size: 1rem; font-weight: 600; margin-bottom
 .ac-table td.sp-indent { padding-left: 26px; font-weight: 400; }
 .ac-table tr.sp-detail-row > td { white-space: normal; padding: 8px 12px 12px 26px; background: rgba(255, 255, 255, 0.02); }
 .ac-table tr.sp-detail-row:hover > td { background: rgba(255, 255, 255, 0.02); }
+/* An opened buff or group takes its table's width without widening it: its own wide tables scroll sideways instead. */
+.ac-table tr.sp-detail-row > td > .sp-detail { width: 0; min-width: 100%; }
 .sp-detail > p { margin: 0 0 6px; font-size: 0.9rem; }
 .sp-detail > p b { color: var(--gold-2); font-weight: 600; }
 .sp-detail h4 { margin: 12px 0 6px; font-size: 0.9rem; }
