@@ -147,6 +147,8 @@ public sealed class DeathTimelinesTests
             Own("Borin", -10, "Shield of Words", 0, "The shield of words fades."),
             Own("Borin", 30, "Quiet Calm", 1, "A quiet calm settles over you."),
             Own("Borin", 44, "Shield of Words", 0, "The shield of words fades."),
+            // Borin's Shield of Words wearing off Corvin is his line, not an effect on him.
+            new("Borin", Start.AddSeconds(48), "Shield of Words", 0, "Your Shield of Words spell has worn off of Corvin.") { Target = "Corvin" },
             Own("Borin", 50, null, 0, "Your skin stops tingling."),
             Own("Corvin", 46, "Shield of Words", 0, "The shield of words fades."),
             Own("Borin", 57, "Shield of Words", 0, "The shield of words fades."),

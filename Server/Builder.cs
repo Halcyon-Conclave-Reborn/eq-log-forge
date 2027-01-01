@@ -32,6 +32,9 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // And every fight's actions-N.json, the Abilities and Buffs & Debuffs tabs' casts and effects: not for raids built
     // before them, nor when they failed.
     public bool Actions { get; init; }
+    // And every fight's cc-N.json, the Crowd Control tab's mez breaks and landings: not for raids built before it, nor when
+    // they failed.
+    public bool Cc { get; init; }
     // And every fight's tanking-N.json, the Tanking tab's swings, aggro abilities, aggro pulls and early deaths: not for
     // raids built before it, nor when the segments or it failed.
     public bool Tanking { get; init; }
@@ -65,6 +68,8 @@ public static class Builder
     public static string Graph(int number) => $"graphs-{number}.json";
     // A fight's casts, abilities, interrupts and spell effects (RaidActions), numbered like fight-N.json.
     public static string Actions(int number) => $"actions-{number}.json";
+    // A fight's mez breaks and mez landings (CrowdControl), numbered like fight-N.json.
+    public static string Cc(int number) => $"cc-{number}.json";
     // A fight's swings at the raid, aggro abilities, aggro pulls and early deaths (Forge.Tanking), numbered like fight-N.json.
     public static string Tanking(int number) => $"tanking-{number}.json";
 
@@ -213,6 +218,21 @@ public static class Builder
             foreach (var file in Directory.EnumerateFiles(output, "actions-*.json")) File.Delete(file);
             skipped?.Invoke("actions-N.json", e);
         }
+        var cc = false;
+        try
+        {
+            foreach (var fight in CrowdControl.Build(view))
+            {
+                token.ThrowIfCancellationRequested();
+                Write(Cc(fight.Number), JsonSerializer.Serialize(fight, CrowdControlJson.Default.CcFight));
+            }
+            cc = true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            foreach (var file in Directory.EnumerateFiles(output, "cc-*.json")) File.Delete(file);
+            skipped?.Invoke("cc-N.json", e);
+        }
         var tanking = false;
         if (segments is not null)
         {
@@ -239,7 +259,7 @@ public static class Builder
             encounters.Fought, RaidRoster.Of(raid))
         {
             Segments = segments is not null, Breakdown = breakdowns, Events = events, Deaths = deaths, Graphs = graphs,
-            Actions = actions, Tanking = tanking, Shifts = shifts
+            Actions = actions, Cc = cc, Tanking = tanking, Shifts = shifts
         };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;

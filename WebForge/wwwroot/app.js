@@ -430,6 +430,7 @@
     window.ForgeViews?.graphs?.clear();
     window.ForgeViews?.abilities?.clear();
     window.ForgeViews?.buffs?.clear();
+    window.ForgeViews?.cc?.clear();
     window.ForgeViews?.tanking?.clear();
   }
 
@@ -470,6 +471,7 @@
     window.ForgeViews?.graphs?.show(call, r);
     window.ForgeViews?.abilities?.show(call, r);
     window.ForgeViews?.buffs?.show(call, r);
+    window.ForgeViews?.cc?.show(call, r);
     window.ForgeViews?.tanking?.show(call, r);
   }
 

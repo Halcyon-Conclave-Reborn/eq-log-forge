@@ -16,7 +16,7 @@ public static class RaidEventList
     public static readonly string[] Kinds =
     [
         "damage", "avoided", "heal", "cast", "ability", "effect", "death", "speech", "interrupt", "taunt", "unconscious",
-        "loot", "zone", "other"
+        "mez", "loot", "zone", "other"
     ];
     // What a line's template holds in place of the row's actor, target, amount and spell.
     public const char ActorMark = '\u0001', TargetMark = '\u0002', AmountMark = '\u0003', SpellMark = '\u0004';
@@ -114,6 +114,7 @@ public static class RaidEventList
         EventKind.Interrupt => "interrupt",
         EventKind.Taunt => "taunt",
         EventKind.Unconscious => "unconscious",
+        EventKind.MezBreak => "mez",
         EventKind.Loot => "loot",
         _ => "other"
     });

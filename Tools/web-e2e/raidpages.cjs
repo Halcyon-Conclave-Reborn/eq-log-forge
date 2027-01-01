@@ -23,7 +23,8 @@
 //   the Abilities and Buffs & Debuffs tabs, from the stored actions-N.json (which must equal the engine's, its spells
 //   begun the stored master log's cast lines), must add up (actions.cjs); so must the Tanking tab, from the stored
 //   tanking-N.json (which must equal the engine's and agree with its actions and the stored master log), and show the
-//   case's facts; a raid merged before it says so (tanking.cjs);
+//   case's facts; a raid merged before it says so (tanking.cjs); the Crowd Control tab, from the stored cc-N.json
+//   (which must equal the engine's), must list the stored master log's mez breaks and landings (cc.cjs);
 // - each part is read in its tab of the report; every tab opens, the Damage Done, Healing and Damage Taken tables match
 //   the Summary, Back/Forward step through tabs and open rows, a copied address (tab, open row, pick) opens the same in
 //   a fresh page, the old raid.html#<id> still opens the report, and only another raid's address reloads (tabs.cjs);
@@ -79,6 +80,7 @@ const { checkDeaths } = require('./deaths.cjs');
 const { checkOverheal, checkOldOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
 const actions = require('./actions.cjs');
+const { checkCc } = require('./cc.cjs');
 const tanking = require('./tanking.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
@@ -379,6 +381,7 @@ function native(reference, start, end, clips, folder) {
       for (const f of got.fights.fights) got[`deaths-${f.number}`] = await call('deaths', { number: f.number });
       for (const f of got.fights.fights) got[`graphs-${f.number}`] = await call('graphs', { number: f.number });
       for (const f of got.fights.fights) got[`actions-${f.number}`] = await call('actions', { number: f.number });
+      for (const f of got.fights.fights) got[`cc-${f.number}`] = await call('cc', { number: f.number });
       for (const f of got.fights.fights) got[`tanking-${f.number}`] = await call('tanking', { number: f.number });
       got.loot = await call('loot', { settings: JSON.stringify({ everything: true }) });
       got.lootSettings = [];
@@ -449,6 +452,14 @@ function native(reference, start, end, clips, folder) {
       }));
       Object.assign(r.actions, cast.r);
       for (const p of cast.problems) problem(`actions: ${p}`);
+    }
+    // Each fight's crowd control (the Crowd Control tab).
+    if (!manifest.cc) problem('the manifest doesn\'t say the crowd control is stored');
+    r.ccFiles = { files: 0, bytes: 0, largest: 0 };
+    for (const f of engine.fights.fights) {
+      const raw = await read(`cc-${f.number}.json`, false);
+      if (!same(JSON.parse(raw.toString('utf8')), engine[`cc-${f.number}`])) problem(`cc-${f.number}.json differs from the engine's answer`);
+      Object.assign(r.ccFiles, { files: r.ccFiles.files + 1, bytes: r.ccFiles.bytes + raw.length, largest: Math.max(r.ccFiles.largest, raw.length) });
     }
     // Each fight's tanking, against the engine's, its actions and the stored master log (tanking.cjs).
     const tankStored = await tanking.checkStored({ read, engine, manifest, master });
@@ -603,13 +614,21 @@ function native(reference, start, end, clips, folder) {
       r.page.deaths = deaths.r;
       for (const p of deaths.problems) problem(`raid.html's deaths: ${p}`);
     }
+    // The Crowd Control tab from the stored cc-N.json, against the stored master log (cc.cjs).
+    if (master) {
+      const crowd = await checkCc(page, folder, master);
+      r.page.cc = crowd.r;
+      for (const p of crowd.problems) problem(`raid.html's cc: ${p}`);
+    }
     // A raid merged before the Deaths tab (its manifest without "deaths"): a death in the Summary still opens its recap.
+    // Nor "cc": the Crowd Control tab says it was merged before the tab existed.
     {
       const old = await browser.newPage();
       await old.route(`${stored}manifest.json`, async (route) => {
         const response = await route.fetch();
         const json = await response.json();
         delete json.deaths;
+        delete json.cc;
         await route.fulfill({ response, json });
       });
       await old.goto(`${base}raid.html#${id}`);
@@ -622,6 +641,15 @@ function native(reference, start, end, clips, folder) {
         if (r.page.oldRaidTimelines) problem('a raid merged before the Deaths tab says it has death timelines');
       } else if (engine.fights.fights.some((f) => engine[`deaths-${f.number}`].deaths.some((d) => d.ours))) {
         problem('on a raid merged before the Deaths tab, the Summary lists no deaths');
+      }
+      await old.waitForSelector('#report', { state: 'visible', timeout: 120000 }).catch(() => {});
+      await showView(old, 'cc', {});
+      r.page.oldRaidCc = await old.waitForFunction(() => {
+        const shown = window.ForgeViews.cc?.current?.();
+        return shown?.old ? document.querySelector('#cc-view .notice')?.textContent ?? '' : false;
+      }, null, { timeout: 60000 }).then((h) => h.jsonValue(), () => null);
+      if (!r.page.oldRaidCc?.includes('merged before the Crowd Control tab')) {
+        problem(`on a raid merged before the Crowd Control tab, the tab says ${JSON.stringify(r.page.oldRaidCc)}`);
       }
       await old.close();
     }

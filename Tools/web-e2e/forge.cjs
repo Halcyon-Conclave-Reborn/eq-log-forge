@@ -24,6 +24,9 @@
 // The Abilities and Buffs & Debuffs tabs must add up to each fight's actions, whose spells begun must be the downloaded
 // master log's cast lines, and draw a constructed fight with effects as worked out by hand (actions.cjs; abilities*.png,
 // buffs*.png).
+// The Crowd Control tab's mez breaks and landings must be the downloaded master log's, and its filters and Events links
+// must work; a raider's own case, local-data/mez.json beside CONFIG, must show exactly its logs' (cc.cjs; cc.png,
+// mez/cc-1280.png, mez/cc-1920.png).
 // The Tanking tab must add up to each fight's tanking, agree with its actions and the downloaded master log's melee swings,
 // taunts and aggro landings, and show a case's facts; so must the facts file's extra cases (tanking.cjs; tanking*.png).
 const { chromium } = require('playwright-core');
@@ -40,6 +43,7 @@ const { checkDeaths } = require('./deaths.cjs');
 const { checkOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
 const actions = require('./actions.cjs');
+const cc = require('./cc.cjs');
 const tanking = require('./tanking.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
@@ -420,6 +424,11 @@ function native(c, start, end, folder) {
     r.events = events.r;
     problems.push(...events.problems.map((p) => `${c.name}: events: ${p}`));
 
+    // The Crowd Control tab, every mez break and landing against the master log (cc.cjs; cc.png).
+    const crowd = await cc.checkCc(page, folder, web);
+    r.cc = crowd.r;
+    problems.push(...crowd.problems.map((p) => `${c.name}: cc: ${p}`));
+
     // Overheal in the Healing table and breakdown, against the master log (overheal.cjs).
     const overheal = await checkOverheal(page, folder, web);
     r.overheal = overheal.r;
@@ -434,6 +443,10 @@ function native(c, start, end, folder) {
     results[c.name] = r;
     await context.close();
   }
+  // A raider's own mez case (cc.cjs), when local-data/mez.json is there.
+  const mez = await cc.checkPrivate(browser, base, configPath, path.join(out, 'mez'));
+  results.mez = mez.r;
+  problems.push(...mez.problems.map((p) => `mez: ${p}`));
   // The facts file's extra cases for the Tanking tab, when there are any (tanking.cjs).
   const extra = await tanking.checkExtra(browser, base, out, configPath);
   if (Object.keys(extra.r).length) results.tankingExtra = extra.r;

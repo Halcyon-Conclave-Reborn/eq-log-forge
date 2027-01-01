@@ -92,6 +92,9 @@
         case 'actions':
           // Raids built before the Abilities and Buffs & Debuffs tabs have no actions-N.json; the tabs say so.
           return manifest.actions ? get(`actions-${args.number}.json`) : null;
+        case 'cc':
+          // Raids built before the Crowd Control tab have no cc-N.json; cc.js says so.
+          return manifest.cc ? get(`cc-${args.number}.json`) : null;
         case 'tanking':
           // Raids built before the Tanking tab have no tanking-N.json; the tab says so.
           return manifest.tanking ? get(`tanking-${args.number}.json`) : null;
@@ -319,6 +322,7 @@
     window.ForgeViews?.graphs?.clear();
     window.ForgeViews?.abilities?.clear();
     window.ForgeViews?.buffs?.clear();
+    window.ForgeViews?.cc?.clear();
     window.ForgeViews?.tanking?.clear();
     $('step-result').hidden = true;
     $('head-download').hidden = $('head-copy').hidden = true;
@@ -388,6 +392,7 @@
     window.ForgeViews?.graphs?.show(call, r);
     window.ForgeViews?.abilities?.show(call, r);
     window.ForgeViews?.buffs?.show(call, r);
+    window.ForgeViews?.cc?.show(call, r);
     window.ForgeViews?.tanking?.show(call, r);
     state.report = state.seen = true;
     document.body.classList.add('has-report');
