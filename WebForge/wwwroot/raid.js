@@ -113,6 +113,9 @@
   const upper = (text) => text.toUpperCase();
   const byName = (a, b) => { const x = upper(a), y = upper(b); return x < y ? -1 : x > y ? 1 : 0; };
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // An award's own copies: not those its late looted line settles for an earlier award (raids merged before settles
+  // was worked out have none).
+  const own = (award) => award.count - (award.settles ?? 0);
   function pattern(text, partial) {
     const body = escape(text).replace(/\\\*/g, '.*');
     return new RegExp(partial && !text.includes('*') ? body : `^${body}$`, 'i');
@@ -149,22 +152,33 @@
       .map((a) => ({ id: a.id, time: a.time, item: a.item, count: a.count, player: a.player, source: g.title })))
       .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
     const counted = groups.flatMap((g) => g.items.map((award) => ({ award, wanted: g.place === 'Chest' || g.place === 'Boss' })))
-      .filter(({ award }) => award.method !== 'Unclaimed' && award.player.length > 0 && !skip.has(award.id));
+      .filter(({ award }) => award.method !== 'Unclaimed' && award.player.length > 0 && !skip.has(award.id) && own(award) > 0);
+    // A raid merged before spell runes, keys and never-looted items were picked out has no kinds or notLooted.
+    const kinds = all.kinds ?? null;
+    const notLooted = all.notLooted ?? null;
+    const runes = new Set((kinds?.spellRunes ?? []).map(upper));
+    const keys = new Set((kinds?.keys ?? []).map(upper));
+    const suffix = upper(kinds?.keySuffix ?? '');
+    const isRune = (item) => runes.has(upper(item));
+    const isKey = (item) => keys.has(upper(item)) || (suffix.length > 0 && upper(item).endsWith(suffix));
     const names = new Map();
-    for (const name of [...counted.map((x) => x.award.player), ...trashNeeds.map((t) => t.player)]) {
+    for (const name of [...counted.map((x) => x.award.player), ...trashNeeds.map((t) => t.player),
+      ...(notLooted ?? []).map((n) => n.player)]) {
       if (!names.has(upper(name))) names.set(upper(name), name);
     }
     const rows = [...names.entries()].map(([key, player]) => {
       const mine = counted.filter((x) => upper(x.award.player) === key);
       const n = (...methods) => mine.filter((x) => methods.includes(x.award.method)).length;
-      const need = mine.filter((x) => x.wanted && x.award.method === 'Need').length;
+      const copies = (kind) => mine.filter((x) => kind(x.award.item)).reduce((sum, x) => sum + own(x.award), 0);
+      const need = mine.filter((x) => x.wanted && x.award.method === 'Need' && !isRune(x.award.item)).length;
       return { player, need, greed: n('Greed'), random: n('Random'), handedOut: n('Given', 'Grabbed'), looted: n('Looted'),
-        items: mine.reduce((sum, x) => sum + x.award.count, 0), overLimit: settings.needLimit > 0 && need > settings.needLimit,
-        trashNeed: trashNeeds.filter((t) => upper(t.player) === key).length };
+        items: mine.reduce((sum, x) => sum + own(x.award), 0), overLimit: settings.needLimit > 0 && need > settings.needLimit,
+        trashNeed: trashNeeds.filter((t) => upper(t.player) === key).length, runes: copies(isRune), keys: copies(isKey),
+        notLooted: (notLooted ?? []).filter((t) => upper(t.player) === key).reduce((sum, t) => sum + t.count, 0) };
     }).sort((a, b) => b.need - a.need || b.items - a.items || byName(a.player, b.player));
     return { id: all.id, reference: all.reference, start: all.start, end: all.end, settings, groups, players: rows, ignored,
       hiddenGroups, hiddenItems, ignoredItems, masterLooters: all.masterLooters, trashNeeds,
-      hiddenUnseen };
+      hiddenUnseen, kinds, notLooted };
   }
 
   // LootLedger.Holders for this raid alone.
@@ -177,9 +191,9 @@
       const raid = `${all.start.slice(0, 16)} (${all.reference})`;
       for (const group of all.groups) {
         for (const award of group.items) {
-          if (award.method === 'Unclaimed' || !match.test(award.item) || seen.has(award.id)) continue;
+          if (award.method === 'Unclaimed' || own(award) <= 0 || !match.test(award.item) || seen.has(award.id)) continue;
           seen.add(award.id);
-          holders.push({ item: award.item, player: award.player, count: award.count, method: award.method, time: award.time,
+          holders.push({ item: award.item, player: award.player, count: own(award), method: award.method, time: award.time,
             source: group.title, raid, awardId: award.id, via: null, note: null });
         }
       }

@@ -23,13 +23,20 @@ public sealed record LootAward(string Id, DateTime Time, string Item, int Count,
     public IReadOnlyList<LootRoll> Rolls { get; init; } = [];
     // A /random's range, such as "0-1000".
     public string? Range { get; init; }
-    // The corpse or chest from the looted line; empty when no one was seen looting it.
+    // The corpse or chest from the looted line that joined it; empty when none did, as when its copies were looted too late
+    // (see Settles).
     public string Source { get; init; } = "";
     public DateTime? LootedAt { get; init; }
     public int LootedCount { get; init; }
     public string? TransferOf { get; init; }
     public string? From { get; init; }
     public string? Note { get; init; }
+    // Copies won, handed out or grabbed that the winner never looted: no looted line for them, by them, followed in
+    // the raid. Copies looted too late to join this award still count as looted (their looted line is its own award).
+    public int NeverLooted { get; init; }
+    // Copies of this looted line that complete an earlier award of the same item to the same player, looted too late to
+    // join it. They are that award's copies, so counts leave them out.
+    public int Settles { get; init; }
 }
 
 // A /random round that no hand-out could be tied to. The item is only ever named in chat, which logs keep private.
@@ -69,22 +76,29 @@ public sealed record LootSettings(int NeedLimit = 0, string[]? Ignore = null, bo
     }
 }
 
-// Need counts need wins on chest and boss loot only, the loot the need limit is about; TrashNeed counts need wins on trash,
-// shown or not.
+// Need counts need wins on chest and boss loot only, the loot the need limit is about, and never spell runes (the guild's
+// rule); TrashNeed counts need wins on trash, shown or not. Runes and Keys count the copies of spell runes and keys among
+// the shown items; NotLooted counts the copies never looted, shown or not. A copy looted too late to join its win or
+// hand-out counts once, with that award (LootAward.Settles).
 public sealed record LootPlayer(string Player, int Need, int Greed, int Random, int HandedOut, int Looted, int Items, bool OverLimit,
-    int TrashNeed = 0);
+    int TrashNeed = 0, int Runes = 0, int Keys = 0, int NotLooted = 0);
 
 // A need win on a trash corpse. Source is its corpse's title.
 public sealed record LootTrashNeed(string Id, DateTime Time, string Item, int Count, string Player, string Source);
 
+// An award with copies never looted (LootAward.NeverLooted, here Count). Source is its group's title.
+public sealed record LootNotLooted(string Id, DateTime Time, string Item, int Count, string Player, LootMethod Method,
+    string Source);
+
 // What the Loot view shows for one raid with the reader's settings. Ignored lists the shown items that match the
 // ignore list, which only happens when everything is shown. TrashNeeds lists every need win on trash, even hidden or
 // ignored ones. HiddenGroups counts every hidden chest-less group: trash corpses and, HiddenUnseen of them, loot whose
-// source no log saw.
+// source no log saw. Kinds are the spell runes and keys it was made with; NotLooted lists every award with copies never
+// looted, even hidden or ignored ones.
 public sealed record LootView(string Id, string Reference, DateTime Start, DateTime End, LootSettings Settings,
     IReadOnlyList<LootGroup> Groups, IReadOnlyList<LootPlayer> Players, IReadOnlyList<string> Ignored,
     int HiddenGroups, int HiddenItems, int IgnoredItems, IReadOnlyList<LootMasterLooter> MasterLooters,
-    IReadOnlyList<LootTrashNeed> TrashNeeds, int HiddenUnseen);
+    IReadOnlyList<LootTrashNeed> TrashNeeds, int HiddenUnseen, LootKinds Kinds, IReadOnlyList<LootNotLooted> NotLooted);
 
 public sealed record LootHolder(string Item, string Player, int Count, LootMethod Method, DateTime Time, string Source,
     string Raid, string AwardId)
@@ -127,8 +141,8 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
     public static LootLedger Build(Raid raid) => Build(raid.Reference, raid.Start, raid.End, raid.Result.Events);
 
     // Events must be in merged time order. Announcements are server-wide, so one counts only when it congratulates
-    // someone seen in this raid. A chest the announcements don't name takes the name of the boss killed before it: the
-    // named NPC that took the most damage from the raid.
+    // someone seen in this raid. A chest the announcements don't name takes the name of the boss killed before it: a raid
+    // boss RaidNames knows before named trash, then the named NPC that took the most damage from the raid.
     public static LootLedger Build(string reference, DateTime start, DateTime end, IEnumerable<UnionEvent> events)
     {
         var rows = events as IReadOnlyList<UnionEvent> ?? events.ToArray();
@@ -300,6 +314,27 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
             award.Range = range;
         }
 
+        // A won, handed-out or grabbed item looted too late to complete its award still shows a looted line of its own:
+        // each such line, by the same player for the same item, settles that player's oldest copies left waiting before it.
+        // The copies it settles are counted with their award, wherever that is placed below.
+        var waiting = drafts.Where(d => d.Claimed && d.Method is not (LootMethod.Looted or LootMethod.Unclaimed) &&
+            d.Looted < d.Count).OrderBy(d => d.Time).ToList();
+        foreach (var d in waiting) d.Missing = d.Count - d.Looted;
+        foreach (var late in drafts.Where(d => d.Method == LootMethod.Looted).OrderBy(d => d.Time))
+        {
+            var left = late.Count;
+            foreach (var d in waiting.Where(d => d.Missing > 0 && d.Time <= late.Time &&
+                         Names.Equals(d.Player, late.Player) && Names.Equals(d.Item, late.Item)))
+            {
+                var settled = Math.Min(left, d.Missing);
+                d.Missing -= settled;
+                left -= settled;
+                if (d.LateSource.Length == 0) d.LateSource = late.Source;
+                if (left == 0) break;
+            }
+            late.Settles = late.Count - left;
+        }
+
         var ours = announcements.Where(a => people.Contains(a.Player)).ToList();
         var groups = new List<GroupDraft>();
         var visits = new Dictionary<string, GroupDraft>(Names);
@@ -317,16 +352,35 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
         }
         var located = groups.ToArray();
         GroupDraft? unknown = null;
+        static TimeSpan Gap(GroupDraft g, DateTime time) => time < g.Start ? g.Start - time : time > g.End ? time - g.End : TimeSpan.Zero;
+        GroupDraft? Nearby(DateTime time) => located.Where(g => Gap(g, time) <= Near).MinBy(g => Gap(g, time));
         GroupDraft Place(DateTime time)
         {
-            var near = located.Where(g => time >= g.Start - Near && time <= g.End + Near)
-                .MinBy(g => time < g.Start ? g.Start - time : time > g.End ? time - g.End : TimeSpan.Zero);
-            if (near != null) return near;
+            if (Nearby(time) is { } near) return near;
             if (unknown == null || time - unknown.End > Visit) groups.Add(unknown = new("") { Start = time });
             if (time > unknown.End) unknown.End = time;
             return unknown;
         }
-        foreach (var d in drafts.Where(d => d.Source.Length == 0).OrderBy(d => d.Time)) Place(d.Time).Items.Add(d);
+        // The visit to the chest or corpse named key that a line looted from it at this time would join, by the rules above.
+        GroupDraft Join(string key, DateTime time)
+        {
+            bool Announced(DateTime from, DateTime to) => ours.Any(a => Names.Equals(a.Name, key) && a.Time > from && a.Time <= to);
+            var group = groups.Where(g => Names.Equals(g.Source, key) && Gap(g, time) <= Visit && !Announced(g.End, time) &&
+                !Announced(time, g.Start)).MinBy(g => Gap(g, time));
+            if (group == null) groups.Add(group = new(key) { Start = time, End = time });
+            if (time < group.Start) group.Start = time;
+            if (time > group.End) group.End = time;
+            return group;
+        }
+        // A win or hand-out that no looted line joined goes with the loot looted near it. Only with none near does a late
+        // looted line of its copies place it, at the chest or corpse that line names, so loot handed out at a boss's chest
+        // stays there however much later, and from wherever, the same item is looted.
+        var sourceless = drafts.Where(d => d.Source.Length == 0).OrderBy(d => d.Time).ToArray();
+        var borrowed = sourceless.Where(d => d.LateSource.Length > 0 && Nearby(d.Time) == null).ToArray();
+        foreach (var d in borrowed) Join(d.LateSource.Trim(), d.Time).Items.Add(d);
+        // What those placed was loot there too, for the rest to be near.
+        located = groups.ToArray();
+        foreach (var d in sourceless.Except(borrowed)) Place(d.Time).Items.Add(d);
         foreach (var r in loose) Place(r.Time).Randoms.Add(r);
 
         foreach (var g in groups)
@@ -345,7 +399,9 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
             chest.Boss = a.Name;
             if (chest == corpse) chest.Place = LootPlace.Boss;
         }
-        // Today's announcements name the chest itself, so the boss comes from the kills before the chest's first loot.
+        // Today's announcements name the chest itself, so the boss comes from the kills before the chest's first loot: a raid
+        // boss RaidNames knows before named trash (Princess Klaknak in the open zone Al'Kabor's Nightmare), then the one hit
+        // hardest.
         DateTime First(GroupDraft g) => g.Items.Select(d => d.Time).Concat(g.Randoms.Select(r => r.Time)).DefaultIfEmpty(g.Start).Min();
         DateTime? previous = null;
         foreach (var g in groups.Where(g => g.Place is LootPlace.Chest or LootPlace.Boss).OrderBy(First))
@@ -354,8 +410,8 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
             var from = previous is { } p && p > first - BossToChest ? p : first - BossToChest;
             previous = first;
             if (g.Boss != null) continue;
-            g.Boss = kills.Where(k => k.Time > from && k.Time <= first).OrderByDescending(k => k.Damage)
-                .Select(k => k.Name).FirstOrDefault();
+            g.Boss = kills.Where(k => k.Time > from && k.Time <= first).OrderByDescending(k => RaidNames.Find(k.Name) != null)
+                .ThenByDescending(k => k.Damage).Select(k => k.Name).FirstOrDefault();
         }
 
         var ids = new Dictionary<string, int>();
@@ -373,7 +429,9 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
                 Range = d.Range,
                 Source = d.Source.Trim(),
                 LootedAt = d.LootedAt,
-                LootedCount = d.Looted
+                LootedCount = d.Looted,
+                NeverLooted = d.Missing,
+                Settles = d.Settles
             }).ToArray();
             var randoms = g.Randoms.OrderBy(r => r.Time).ToArray();
             var times = items.Select(i => i.Time).Concat(randoms.Select(r => r.Time)).ToArray();
@@ -396,14 +454,19 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
 
     private static List<LootRoll> Ranked(IEnumerable<LootRoll> rolls) => rolls.OrderByDescending(r => r.Value).ToList();
 
+    // An award's own copies: not those its late looted line settles for an earlier award.
+    private static int Own(LootAward award) => award.Count - award.Settles;
+
     // A named NPC, not "a dragon", "an ogre" or someone's pet.
     internal static bool Named(string name) =>
         name.Length > 0 && char.IsUpper(name[0]) && !name.Contains('`') && !name.Contains("'s ", StringComparison.Ordinal) &&
         !name.StartsWith("a ", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("an ", StringComparison.OrdinalIgnoreCase);
 
-    public LootView View(LootSettings? settings)
+    // Kinds picks out spell runes and keys; LootKinds.Current unless given.
+    public LootView View(LootSettings? settings, LootKinds? kinds = null)
     {
         settings ??= LootSettings.Default;
+        kinds ??= LootKinds.Current;
         var ignores = settings.Ignores();
         List<LootGroup> shown = [];
         List<string> ignored = [];
@@ -436,22 +499,30 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
                 .Select(a => new LootTrashNeed(a.Id, a.Time, a.Item, a.Count, a.Player, g.Title)))
             .OrderBy(t => t.Time).ToArray();
         var counted = shown.SelectMany(g => g.Items.Select(a => (Award: a, g.Wanted)))
-            .Where(x => x.Award.Method != LootMethod.Unclaimed && x.Award.Player.Length > 0 && !skip.Contains(x.Award.Id))
+            .Where(x => x.Award.Method != LootMethod.Unclaimed && x.Award.Player.Length > 0 && !skip.Contains(x.Award.Id) &&
+                Own(x.Award) > 0)
             .ToArray();
+        var notLooted = Groups.SelectMany(g => g.Items.Where(a => a.NeverLooted > 0)
+                .Select(a => new LootNotLooted(a.Id, a.Time, a.Item, a.NeverLooted, a.Player, a.Method, g.Title)))
+            .OrderBy(n => n.Time).ToArray();
         var players = counted.Select(x => x.Award.Player).Concat(trashNeeds.Select(t => t.Player))
+            .Concat(notLooted.Select(n => n.Player))
             .Distinct(Names)
             .Select(name =>
             {
                 var mine = counted.Where(x => Names.Equals(x.Award.Player, name)).ToArray();
                 int Count(params LootMethod[] methods) => mine.Count(x => methods.Contains(x.Award.Method));
-                var need = mine.Count(x => x.Wanted && x.Award.Method == LootMethod.Need);
+                int Copies(Func<string, bool> kind) => mine.Where(x => kind(x.Award.Item)).Sum(x => Own(x.Award));
+                var need = mine.Count(x => x.Wanted && x.Award.Method == LootMethod.Need && !kinds.IsRune(x.Award.Item));
                 return new LootPlayer(name, need, Count(LootMethod.Greed), Count(LootMethod.Random),
-                    Count(LootMethod.Given, LootMethod.Grabbed), Count(LootMethod.Looted), mine.Sum(x => x.Award.Count),
-                    settings.NeedLimit > 0 && need > settings.NeedLimit, trashNeeds.Count(t => Names.Equals(t.Player, name)));
+                    Count(LootMethod.Given, LootMethod.Grabbed), Count(LootMethod.Looted), mine.Sum(x => Own(x.Award)),
+                    settings.NeedLimit > 0 && need > settings.NeedLimit, trashNeeds.Count(t => Names.Equals(t.Player, name)),
+                    Copies(kinds.IsRune), Copies(kinds.IsKey),
+                    notLooted.Where(n => Names.Equals(n.Player, name)).Sum(n => n.Count));
             })
             .OrderByDescending(p => p.Need).ThenByDescending(p => p.Items).ThenBy(p => p.Player, Names).ToArray();
         return new(Id, Reference, Start, End, settings, shown, players, ignored, hiddenGroups, hiddenItems, ignoredItems,
-            MasterLooters, trashNeeds, hiddenUnseen);
+            MasterLooters, trashNeeds, hiddenUnseen, kinds, notLooted);
     }
 
     // Who has an item, across several raids. The query matches part of a name, or a whole name with * wildcards.
@@ -470,8 +541,9 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
             foreach (var group in ledger.Groups)
                 foreach (var award in group.Items)
                 {
-                    if (award.Method == LootMethod.Unclaimed || !match.IsMatch(award.Item) || !seen.Add(award.Id)) continue;
-                    var holder = new LootHolder(award.Item, award.Player, award.Count, award.Method, award.Time, group.Title,
+                    if (award.Method == LootMethod.Unclaimed || Own(award) <= 0 || !match.IsMatch(award.Item) || !seen.Add(award.Id))
+                        continue;
+                    var holder = new LootHolder(award.Item, award.Player, Own(award), award.Method, award.Time, group.Title,
                         ledger.Label, award.Id);
                     if (moves.TryGetValue(award.Id, out var move))
                         holder = holder with { Player = move.Player, Method = LootMethod.Transfer, Via = award.Player, Note = move.Note };
@@ -521,8 +593,14 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
         public List<LootRoll> Rolls { get; set; } = [];
         public string? Range { get; set; }
         public string Source { get; set; } = "";
+        // Where the first late looted line that settled its copies was looted from.
+        public string LateSource { get; set; } = "";
         public DateTime? LootedAt { get; set; }
         public int Looted { get; set; }
+        // Copies never looted, once every looted line is placed.
+        public int Missing { get; set; }
+        // A late looted line's copies that settle an earlier award's Missing ones.
+        public int Settles { get; set; }
         // Tied to a roll result or hand-out, so a looted line completes it.
         public bool Claimed { get; set; }
         public DateTime When => LootedAt ?? Time;
