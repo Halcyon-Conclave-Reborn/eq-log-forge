@@ -7,5 +7,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Forge.Tests" />
     <EmbeddedResource Include="SpellTable.bin" LogicalName="Forge.SpellTable.bin" Condition="Exists('SpellTable.bin')" />
+    <EmbeddedResource Include="MezSpells.txt" LogicalName="Forge.MezSpells.txt" Condition="Exists('MezSpells.txt')" />
   </ItemGroup>
 </Project>

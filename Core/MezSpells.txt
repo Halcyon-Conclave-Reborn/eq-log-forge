@@ -1,0 +1,466 @@
+# The game's mesmerize spells and the landing messages that are theirs, for Forge's Crowd Control tab (Core/MezSpells.cs).
+# Daybreak Game Company's data, from a raider's own spells_us.txt and spells_us_str.txt, written by Tools/SpellTable.
+# spell<TAB>family<TAB>longest cast (s)<TAB>longest duration (s)<TAB>message others see when it lands
+# message<TAB>message others see, most of whose spells are a mez<TAB>longest duration of those (s)
+spell	Addle	3	54	 stands around looking utterly confused.
+spell	Addling Flash	2	36	 is confused by a sudden flash of colored light.
+spell	Aelfric's Last Lullaby	3	18	 falls unconscious.
+spell	Amber's Last Lullaby	3	18	 falls unconscious.
+spell	Ancient: Eternal Rapture	3	42	 swoons in raptured bliss.
+spell	Ancient: Lullaby of Shadow	3	24	 drifts into a fitful sleep.
+spell	Anodyne Stare	3	54	 feels very sleepy.
+spell	Apathy	3	54	's armor pulses with a dull aura.
+spell	Arctending Effect	0	12	 is baffled by blinding light.
+spell	Arctending Effect II	0	12	 is baffled by blinding light.
+spell	Arctending Effect III	0	12	 is baffled by blinding light.
+spell	Baffle	3	54	 stands around looking utterly baffled.
+spell	Bafflement Effect	0	12	 is baffled by blinding light.
+spell	Bafflement Effect II	0	12	 is baffled by blinding light.
+spell	Bafflement Effect III	0	12	 is baffled by blinding light.
+spell	Baffling Flash	2	36	 is baffled by a sudden flash of colored light.
+spell	Beam of Slumber	1	18	 falls unconscious.
+spell	Beam of Slumber I	1	18	 falls unconscious.
+spell	Beam of Slumber II	1	18	 falls unconscious.
+spell	Beam of Slumber III	1	18	 falls unconscious.
+spell	Beam of Slumber IV	1	18	 falls unconscious.
+spell	Beam of Slumber IX	1	18	 falls unconscious.
+spell	Beam of Slumber V	1	18	 falls unconscious.
+spell	Beam of Slumber VI	1	18	 falls unconscious.
+spell	Beam of Slumber VII	1	18	 falls unconscious.
+spell	Beam of Slumber VIII	1	18	 falls unconscious.
+spell	Beam of Slumber X	1	18	 falls unconscious.
+spell	Beam of Slumber XI	1	18	 falls unconscious.
+spell	Beam of Slumber XII	1	18	 falls unconscious.
+spell	Beam of Slumber XIII	1	18	 falls unconscious.
+spell	Beam of Slumber XIV	1	18	 falls unconscious.
+spell	Beam of Slumber XIX	1	18	 falls unconscious.
+spell	Beam of Slumber XV	1	18	 falls unconscious.
+spell	Beam of Slumber XVI	1	18	 falls unconscious.
+spell	Beam of Slumber XVII	1	18	 falls unconscious.
+spell	Beam of Slumber XVIII	1	18	 falls unconscious.
+spell	Beam of Slumber XX	1	18	 falls unconscious.
+spell	Beam of Slumber XXI	1	18	 falls unconscious.
+spell	Beam of Slumber XXII	1	18	 falls unconscious.
+spell	Beam of Slumber XXIII	1	18	 falls unconscious.
+spell	Beam of Slumber XXIV	1	18	 falls unconscious.
+spell	Beam of Slumber XXIX	1	18	 falls unconscious.
+spell	Beam of Slumber XXV	1	18	 falls unconscious.
+spell	Beam of Slumber XXVI	1	18	 falls unconscious.
+spell	Beam of Slumber XXVII	1	18	 falls unconscious.
+spell	Beam of Slumber XXVIII	1	18	 falls unconscious.
+spell	Befuddle	3	54	 stands around looking utterly befuddled.
+spell	Befuddling Flash	2	36	 is perplexed by a sudden flash of colored light.
+spell	Bewilder	3	54	 stands around looking utterly confused.
+spell	Bewildering Flash	2	36	 is confused by a sudden flash of colored light.
+spell	Bewildering Wave	4	54	 gazes happily into space.
+spell	Bewilderment	3	54	 gazes happily into space.
+spell	Bliss	3	54	's jaw falls as they begin to drool.
+spell	Bliss of the Nihil	4	36	 stares at the ground quietly.
+spell	Bloodcurdling Shriek	3	18	 unleashes a bloodcurdling shriek.
+spell	Bone-Rattling Shriek	3	18	 unleashes a bloodcurdling shriek.
+spell	Chant of Terris	5	30	 moans.
+spell	Chaotic Baffling	3	36	 is completely baffled.
+spell	Chaotic Befuddling	3	36	 is completely confused.
+spell	Chaotic Bewildering	3	36	 is completely confounded.
+spell	Chaotic Confounding	3	36	 is completely confounded.
+spell	Chaotic Confusion	3	36	 is completely confused.
+spell	Chaotic Conundrum	3	36	 is completely confounded.
+spell	Chaotic Deception	3	36	 is completely confounded.
+spell	Chaotic Delusion	3	36	 is completely confounded.
+spell	Chaotic Enticement X	3	36	 is completely confounded.
+spell	Chaotic Puzzlement	3	36	 is completely confounded.
+spell	Command of Queen Veneneu	3	18	 falls unconscious.
+spell	Confound	3	54	 stands around looking utterly confused.
+spell	Confounding Flash	2	36	 is confused by a sudden flash of colored light.
+spell	Confounding Glance	1	30	 is confused by a sudden flash of colored light.
+spell	Creeping Dreams	3	18	's head nods as they begins to twitch.
+spell	Crission's Pixie Strike	3	18	's eyes glaze over.
+spell	Dark Hold	3	30	 stops moving.
+spell	Darkwater Manacles	3	36	 is restrained by slithering manacles.
+spell	Dazzle	3	96	 has been mesmerized.
+spell	Dead Mesmerization	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization I	3	36	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization II	3	36	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization III	3	36	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization IV	3	36	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization IX	3	42	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization V	3	36	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization VI	3	36	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization VII	3	42	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization VIII	3	42	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization X	3	42	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XI	3	42	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XII	3	42	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XIII	3	42	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XIV	3	42	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XIX	3	54	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XV	3	42	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XVI	3	48	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XVII	3	48	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XVIII	3	54	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XX	3	54	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXI	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXII	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXIII	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXIV	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXIX	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXV	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXVI	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXVII	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXVIII	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXX	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXXI	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXXII	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXXIII	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXXIV	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXXV	3	60	 has been mesmerized by the words of the Undead King.
+spell	Dead Mesmerization XXXVI	3	60	 has been mesmerized by the words of the Undead King.
+spell	Deadening Wave	4	54	 gazes happily into space.
+spell	Death's Silence	3	30	 stops moaning.
+spell	Deathclutch Manacles	3	36	 is restrained by slithering manacles.
+spell	Deceive	3	54	 stands around looking utterly confused.
+spell	Deceiving Flash	2	36	 is confused by a sudden flash of colored light.
+spell	Deceiving Stare	3	54	 feels very sleepy.
+spell	Delude	3	54	 stands around looking utterly confused.
+spell	Deluding Flash	2	36	 is confused by a sudden flash of colored light.
+spell	Deviser's Warding Effect	0	12	 is baffled by blinding light.
+spell	Deviser's Warding Effect II	0	12	 is baffled by blinding light.
+spell	Deviser's Warding Effect III	0	12	 is baffled by blinding light.
+spell	Dirge of the Sleepwalker	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker I	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker II	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker III	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker IV	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker IX	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker V	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker VI	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker VII	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker VIII	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker X	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XI	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XII	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XIII	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XIV	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XIX	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XV	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XVI	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XVII	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XVIII	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XX	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XXI	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XXII	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XXIII	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XXIV	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XXIX	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XXV	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XXVI	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XXVII	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XXVIII	1	72	 falls asleep.
+spell	Dirge of the Sleepwalker XXX	1	72	 falls asleep.
+spell	Dismay	3	18	 unleashes a bloodcurdling shriek.
+spell	Dominate	5	60	 is charmed.
+spell	Dread	3	18	 unleashes a bloodcurdling shriek.
+spell	Dreadful Shriek	3	18	 unleashes a bloodcurdling shriek.
+spell	Dreams of Ayonae	3	18	's head nods.
+spell	Dreams of Terris	3	18	's head nods, as they begin to twitch.
+spell	Dreams of Thule	3	18	's head nods, and they begin to twitch.
+spell	Echo of Confusion	0	12	 is confused by an echoing noise.
+spell	Echo of Deceit	0	12	 is confused by a noise.
+spell	Echo of Deception	0	12	 is confused by a deceptive noise.
+spell	Echo of Disorientation	0	12	 is confused by a noise.
+spell	Echo of Distraction	0	12	 is confused by a deceptive noise.
+spell	Echo of Diversion	0	12	 is confused by a noise.
+spell	Echo of Duplicity	0	12	 is confused by a noise.
+spell	Echo of Flinching	0	12	 is confused by a noise.
+spell	Echo of Misdirection	0	12	 is confused by a nearby sound.
+spell	Echo of Misdirection XII	0	12	 is confused by a noise.
+spell	Echo of Obfuscation	0	12	 is confused by an obfuscated noise.
+spell	Echo of Prevarication	0	12	 is confused by a noise.
+spell	Echoing Madness	3	30	 descends into an echoing madness.
+spell	Elemental Silence	3	30	 is bound in strands of the elements.
+spell	Ensorcelling Wave	4	54	 gazes happily into space.
+spell	Enthrall	3	48	 has been enthralled.
+spell	Enticer's Warding Effect	0	12	 is baffled by blinding light.
+spell	Enticer's Warding Effect II	0	12	 is baffled by blinding light.
+spell	Enticer's Warding Effect III	0	12	 is baffled by blinding light.
+spell	Entrance	3	72	 has been entranced.
+spell	Entrancing Stare	3	54	 feels very sleepy.
+spell	Euphoria	3	54	 gazes happily into space.
+spell	Fascination	3	36	 has been fascinated.
+spell	Felicity	3	54	 gazes happily into space.
+spell	Flummox	3	54	 stands around looking utterly confused.
+spell	Flummoxing Flash	2	36	 is confused by a sudden flash of colored light.
+spell	Foreboding	3	18	 unleashes a bloodcurdling shriek.
+spell	Freeze	0	120	 has been encased in ice.
+spell	Friendly Stasis I	0	18	 is placed in stasis.
+spell	Gaze	3	30	's eyes gleam.
+spell	Glamour of Kintaz	3	54	 has been mesmerized by the Glamour of Kintaz.
+spell	Grim Submission	3	48	 has been enthralled.
+spell	Grim Submission I	3	24	 has been enthralled.
+spell	Grim Submission II	3	36	 has been enthralled.
+spell	Grim Submission III	3	48	 has been enthralled.
+spell	Hair-Raising Shriek	3	18	 unleashes a bloodcurdling shriek.
+spell	Helot Manacles	3	36	 is restrained by slithering manacles.
+spell	Horrifying Shriek	3	18	 unleashes a bloodcurdling shriek.
+spell	Hypnotic Stare	3	54	 is caught in the gaze of a hypnotic stare.
+spell	Hypnotic Stare X	3	54	 feels very sleepy.
+spell	Inconspicuous Totem	0	60	
+spell	Inconspicuous Totem I	0	30	
+spell	Inconspicuous Totem II	0	60	
+spell	Kelin's Lucid Lullaby	3	18	's head nods.
+spell	Lullaby of Jembel	3	18	 is lulled to sleep.
+spell	Lullaby of Morell	3	18	 blinks and falls to the ground.
+spell	Lullaby of Nightfall	3	18	 is lulled to sleep.
+spell	Lullaby of Silisia	3	18	 is lulled to sleep.
+spell	Lullaby of Zburator	3	18	 is lulled to sleep.
+spell	Lullaby of the Forgotten	3	18	 is lulled to sleep.
+spell	Lullaby of the Forlorn	3	18	 is lulled to sleep.
+spell	Lullaby of the Forsaken	3	18	 is lulled to sleep.
+spell	Lullaby of the Lost	3	18	 is being lulled to sleep.
+spell	Lullaby of the Sundered	3	18	 is lulled to sleep.
+spell	Lunatic Shriek	3	18	 unleashes a bloodcurdling shriek.
+spell	Luvwen's Lullaby	3	18	 falls unconscious.
+spell	Mastermind's Warding Effect	0	12	 is baffled by blinding light.
+spell	Mastermind's Warding Effect II	0	12	 is baffled by blinding light.
+spell	Mastermind's Warding Effect III	0	12	 is baffled by blinding light.
+spell	Mesmeric Stare	3	54	 feels very sleepy.
+spell	Mesmerization	3	24	 has been mesmerized.
+spell	Mesmerize	3	24	 has been mesmerized.
+spell	Mesmerize XX	3	54	 stands around looking utterly confused.
+spell	Mesmerizing Stare	3	54	 feels very sleepy.
+spell	Mesmerizing Wave XV	4	54	 gazes happily into space.
+spell	Mislead	3	54	 stands around looking utterly confused.
+spell	Misleading Flash	2	36	 is confused by a sudden flash of colored light.
+spell	Mystify	3	54	 stands around looking utterly befuddled.
+spell	Mystifying Flash	2	36	 is perplexed by a sudden flash of colored light.
+spell	Neutralizing Glance	1	30	 is confused by a sudden flash of colored light.
+spell	Neutralizing Wave	4	54	 gazes happily into space.
+spell	Nightmarish Shriek	3	18	 unleashes a bloodcurdling shriek.
+spell	Noctambulate	2	180	 is locked in stasis.
+spell	Noctambulate I	2	60	 is locked in stasis.
+spell	Noctambulate II	2	120	 is locked in stasis.
+spell	Noctambulate III	2	180	 is locked in stasis.
+spell	Noctambulate IV	2	180	 is locked in stasis.
+spell	Noctambulate IX	2	180	 is locked in stasis.
+spell	Noctambulate V	2	180	 is locked in stasis.
+spell	Noctambulate VI	2	180	 is locked in stasis.
+spell	Noctambulate VII	2	180	 is locked in stasis.
+spell	Noctambulate VIII	2	180	 is locked in stasis.
+spell	Noctambulate X	2	180	 is locked in stasis.
+spell	Noctambulate XI	2	180	 is locked in stasis.
+spell	Noctambulate XII	2	180	 is locked in stasis.
+spell	Noctambulate XIII	2	180	 is locked in stasis.
+spell	Noctambulate XIV	2	180	 is locked in stasis.
+spell	Noctambulate XIX	1	180	 is locked in stasis.
+spell	Noctambulate XV	2	180	 is locked in stasis.
+spell	Noctambulate XVI	1	180	 is locked in stasis.
+spell	Noctambulate XVII	1	180	 is locked in stasis.
+spell	Noctambulate XVIII	1	180	 is locked in stasis.
+spell	Noctambulate XX	1	180	 is locked in stasis.
+spell	Noctambulate XXI	1	180	 is locked in stasis.
+spell	Noctambulate XXII	1	180	 is locked in stasis.
+spell	Noctambulate XXIII	1	180	 is locked in stasis.
+spell	Noctambulate XXIV	1	180	 is locked in stasis.
+spell	Noctambulate XXIX	1	180	 is locked in stasis.
+spell	Noctambulate XXV	1	180	 is locked in stasis.
+spell	Noctambulate XXVI	1	180	 is locked in stasis.
+spell	Noctambulate XXVII	1	180	 is locked in stasis.
+spell	Noctambulate XXVIII	1	180	 is locked in stasis.
+spell	Noctambulate XXX	1	180	 is locked in stasis.
+spell	Noctambulate XXXI	1	180	 is locked in stasis.
+spell	Noctambulate XXXII	1	180	 is locked in stasis.
+spell	Noctambulate XXXIII	1	180	 is locked in stasis.
+spell	Noctambulate XXXIV	1	180	 is locked in stasis.
+spell	Noctambulate XXXIX	1	180	 is locked in stasis.
+spell	Noctambulate XXXV	1	180	 is locked in stasis.
+spell	Noctambulate XXXVI	1	180	 is locked in stasis.
+spell	Noctambulate XXXVII	1	180	 is locked in stasis.
+spell	Noctambulate XXXVIII	1	180	 is locked in stasis.
+spell	Peaceful Wave	4	54	 gazes happily into space.
+spell	Penumbra Manacles	3	36	 is restrained by slithering manacles.
+spell	Perilous Bafflement	2	12	 gazes happily into space.
+spell	Perilous Bewilderment	2	12	 gazes happily into space.
+spell	Perilous Confounding	2	12	 gazes happily into space.
+spell	Perilous Disorientation	2	12	 gazes happily into space.
+spell	Perilous Disorientation VII	2	12	 gazes happily into space.
+spell	Perilous Neutralization	2	12	 gazes happily into space.
+spell	Perilous Perplexing	2	12	 gazes happily into space.
+spell	Perplexing Flash	2	36	 is perplexed by a sudden flash of colored light.
+spell	Perplexing Glance	1	30	 is confused by a sudden flash of colored light.
+spell	Perplexing Wave	4	54	 gazes happily into space.
+spell	Petrified Glance	0	60	 is petrified.
+spell	Putrefaction	3	30	's veins explode.
+spell	Queen Eletyl's Screech	3	18	 falls unconscious.
+spell	Quelling Wave	4	54	 gazes happily into space.
+spell	Rapture	3	42	 swoons in raptured bliss.
+spell	Reminiscence Manacles	3	36	 is restrained by slithering manacles.
+spell	Riftbone Manacles	3	36	 is restrained by rimebone shackles.
+spell	Riftbone Manacles XIV	3	36	 is restrained by slithering manacles.
+spell	Rimebone Shackles	3	36	 is restrained by rimebone shackles.
+spell	Screaming Terror	3	18	 begins to scream.
+spell	Screaming Terror XIII	3	18	 unleashes a bloodcurdling shriek.
+spell	Sedative Stare	3	54	 feels very sleepy.
+spell	Self Stasis I	0	18	 is placed in stasis.
+spell	Serene Wave	4	54	 gazes happily into space.
+spell	Serenity of Oceangreen	3	18	 falls unconscious.
+spell	Shadeslither Manacles	3	36	 is restrained by slithering manacles.
+spell	Shadowbone Manacles	3	36	 is restrained by slithering manacles.
+spell	Sionachie's Dreams	3	18	's eyes glaze over.
+spell	Skinwalker's Mindreave	3	54	 gazes blankly into space.
+spell	Slackening Glance	1	30	 is confused by a sudden flash of colored light.
+spell	Slackening Wave	4	54	 gazes happily into space.
+spell	Sleep	3	54	 falls asleep.
+spell	Sleep I	3	30	's head nods.
+spell	Sleep II	3	30	's head nods.
+spell	Sleep III	3	30	's head nods.
+spell	Sleep IV	3	30	's head nods.
+spell	Sleep V	3	30	's head nods.
+spell	Sleeping Spore	5	12	 is put to sleep by a lazy cloud of spores.
+spell	Slumber of Jembel	3	18	 falls unconscious.
+spell	Slumber of Keftlik	3	18	 falls unconscious.
+spell	Slumber of Kolain	3	18	 falls unconscious.
+spell	Slumber of Motlak	3	18	 falls unconscious.
+spell	Slumber of Silisia	3	18	 falls unconscious.
+spell	Slumber of Sionachie	3	18	 falls unconscious.
+spell	Slumber of Suja	3	18	 falls unconscious.
+spell	Slumber of Zburator	3	18	 falls unconscious.
+spell	Slumber of the Diabo	3	18	 falls unconscious.
+spell	Slumber of the Mindshear	3	18	 falls unconscious.
+spell	Song of Twilight	3	18	 stumbles toward you.
+spell	Soporific Stare	3	54	 feels very sleepy.
+spell	Soulbound Manacles	3	36	 is restrained by soulbound manacles.
+spell	Spine-Chilling Shriek	3	18	 unleashes a bloodcurdling shriek.
+spell	Spore Snooze	5	48	 is put to sleep by a lazy cloud of spores.
+spell	Stupefying Wave	4	54	 gazes happily into space.
+spell	Transfixer's Warding Effect	0	12	 is baffled by blinding light.
+spell	Transfixer's Warding Effect II	0	12	 is baffled by blinding light.
+spell	Transfixer's Warding Effect III	0	12	 is baffled by blinding light.
+spell	Transfixing Stare	3	54	 feels very sleepy.
+spell	Vexing Glance	1	30	 is confused by a sudden flash of colored light.
+spell	Voidwhisper Manacles	3	36	 is restrained by rimebone shackles.
+spell	Vulka's Lullaby	3	18	 falls unconscious.
+spell	Wake of Felicity	4	54	 gazes happily into space.
+spell	Wake of Subdual	4	54	 gazes happily into space.
+spell	Wave of Dreams	3	30	 is relaxed by the music.
+spell	Wave of Nocturn	3	30	 is relaxed by the music.
+spell	Wave of Quietude	3	30	 is relaxed by the music.
+spell	Wave of Sleep	3	30	 is relaxed by the music.
+spell	Wave of Slumber	3	30	 is relaxed by the music.
+spell	Wave of Slumber X	3	30	 is relaxed by the music.
+spell	Wave of Somnolence	3	30	 is relaxed by the music.
+spell	Wave of Stupor	3	30	 is relaxed by the music.
+spell	Wave of Torpor	3	30	 is relaxed by the music.
+spell	Wave of the Conductor	3	30	 is relaxed by the music.
+message	 becomes petrified.	18
+message	 blinks and falls to the ground.	18
+message	 blushes at Esmeralda's use of potent, colorful language.	12
+message	 descends into an echoing madness.	30
+message	 drifts into a fitful sleep.	24
+message	 falls asleep.	72
+message	 falls unconscious.	18
+message	 feels as if he is rotting from the inside out.	30
+message	 feels very sleepy.	54
+message	 freezes in place.	12
+message	 freezes.	18
+message	 gazes blankly into space.	54
+message	 gazes confused into space.	12
+message	 gazes happily into space.	54
+message	 has become allured by evil.	36
+message	 has become enthralled by a melodic hymn.	12
+message	 has been dazzled by Dreamweaver's magic.	12
+message	 has been dazzled by tidal spray.	12
+message	 has been encased in ice.	120
+message	 has been enthralled by a harmonic anthem.	12
+message	 has been enthralled.	60
+message	 has been entranced.	72
+message	 has been fascinated.	36
+message	 has been grasped by the giant and cannot move.	12
+message	 has been mesmerized by the Glamour of Kintaz.	54
+message	 has been mesmerized by the beating of tribal grimling drums.	18
+message	 has been mesmerized by the words of the Undead King.	60
+message	 has been mesmerized.	96
+message	 has been placed on "time out" to reflect on their actions.	360
+message	 has been startled by a shrieking Burynai.	12
+message	 has fallen over laughing.	60
+message	 has turned to stone.	48
+message	 is awed by the words or ritual and power.	12
+message	 is baffled by a sudden flash of colored light.	36
+message	 is baffled by blinding light.	12
+message	 is being lulled to sleep.	18
+message	 is bewildered by blinding light.	12
+message	 is blinded by pure light!	18
+message	 is bound in strands of the elements.	30
+message	 is calmed by a song.	18
+message	 is captivated by a glowing beam of energy.	18
+message	 is caught in Gangii's mindspore.	30
+message	 is caught in a web of ice.	18
+message	 is caught in the gaze of a hypnotic stare.	54
+message	 is completely baffled.	36
+message	 is completely confounded.	36
+message	 is completely confused.	36
+message	 is confused by a deceptive noise.	12
+message	 is confused by a nearby sound.	12
+message	 is confused by a noise.	12
+message	 is confused by a sudden flash of colored light.	36
+message	 is confused by an echoing noise.	12
+message	 is confused by an obfuscated noise.	12
+message	 is confused by the gremlin's antics.	30
+message	 is covered in thick stone.	12
+message	 is dazzled by blinding light.	12
+message	 is disjoined.	12
+message	 is enthralled by the hypnotic stare.	18
+message	 is enthralled by the sinuous movements.	30
+message	 is enthralled by the soporific stare.	18
+message	 is entranced by a strange song.	30
+message	 is fascinated.	18
+message	 is forced to remain calm.	12
+message	 is frozen by fear.	12
+message	 is hit with the flat of the blade.	18
+message	 is incapacitated by a massive magic blast.	42
+message	 is locked in stasis.	180
+message	 is lulled to sleep.	18
+message	 is mesmerized by a cloud of spores.	18
+message	 is mesmerized by the vampire.	12
+message	 is mystified.	54
+message	 is perplexed by a sudden flash of colored light.	36
+message	 is placed in stasis.	18
+message	 is put to sleep by a lazy cloud of spores.	48
+message	 is relaxed by the music.	30
+message	 is restrained by rimebone shackles.	36
+message	 is restrained by slithering manacles.	36
+message	 is restrained by soulbound manacles.	36
+message	 is shocked by an arcing bolt.	30
+message	 is stunned by a great autumnal curse.	12
+message	 is stunned by an autumnal curse.	12
+message	 is stupefied as their body and mind are jolted.	30
+message	 is unable to stand.	60
+message	 looks unsure.	18
+message	 loses strength in their arms.	18
+message	 loses the will to fight.	30
+message	 nods off.	18
+message	 stands around looking utterly baffled.	54
+message	 stands around looking utterly befuddled.	54
+message	 stands around looking utterly confused.	54
+message	 stares at the ground quietly.	36
+message	 stares idly at the wall.	60
+message	 stares off into nothingness.	36
+message	 stares off into the distance.	54
+message	 stops moaning.	30
+message	 stops moving.	30
+message	 stumbles around blindly.	12
+message	 stumbles toward you.	18
+message	 suddenly goes still.	600
+message	 swoons in raptured bliss.	42
+message	 unleashes a bloodcurdling shriek.	18
+message	's body evaporates.	90
+message	's body is coated in ice.	60
+message	's body is encased in stone.	60
+message	's bones freeze.	30
+message	's head nods as they begins to twitch.	18
+message	's head nods, and they begin to twitch.	18
+message	's head nods, as they begin to twitch.	18
+message	's head nods.	54
+message	's jaw falls as they begin to drool.	54
+message	's mind begins to crumble.	198
+message	's mind is taken over.	18
+message	's soul is ripped from their body.	24

@@ -207,7 +207,7 @@
           <li>Loot: rolls and who won them, items looted or handed out, <code>/random</code> results, and the chest and
             boss kill announcements</li>
           <li>The game's own messages about abilities (“Bob activates Shield Topple.”), interrupted spells, being knocked
-            unconscious and taunts</li>
+            unconscious, taunts and mezzed mobs being woken (“A gnoll has been awakened by Bob.”)</li>
           <li>What mobs say, shout and emote, when your log shows the speaker as a mob (fighting the raid,
             for one) and never as a player. A raider charmed by a mob could pass for one if your log never shows them as a
             player</li>
