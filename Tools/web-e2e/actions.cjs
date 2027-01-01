@@ -573,7 +573,7 @@ async function checkSample(context, base, folder) {
     } };
   });
   // As text: the static server sends no charset, and the scripts' dashes and arrows are UTF-8.
-  for (const file of ['actions.js', 'abilities.js', 'buffs.js']) {
+  for (const file of ['actions.js', 'classes.js', 'abilities.js', 'buffs.js']) {
     await page.addScriptTag({ content: await (await fetch(new URL(file, base))).text() });
   }
   await page.evaluate(() => {
@@ -736,7 +736,7 @@ async function checkCompareSample(context, base, folder) {
       return family in classes ? { name, description: '', duration: null, beneficial: true, classes: classes[family] } : null;
     } };
   });
-  for (const file of ['actions.js', 'abilities.js']) await page.addScriptTag({ content: await (await fetch(new URL(file, base))).text() });
+  for (const file of ['actions.js', 'classes.js', 'abilities.js']) await page.addScriptTag({ content: await (await fetch(new URL(file, base))).text() });
   await page.evaluate(() => window.ForgeViews.abilities.show((...a) => window.ForgeViews.segments.breakdown().call(...a)));
   const ab = page.locator('[data-view="abilities"]');
   const done = () => page.waitForFunction(() => document.querySelector('[data-view="abilities"] .ac-cmp-same')?.dataset.state === 'done', null,
