@@ -23,7 +23,7 @@ public static partial class SessionFinder
     private sealed record Trace(LogSession Session, HashSet<string> Names, bool Relog);
     private static readonly TimeSpan RejoinGap = TimeSpan.FromMinutes(10);
     // How long after logging back in a raid join still reads as being invited back: the raid may finish a fight first.
-    private static readonly TimeSpan Reinvite = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan Reinvite = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan IdleGap = TimeSpan.FromMinutes(45);
     internal static readonly TimeSpan LongBreak = TimeSpan.FromHours(2);
     private static readonly TimeSpan LootTail = TimeSpan.FromMinutes(5);
@@ -47,9 +47,25 @@ public static partial class SessionFinder
     public static IReadOnlyList<LogSession> Find(LogSource source, CancellationToken token = default) =>
         Relogs(Scan(source, token)).Select(t => t.Session).OrderByDescending(s => s.Start).ToArray();
 
+    // The earliest and latest stamps of the files scanned.
+    private sealed class Bounds
+    {
+        private DateTime? first, last;
+
+        public FileSpan? Span => first is { } from && last is { } to ? new(from, to) : null;
+
+        public void See(DateTime time)
+        {
+            if (first is null || time < first) first = time;
+            if (last is null || time > last) last = time;
+        }
+    }
+
     // Keep only the current interval and completed suggestions, never the whole multi-day event stream.
     // logins: collects when the log shows logging in, for a relog whose login and rejoin are in different files.
-    private static List<Trace> Scan(LogSource source, CancellationToken token, List<DateTime>? logins = null)
+    // bounds: collects the earliest and latest stamps, as LogReader.Span reads them.
+    private static List<Trace> Scan(LogSource source, CancellationToken token, List<DateTime>? logins = null,
+        Bounds? bounds = null)
     {
         List<Trace> sessions = [];
         DateTime? start = null, invite = null, acceptedInvite = null, context = null, login = null;
@@ -101,6 +117,7 @@ public static partial class SessionFinder
 
         LogReader.Scan(source, token, (time, line, action) =>
         {
+            bounds?.See(time);
             var text = action.TrimEnd();
             if (text is Welcome)
             {
@@ -254,11 +271,26 @@ public static partial class SessionFinder
     // (no join or leave on either side) or a leave and rejoin; a file's own join or leave boundaries are kept. As in one
     // file, a rejoin soon after a leave takes in the combat seen while out of the raid, and a login in one file makes a
     // join in the next a relog. Relogs are joined last, as for one file.
-    public static IReadOnlyList<LogSession> Find(IReadOnlyCollection<LogSource> parts, CancellationToken token = default)
+    public static IReadOnlyList<LogSession> Find(IReadOnlyCollection<LogSource> parts, CancellationToken token = default) =>
+        Find(parts, out _, token);
+
+    // span: the earliest and latest stamps in all the files together (null when they have none), for telling whether a
+    // raid starts or stops where the files do (LogCut).
+    public static IReadOnlyList<LogSession> Find(IReadOnlyCollection<LogSource> parts, out FileSpan? span,
+        CancellationToken token = default)
     {
-        if (parts.Count == 1) return Find(parts.First(), token);
+        var bounds = new Bounds();
+        var sessions = parts.Count == 1
+            ? Relogs(Scan(parts.First(), token, bounds: bounds)).Select(t => t.Session).OrderByDescending(s => s.Start).ToArray()
+            : Joined(parts, bounds, token);
+        span = bounds.Span;
+        return sessions;
+    }
+
+    private static LogSession[] Joined(IReadOnlyCollection<LogSource> parts, Bounds bounds, CancellationToken token)
+    {
         List<DateTime> logins = [];
-        var found = parts.SelectMany((part, index) => Scan(part, token, logins).Select(trace => (Trace: trace, Part: index)))
+        var found = parts.SelectMany((part, index) => Scan(part, token, logins, bounds).Select(trace => (Trace: trace, Part: index)))
             .OrderBy(s => s.Trace.Session.Start).ThenByDescending(s => s.Trace.Session.End).ToArray();
         List<Trace> merged = [];
         HashSet<int> ending = [];

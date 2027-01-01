@@ -1654,3 +1654,7 @@ button.ac-same.add { border-color: rgba(232, 184, 90, 0.55); color: var(--gold-2
 @media (max-width: 700px) {
   .meter-table th.overheal, .meter-table td.overheal { display: none; }
 }
+
+/* partial: a raider's log in several files (send.js): where the log stops or starts inside the raid page's raid */
+#send-raid-cut { margin: 0 0 12px; }
+#send-others-list .cut { display: block; color: var(--gold-2); font-size: 0.9rem; margin-top: 2px; }
