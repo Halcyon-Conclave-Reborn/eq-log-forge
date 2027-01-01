@@ -13,11 +13,12 @@
 // both settings from its address, and a raid page built before owners were named (checkOldPets) must show every pet
 // apart and every death, with no switches.
 // Zone names: a neighborhood's address ("Sunrise Village, 12 Lantern Way, Palatial Guild Hall") shows as its building
-// ("Guild Hall" for any guild hall) in the fight picker, Encounters and the Logs tab's zone lines, in full on hover.
+// ("Guild Hall" for any guild hall) in the fight list, Encounters and the Logs tab's zone lines, in full on hover.
 // A raider's own case (checkPetsPrivate) is Tools/local-data/pets.json beside CONFIG, skipped without it: { name, files,
 // reference, start, end, expect: { owners: { <pet>: <owner> }, hits: { <pet>: <a mob it hit> }, zone: <a zone's full
 // name> } }, merged on the merge page. Each pet must be its owner's, in the owner's row and breakdown (by target,
-// "with <pet>" on the mob), and the zone must show shortened, in full on hover; then every check above.
+// "with <pet>" on the mob), and the zone must show shortened, in full on hover, also on the fight bar with a fight there
+// picked; then every check above.
 // Screenshots: pets-summary.png, pets-apart.png, pets-meter.png, pets-deaths.png, pets-old.png (a raid page built before
 // owners were named), and the private case's pets-1280.png and pets-1920.png.
 const fs = require('fs');
@@ -513,6 +514,21 @@ async function zoneProblems(page, full) {
     if (want.short === full) problems.push(`"${full}" isn't shortened`);
     const line = seen.lines.find((x) => x.title === `You have entered ${full}.`);
     if (!line) problems.push(`the Logs tab's zones have no "${want.line}" with "${full}" on hover`);
+    // The fight bar names a fight there by the short name, in full on hover; then back to the whole raid.
+    const number = await page.evaluate((z) => window.ForgeViews.segments.data()?.fights.find((f) => !f.raid && f.zone === z)?.number ?? null, full);
+    if (number === null) problems.push(`no fight in "${full}" to pick on the fight bar`);
+    else {
+      await page.locator(`.seg .nav-strip [data-fight="${number}"]`).first().click();
+      r.bar = await page.evaluate(() => {
+        const sub = document.querySelector('.seg .nav-sub');
+        return { text: sub?.textContent ?? '', title: sub?.title || null };
+      });
+      if (r.bar.text.includes(full) || !r.bar.text.split(' · ').includes(want.short)) {
+        problems.push(`the fight bar shows fight ${number} as "${r.bar.text}", not in "${want.short}"`);
+      }
+      if (r.bar.title !== full) problems.push(`the fight bar's "${want.short}" has the hover title ${JSON.stringify(r.bar.title)}, not "${full}"`);
+      await page.locator('.seg .nav-whole').click();
+    }
     // Nowhere on the Summary or the Logs tab in full.
     for (const view of ['summary', 'logs']) {
       await showView(page, view);

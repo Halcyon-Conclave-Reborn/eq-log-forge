@@ -38,17 +38,18 @@ public sealed class RaidSegmentsTests
         Line(50, "Borin", "Borin has taken 30 damage by Bonechill."),
         Line(55, "Borin", "Cael died."),
         Line(60, "Borin", "Borin healed Aria for 200 hit points by Remedy.", "Aria"),
-        // A wipe on Lilth (three of its four players died), then the kill, with an add.
-        .. Fight("Aria", "Lilth", 300, 400),
-        Line(398, "Aria", "Corvin was slain by Lilth!"),
-        Line(399, "Aria", "Dorn was slain by Lilth!"),
-        Line(400, "Aria", "Borin was slain by Lilth!"),
-        .. Fight("Borin", "Lilth", 600, 700),
+        // A wipe on Lord Nagafen, a raid known by its boss in an open zone (three of its four players died), then the kill,
+        // with an add.
+        .. Fight("Aria", "Lord Nagafen", 300, 400),
+        Line(398, "Aria", "Corvin was slain by Lord Nagafen!"),
+        Line(399, "Aria", "Dorn was slain by Lord Nagafen!"),
+        Line(400, "Aria", "Borin was slain by Lord Nagafen!"),
+        .. Fight("Borin", "Lord Nagafen", 600, 700),
         Line(650, "Borin", "A shadow hits Borin for 20 points of damage."),
         Line(660, "Borin", "Borin slashes a shadow for 25 points of damage."),
-        Line(700, "Borin", "Lilth was slain by Borin!"),
+        Line(700, "Borin", "Lord Nagafen was slain by Borin!"),
         // Buffing afterwards: a fight with no damage.
-        Line(1500, "Borin", "Borin healed Aria for 300 hit points by Remedy.")]);
+        Line(1500, "Borin", "Borin healed Aria for 300 hit points by Remedy.")], "Nagafen's Lair");
 
     [TestMethod]
     public void EachFightsMobsAddUpToItsFightDetailAndAllFightsToTheWholeRaids()
@@ -65,23 +66,24 @@ public sealed class RaidSegmentsTests
     }
 
     [TestMethod]
-    public void BossPullsOutsideARaidAreAttemptsAWipeEndsAndTheRestIsTrashSplitIntoTheMobsFought()
+    public void ARaidsBossOutsideAnInstanceIsInAttemptsAWipeEndsAndTheRestIsTrashSplitIntoTheMobsFought()
     {
         var segments = RaidSegments.Build(Night());
-        var lilth = segments.Encounters.Single();
-        Assert.AreEqual(("Lilth", false), (lilth.Name, lilth.Instance));
-        Assert.AreEqual(("wipe", "Lilth · wipe 16:06", (string[]?)null), (lilth.Attempts[0].Outcome, lilth.Attempts[0].Label, lilth.Attempts[0].Killed));
-        CollectionAssert.AreEqual(new[] { 2 }, lilth.Attempts[0].Fights);
-        CollectionAssert.AreEqual(new[] { 3 }, lilth.Attempts[1].Fights);
-        Assert.AreEqual(("killed", "Lilth killed"), (lilth.Attempts[1].Outcome, lilth.Attempts[1].Label));
-        CollectionAssert.AreEqual(new[] { "Lilth" }, lilth.Attempts[1].Killed);
+        var nagafen = segments.Encounters.Single();
+        Assert.AreEqual(("Lord Nagafen", false, "Lord Nagafen"), (nagafen.Name, nagafen.Instance, nagafen.Raid));
+        Assert.AreEqual(("wipe", "Lord Nagafen · wipe 16:06", (string[]?)null),
+            (nagafen.Attempts[0].Outcome, nagafen.Attempts[0].Label, nagafen.Attempts[0].Killed));
+        CollectionAssert.AreEqual(new[] { 2 }, nagafen.Attempts[0].Fights);
+        CollectionAssert.AreEqual(new[] { 3 }, nagafen.Attempts[1].Fights);
+        Assert.AreEqual(("killed", "Lord Nagafen killed"), (nagafen.Attempts[1].Outcome, nagafen.Attempts[1].Label));
+        CollectionAssert.AreEqual(new[] { "Lord Nagafen" }, nagafen.Attempts[1].Killed);
         var (trash, wipe, kill, buffing) = (segments.Fights[0], segments.Fights[1], segments.Fights[2], segments.Fights[3]);
         Assert.AreEqual((0, 1, true, 4, 3), (wipe.Encounter, wipe.Attempt, wipe.Wipe, wipe.Players, wipe.Died));
         Assert.IsNull(wipe.Bosses);
         Assert.AreEqual((0, 2, (bool?)null), (kill.Encounter, kill.Attempt, kill.Wipe));
-        CollectionAssert.AreEqual(new[] { "Lilth" }, kill.Bosses);
+        CollectionAssert.AreEqual(new[] { "Lord Nagafen" }, kill.Bosses);
         Assert.AreEqual((-1, 0, (string?)null), (trash.Encounter, trash.Attempt, trash.Raid));
-        CollectionAssert.AreEqual(new[] { "Lilth", "a shadow" }, kill.Mobs.Select(m => m.Name).ToArray());
+        CollectionAssert.AreEqual(new[] { "Lord Nagafen", "a shadow" }, kill.Mobs.Select(m => m.Name).ToArray());
 
         // The pet's hits are the pup's, the skeleton the pet fought is a mob and the pet isn't, and the tick with no
         // caster is left over. The pup keeps its mid-sentence name.
@@ -103,9 +105,9 @@ public sealed class RaidSegmentsTests
         string Death(long[] d) => $"{d[0]} {segments.Actors[d[1]]} by {(d[2] < 0 ? "-" : segments.Actors[d[2]])} mob {d[3]}" +
             $"{(d[4] == 1 ? " raid" : "")}{(d[5] == 1 ? " pet" : "")}";
         CollectionAssert.AreEqual(new[] { "41 Fennix by a decaying skeleton mob 1 raid pet", "50 Cael by - mob -1" }, trash.Deaths.Select(Death).ToArray());
-        CollectionAssert.AreEqual(new[] { "100 Lilth by Borin mob 0" }, kill.Deaths.Select(Death).ToArray());
-        CollectionAssert.AreEqual(new[] { "98 Corvin by Lilth mob 0 raid", "99 Dorn by Lilth mob 0 raid", "100 Borin by Lilth mob 0 raid" },
-            wipe.Deaths.Select(Death).ToArray());
+        CollectionAssert.AreEqual(new[] { "100 Lord Nagafen by Borin mob 0" }, kill.Deaths.Select(Death).ToArray());
+        CollectionAssert.AreEqual(new[] { "98 Corvin by Lord Nagafen mob 0 raid", "99 Dorn by Lord Nagafen mob 0 raid",
+            "100 Borin by Lord Nagafen mob 0 raid" }, wipe.Deaths.Select(Death).ToArray());
         CollectionAssert.AreEqual(DeathTimelines.Build(Night(), segments, new SpellBook([])).SelectMany(f => f.Deaths).Select(d => d.Ours).ToArray(),
             segments.Fights.SelectMany(f => f.Deaths).Select(d => d[4] == 1).ToArray());
         // Whose pets are whose, so a page can fold each into its owner.
@@ -119,26 +121,55 @@ public sealed class RaidSegmentsTests
         var view = Build([
             Line(0, "Aria", "Corvin joined the raid."), Line(0, "Aria", "Dorn joined the raid."), Line(0, "Aria", "Eldra joined the raid."),
             // Pulled and left standing, the raid wipes on trash, then kills it: one attempt.
-            .. Fight("Aria", "Vyskudra", 0, 200),
+            .. Fight("Aria", "Silverwing", 0, 200),
             .. Fight("Aria", "a gnoll", 300, 400),
             Line(398, "Aria", "Corvin was slain by a gnoll!"), Line(399, "Aria", "Dorn was slain by a gnoll!"),
             Line(400, "Aria", "Eldra was slain by a gnoll!"),
-            .. Fight("Aria", "Vyskudra", 600, 800), Line(800, "Aria", "Vyskudra was slain by Aria!"),
+            .. Fight("Aria", "Silverwing", 600, 800), Line(800, "Aria", "Silverwing was slain by Aria!"),
             // Pulled and left standing, then fought again in a wipe led on trash: that wipe ends its first attempt.
-            .. Fight("Aria", "Daeneryss", 1000, 1200),
-            .. Fight("Aria", "a gnoll", 1300, 1500), .. Fight("Borin", "Daeneryss", 1310, 1400),
+            .. Fight("Aria", "Xygoz", 1000, 1200),
+            .. Fight("Aria", "a gnoll", 1300, 1500), .. Fight("Borin", "Xygoz", 1310, 1400),
             Line(1498, "Aria", "Corvin was slain by a gnoll!"), Line(1499, "Aria", "Dorn was slain by a gnoll!"),
             Line(1500, "Aria", "Eldra was slain by a gnoll!"),
-            .. Fight("Aria", "Daeneryss", 1600, 1800), Line(1800, "Aria", "Daeneryss was slain by Aria!")]);
+            .. Fight("Aria", "Xygoz", 1600, 1800), Line(1800, "Aria", "Xygoz was slain by Aria!")], "Veeshan's Peak");
 
         var found = RaidEncounters.Find(view).ToDictionary(e => e.Name);
-        CollectionAssert.AreEqual(new[] { "1 ", "1 Killed" }, found["Vyskudra"].Pulls.Select(p => $"{p.Attempt} {p.Ended}").ToArray());
-        CollectionAssert.AreEqual(new[] { "1 ", "1 Wipe", "2 Killed" }, found["Daeneryss"].Pulls.Select(p => $"{p.Attempt} {p.Ended}").ToArray());
+        CollectionAssert.AreEqual(new[] { "1 ", "1 Killed" }, found["Silverwing"].Pulls.Select(p => $"{p.Attempt} {p.Ended}").ToArray());
+        CollectionAssert.AreEqual(new[] { "1 ", "1 Wipe", "2 Killed" }, found["Xygoz"].Pulls.Select(p => $"{p.Attempt} {p.Ended}").ToArray());
         var segments = RaidSegments.Build(view);
-        CollectionAssert.AreEqual(new[] { "Vyskudra: 1 3 killed Vyskudra killed", "Daeneryss: 4 5 wipe Daeneryss · wipe 16:25",
-            "Daeneryss: 6 killed Daeneryss killed" }, segments.Encounters.SelectMany(e => e.Attempts.Select(a =>
+        CollectionAssert.AreEqual(new[] { "Silverwing: 1 3 killed Silverwing killed", "Xygoz: 4 5 wipe Xygoz · wipe 16:25",
+            "Xygoz: 6 killed Xygoz killed" }, segments.Encounters.SelectMany(e => e.Attempts.Select(a =>
             $"{e.Name}: {string.Join(" ", a.Fights)} {a.Outcome} {a.Label}")).ToArray());
         Assert.AreEqual(-1, segments.Fights[1].Encounter);
+    }
+
+    [TestMethod]
+    public void ANamedMobOutsideTheGamesRaidsIsTrashWhileARaidsBossStaysOne()
+    {
+        // Fought for minutes and killed in an open zone: named trash, whose loot is trash's.
+        IEnumerable<UnionEvent> Named() =>
+            [.. Fight("Aria", "Princess Klaknak", 0, 300), Line(300, "Aria", "Princess Klaknak was slain by Aria!")];
+        var view = Build([
+            .. Named(),
+            .. Fight("Aria", "Lilth", 900, 1100), .. Fight("Borin", "Lilth", 905, 1095), Line(1100, "Borin", "Lilth was slain by Borin!")],
+            "Al'Kabor's Nightmare",
+            new Boundary("Aria", Start.AddSeconds(600), "You have entered House of Thule - Second Floor.", EventKind.Zone));
+
+        CollectionAssert.AreEqual(new[] { "Lilth Guardian of the House" }, RaidEncounters.Find(view).Select(e => $"{e.Name} {e.Raid}").ToArray());
+        Assert.AreEqual("Thu Dec 17 · Guardian of the House", RaidViews.Encounters(view).Title);
+        var segments = RaidSegments.Build(view);
+        Assert.AreEqual(("Guardian of the House", true), (segments.Encounters.Single().Name, segments.Encounters.Single().Instance));
+        var (trash, boss) = (segments.Fights[0], segments.Fights[1]);
+        Assert.AreEqual((-1, 0, (string[]?)null), (trash.Encounter, trash.Attempt, trash.Bosses));
+        CollectionAssert.AreEqual(new[] { "Princess Klaknak" }, trash.Kills);
+        Assert.AreEqual((0, 1), (boss.Encounter, boss.Attempt));
+        CollectionAssert.AreEqual(new[] { "Lilth" }, boss.Bosses);
+
+        // A night of named trash alone fought no boss, and is named after where it was.
+        var night = Build(Named(), "Al'Kabor's Nightmare");
+        Assert.AreEqual(0, RaidSegments.Build(night).Encounters.Length);
+        var encounters = RaidViews.Encounters(night);
+        Assert.AreEqual(("Thu Dec 17 · Al'Kabor's Nightmare", "", 0), (encounters.Title, encounters.Fought, encounters.Encounters.Length));
     }
 
     [TestMethod]

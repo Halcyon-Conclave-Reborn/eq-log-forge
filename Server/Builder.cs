@@ -10,8 +10,9 @@ public sealed record BuildSettings(string? Reference, DateTime? Start, DateTime?
 
 // The results of one rebuild, as files for the page. The view files hold exactly the JSON WebForge's Bridge returns for
 // the same merge, so raid.html draws them with the merge page's own timeline.js, fights.js, loot.js and encounters.js.
-// Title is the raid page name the bosses fought suggest and Fought what it lists (RaidEncounterView); the creator's own
-// title is never changed. Roster is who was on the raid (RaidRoster), so a raider starting a page for it is pointed here.
+// Title is the raid page name the raids fought suggest (else the zones) and Fought the raids it lists (RaidEncounterView);
+// the creator's own title is never changed. Roster is who was on the raid (RaidRoster), so a raider starting a page for it
+// is pointed here.
 public sealed record Manifest(string Reference, string Start, string End, bool ChosenWindow, int Aligned, bool Exportable,
     string? FileName, int[] Timelines, int Fights, string Title, string Fought, string[] Roster)
 {
@@ -35,6 +36,9 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // And every fight's cc-N.json, the Crowd Control tab's mez breaks and landings: not for raids built before it, nor when
     // they failed.
     public bool Cc { get; init; }
+    // And every fight's tanking-N.json, the Tanking tab's swings, aggro abilities, aggro pulls and early deaths: not for
+    // raids built before it, nor when the segments or it failed.
+    public bool Tanking { get; init; }
     // How far each merged log's clock is from the reference's, in seconds to add to its times (Alignment.Offset), by
     // character: what RaidTimeZone reads the raid's time zone from. Not stored in manifest.json.
     [JsonIgnore]
@@ -67,6 +71,8 @@ public static class Builder
     public static string Actions(int number) => $"actions-{number}.json";
     // A fight's mez breaks and mez landings (CrowdControl), numbered like fight-N.json.
     public static string Cc(int number) => $"cc-{number}.json";
+    // A fight's swings at the raid, aggro abilities, aggro pulls and early deaths (Forge.Tanking), numbered like fight-N.json.
+    public static string Tanking(int number) => $"tanking-{number}.json";
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -97,8 +103,8 @@ public static class Builder
 
         var result = RaidViews.Describe(view);
         Write(Describe, JsonSerializer.Serialize(result, ViewJson.Default.RaidResult));
-        var found = RaidEncounters.Find(view);
-        var encounters = RaidViews.Encounters(raid.Start, found);
+        var (found, zones) = RaidEncounters.Fought(view);
+        var encounters = RaidViews.Encounters(raid.Start, found, zones);
         Write(Encounters, JsonSerializer.Serialize(encounters, ViewJson.Default.RaidEncounterView));
         if (result.Exportable)
         {
@@ -228,6 +234,24 @@ public static class Builder
             foreach (var file in Directory.EnumerateFiles(output, "cc-*.json")) File.Delete(file);
             skipped?.Invoke("cc-N.json", e);
         }
+        var tanking = false;
+        if (segments is not null)
+        {
+            try
+            {
+                foreach (var fight in Forge.Tanking.Build(view, segments))
+                {
+                    token.ThrowIfCancellationRequested();
+                    Write(Tanking(fight.Number), JsonSerializer.Serialize(fight, TankingJson.Default.TankingFight));
+                }
+                tanking = true;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                foreach (var file in Directory.EnumerateFiles(output, "tanking-*.json")) File.Delete(file);
+                skipped?.Invoke("tanking-N.json", e);
+            }
+        }
         var shifts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var alignment in raid.Result.Alignments)
             if (alignment.Offset is int shift) shifts[alignment.Character] = shift;
@@ -236,7 +260,7 @@ public static class Builder
             encounters.Fought, RaidRoster.Of(raid))
         {
             Segments = segments is not null, Breakdown = breakdowns, Events = events, Deaths = deaths, Graphs = graphs,
-            Actions = actions, Cc = cc, Shifts = shifts
+            Actions = actions, Cc = cc, Tanking = tanking, Shifts = shifts
         };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;

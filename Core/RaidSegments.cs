@@ -5,12 +5,12 @@ namespace Forge;
 
 // The segment picker's data (WebForge/wwwroot/segments.js): the merged raid cut into its fights (Analysis.Periods, numbered
 // like FightViews.List) and every fight into the mobs fought in it. Inside a raid instance (a fight RaidEncounters places
-// in one of the game's raids, by its zone) everything fought belongs to that raid, in attempts that end at
-// a boss kill, a wipe or a reset (RaidEncounters.Instances); elsewhere a fight is a pull of a boss (RaidEncounters.Find, in
-// its attempts) or trash. Every damage event of a fight goes to exactly one mob, so the mobs are disjoint and the figures
-// of any selection are sums the browser does: on the merge page and on a shared raid page, which only has this JSON. A
-// fight's mob amounts add up to FightViews.Detail for the fight, and all fights to the whole raid's, since damage and
-// healing are combat and all combat falls inside a fight.
+// in one of the game's raids, by its zone) everything fought belongs to that raid, in attempts that end at a boss kill, a
+// wipe or a reset (RaidEncounters.Instances); elsewhere a fight is a pull of a raid's boss (RaidEncounters.Find: a raid
+// known by its boss, in its attempts) or trash, named mobs included. Every damage event of a fight goes to exactly one mob,
+// so the mobs are disjoint and the figures of any selection are sums the browser does: on the merge page and on a shared
+// raid page, which only has this JSON. A fight's mob amounts add up to FightViews.Detail for the fight, and all fights to
+// the whole raid's, since damage and healing are combat and all combat falls inside a fight.
 public static class RaidSegments
 {
     private const string Format = "yyyy-MM-dd HH:mm:ss";
@@ -37,7 +37,8 @@ public static class RaidSegments
             groups.Add((instance.Raid, true, instance.Raid, instance.Zone,
                 [.. instance.Attempts.Select(a => (a.Fights.ToArray(), a.Outcome, a.Reset))]));
         }
-        // A boss fought outside one: its pulls there, also when it was killed more than once.
+        // A raid's boss fought outside a raid instance (a raid known by its boss, or a pull outside its instance): its pulls
+        // there, also when it was killed more than once.
         foreach (var same in bosses.GroupBy(b => b.Name, Names))
         {
             var tries = same.SelectMany(boss => boss.Pulls.Where(p => numbers.TryGetValue(p.Start, out var i) &&
@@ -235,20 +236,22 @@ public static class RaidSegments
 
 // Times are 'yyyy-MM-dd HH:mm:ss' on the reference clock and Seconds include both ends, as in FightViews. Actors holds
 // every name the rows use; a row's actor and target are indexes into it. Seen arrays follow Logs, the reference first.
-// Encounters: the raid instances fought in, then the bosses fought outside one. Pets: [pet, owner] for every pet among
-// Actors whose owner is a player's name (Breakdowns.Owners), the owner among Actors too; always written, even empty, so a
-// page can tell a raid built before it (no pets field).
+// Encounters: the raid instances fought in, then the raids' bosses fought outside one. Pets: [pet, owner] for every pet
+// among Actors whose owner is a player's name (Breakdowns.Owners), the owner among Actors too; always written, even empty,
+// so a page can tell a raid built before it (no pets field).
 public sealed record SegmentView(string Reference, string[] Logs, string Start, string End, int Seconds, string[] Actors,
     SegmentEncounter[] Encounters, SegmentFight[] Fights, int[][] Pets);
-// Instance: a raid instance (Name is the raid's), whose fights are everything fought in it; else a boss (Name) and its pulls
-// outside one. Raid is the game's raid it was part of, Zone where most of it was fought.
+// Instance: a raid instance (Name is the raid's), whose fights are everything fought in it; else a raid's boss (Name) and
+// its pulls outside one. Raid is the game's raid it was part of (never null: a named mob outside the game's raids is
+// trash), Zone where most of it was fought.
 public sealed record SegmentEncounter(string Name, bool Instance, string? Raid, string? Zone, SegmentAttempt[] Attempts);
 // Fights: the numbers of its fights, in order. Outcome: "killed", "wipe", "reset" or "stopped" (RaidOutcome); Label: what
 // it was (bosses killed and fought, how it ended); Killed: the bosses that died in it.
 public sealed record SegmentAttempt(int[] Fights, string Outcome, string Label, string[]? Killed);
 // Encounter: the index of its encounter, -1 for trash; Attempt: which of the encounter's attempts (1 for the first), 0 for
 // trash. Players: how many players took part, Died: how many of them died; Wipe is true when the raid wiped
-// (RaidEncounters.WipeShare), Kills names the NPCs that died and Bosses the bosses among them (RaidEncounters.Read).
+// (RaidEncounters.WipeShare), Kills names the NPCs that died and Bosses the raids' bosses among them (RaidEncounters.Read;
+// a named mob outside the game's raids is none).
 // Healing rows: [healer, union, uncertain, lag, doubt, seen...], counted for the whole fight. Deaths: [seconds after
 // Start, who died, killer or -1, the index in Mobs it goes with or -1 for the whole fight, 1 when who died is one of the
 // raid's players or pets (RaidSide) else 0, 1 when who died is a pet else 0], in order.

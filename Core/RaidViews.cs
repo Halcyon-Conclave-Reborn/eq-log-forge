@@ -38,34 +38,25 @@ public static class RaidViews
     // What a raid list shows a raid fought, at most this long.
     public const int MaxFought = 160;
 
-    // The bosses and raids the merged raid fought (RaidEncounters), the raid page name they suggest, and what that name
-    // lists without the day (empty when it fought no boss).
-    public static RaidEncounterView Encounters(Analysis view) => Encounters(view.Raid.Start, RaidEncounters.Find(view));
+    // The bosses and raids the merged raid fought (RaidEncounters), the raid page name they suggest, and the raids that name
+    // lists without the day (empty when it fought no raid boss; the name then lists the zones it fought in).
+    public static RaidEncounterView Encounters(Analysis view)
+    {
+        var (found, zones) = RaidEncounters.Fought(view);
+        return Encounters(view.Raid.Start, found, zones);
+    }
 
-    public static RaidEncounterView Encounters(DateTime start, IReadOnlyList<RaidEncounter> found) =>
-        new(RaidEncounters.Title(start, found), Fought(found),
+    // zones: where the raid fought (RaidEncounters.Fought), which name it when it fought no raid boss.
+    public static RaidEncounterView Encounters(DateTime start, IReadOnlyList<RaidEncounter> found,
+        IReadOnlyList<string>? zones = null) =>
+        new(RaidEncounters.Title(start, found, zones), Fought(found),
             [.. found.Select(e => new RaidEncounterRow(e.Name, e.Raid, e.Zone, Stamp(e.Start), Stamp(e.End), e.Attempts,
                 e.Killed is { } killed ? Stamp(killed) : null, e.Events))]);
 
-    // What RaidEncounters.Title lists after the day, with room for MaxFought characters: the raids fought, or the bosses
-    // when none was in a raid the game names, only the ones killed when any were; "A, B + 2 more" when they don't fit.
-    private static string Fought(IReadOnlyList<RaidEncounter> found)
-    {
-        var raids = found.Where(e => e.Raid != null).ToArray();
-        var fought = raids.Length > 0 ? raids : found;
-        var killed = fought.Where(e => e.Killed != null).ToArray();
-        var names = (killed.Length > 0 ? killed : fought).Select(e => e.Raid ?? e.Name)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (names.Length == 0) return "";
-        for (var shown = names.Length; shown > 1; shown--)
-        {
-            var more = names.Length - shown;
-            var text = string.Join(", ", names.Take(shown)) + (more > 0 ? $" + {more} more" : "");
-            if (text.Length <= MaxFought) return text;
-        }
-        var only = names[0] + (names.Length > 1 ? $" + {names.Length - 1} more" : "");
-        return only.Length <= MaxFought ? only : only[..(MaxFought - 1)] + "…";
-    }
+    // The raids RaidEncounters.Title lists after the day, with room for MaxFought characters ("A, B + 2 more" when they
+    // don't fit); empty when it fought no raid boss, which the raid list says.
+    private static string Fought(IReadOnlyList<RaidEncounter> found) =>
+        RaidEncounters.Raids(found) is { Length: > 0 } raids ? RaidEncounters.Fit("", raids, MaxFought) : "";
 
     private static string Stamp(DateTime time) => time.ToString(Format, CultureInfo.InvariantCulture);
 }

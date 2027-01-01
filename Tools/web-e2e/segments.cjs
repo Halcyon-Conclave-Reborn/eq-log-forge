@@ -1,5 +1,5 @@
 // The segment picker's end-to-end checks (WebForge/wwwroot/segments.js), shared by forge.cjs (the merge page) and
-// raidpages.cjs (a shared raid page). The picker is clicked to Everything, each of Raids / Bosses / Trash it offers,
+// raidpages.cjs (a shared raid page). The picker is clicked to Everything, each of Raids / Trash it offers,
 // Kills only, and the second mob of the busiest fight with several; each time its sums (ForgeViews.segments.current())
 // must equal the ones worked out here from the segment data alone: damage dealt and taken summed over the picked mobs'
 // hits, healing over every fight with something picked, the deaths that go with them, the fights and the picked time.
@@ -125,12 +125,12 @@ async function checkSegments(page, folder) {
 
   const leaf = [];
   seg.fights.forEach((f, i) => f.mobs.forEach((_, m) => leaf.push([i, m])));
-  const kind = (f) => f.encounter < 0 ? 'trash' : seg.encounters[f.encounter].instance ? 'raids' : 'bosses';
+  const kind = (f) => f.encounter < 0 ? 'trash' : 'raids';
   const busiest = seg.fights.filter((f) => f.mobs.filter((m) => m.name).length >= 2)
     .sort((a, b) => b.events - a.events)[0];
   const picks = [
     { key: 'all', on: () => true },
-    ...['raids', 'bosses', 'trash'].map((key) => ({ key, on: (f) => kind(seg.fights[f]) === key })),
+    ...['raids', 'trash'].map((key) => ({ key, on: (f) => kind(seg.fights[f]) === key })),
     { key: 'kills', on: (f) => !!seg.fights[f].bosses }
   ];
   if (busiest) {
