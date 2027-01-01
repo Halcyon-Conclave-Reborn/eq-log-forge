@@ -183,6 +183,37 @@ public sealed class LootTests
     }
 
     [TestMethod]
+    public void CopiesLootedLateAreCountedOnce()
+    {
+        // Each looted line comes more than fifteen minutes after its win or hand-out, so it is a row of its own.
+        var ledger = Build(Zero,
+            (0, "--Bob has looted a Ring from an ornate chest .--"),
+            (20, "Dee won the need roll on 1 item(s): Greater Tangible Dream Fragment with a roll of 50."),
+            (30, "A Sanctum Key was given to Dee."),
+            (1220, "--Dee has looted a Greater Tangible Dream Fragment from an ornate chest .--"),
+            (1230, "--Dee has looted a Sanctum Key from an ornate chest .--"),
+            // Handed out with nothing looted near it: the late looted line names the chest it came from.
+            (3000, "A Rusty Gate Key was given to Eve."),
+            (4000, "--Eve has looted a Rusty Gate Key from an ornate chest .--"));
+
+        var view = ledger.View(null);
+        CollectionAssert.AreEqual(new LootPlayer[]
+        {
+            new("Dee", 0, 0, 0, 1, 0, 2, false, Runes: 1, Keys: 1),
+            new("Bob", 0, 0, 0, 0, 1, 1, false),
+            new("Eve", 0, 0, 0, 1, 0, 1, false, Keys: 1)
+        }, view.Players.ToArray());
+        Assert.AreEqual(0, view.NotLooted.Count);
+        CollectionAssert.AreEqual(new[] { ("Rusty Gate Key", "Eve", 1, LootMethod.Given), ("Sanctum Key", "Dee", 1, LootMethod.Given) },
+            LootLedger.Holders([ledger], "key").Select(h => (h.Item, h.Player, h.Count, h.Method)).ToArray());
+        // Eve's hand-out is shown with its chest, not as loot whose source no log saw.
+        CollectionAssert.AreEqual(new[] { ("An ornate chest", 5), ("An ornate chest", 2) },
+            ledger.Groups.Select(g => (g.Title, g.Items.Count)).ToArray());
+        CollectionAssert.AreEqual(new[] { ("Greater Tangible Dream Fragment", 1), ("Sanctum Key", 1), ("Rusty Gate Key", 1) },
+            ledger.Awards.Where(a => a.Method == LootMethod.Looted && a.Player != "Bob").Select(a => (a.Item, a.Settles)).ToArray());
+    }
+
+    [TestMethod]
     public void AnnouncementsNameTheBossOnlyForThisRaid()
     {
         var ledger = Build(Zero,

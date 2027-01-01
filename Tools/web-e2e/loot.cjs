@@ -1,19 +1,19 @@
 // End-to-end check of spell runes, keys, items never looted and loot.html. Spell runes (the Tangible Dream Fragments)
 // are listed on their own and left out of the need count; the check also covers who got which key, items handed out,
-// won or grabbed but never looted, and loot.html, the loot across the shared raids. It writes two made-up raids' logs
-// in the real logs' line shapes. Every number expected below was worked out by hand from those lines, not by the code
-// under test.
+// won or grabbed but never looted, copies looted more than 15 minutes late (counted once), and loot.html, the loot
+// across the shared raids. It writes two made-up raids' logs in the real logs' line shapes. Every number expected below
+// was worked out by hand from those lines, not by the code under test.
 // - checkForge(page, folder, caseName), from forge.cjs after each case:
 //   - The first time only, raid A's log is merged on the merge page in a browser context of its own. Its Loot view
 //     must be exactly as worked out: the chest's items without the spell runes, the Spell runes group, Keys, the
-//     never-looted notice and the per-player table. A need limit must leave spell runes out (loot-sample-1280.png,
-//     loot-sample-1920.png).
+//     never-looted notice and the per-player table, with a spell rune and a key looted late each counted once. A need
+//     limit must leave spell runes out (loot-sample-1280.png, loot-sample-1920.png).
 //   - For each case that Tools/local-data/loot.json (private, not in git) names, the case's own never-looted list must
 //     include the items the file says and leave out the ones it says.
 // - checkRaids({ browser, base, api, code, folder }), from raidpages.cjs with its local backend:
 //   - Two listed raid pages are started through the API, and each is sent its log zipped.
-//   - Once merged, the stored loot.json must carry the spell rune and key lists and the items never looted, and
-//     manifest.json who was there.
+//   - Once merged, the stored loot.json must carry the spell rune and key lists, the items never looted and the late
+//     looted lines that complete an award, and manifest.json who was there.
 //   - raid.html's Loot tab must show raid A as the merge page did. As a raid merged before all this was kept (its
 //     loot.json without it), the tab must say so and count spell runes as needs (loot-raid-*.png).
 //   - loot.html must add up both raids exactly: its cards, per person, per item (who has it and who doesn't), the
@@ -43,7 +43,9 @@ const lines = (text) => text.trim().split('\n').map((line) => [line.slice(0, 8),
 // Raid A: Quillfeather's log (the reference). Brindlewick, Tosspot and Fernwhistle join; Brindlewick kills Gorvath the
 // Drowned and the ornate chest is opened. Tosspot grabs the Rusty Gate Key and is handed the Glowing Tangible Dream
 // Fragment, but no one sees him loot either. The spell runes are a Minor handed out, 2 Lesser won with one need roll, a
-// Greater won with need, and the Glowing. The Minor Nebulous Dream Fragment is ordinary loot.
+// Greater won with need, the Glowing, and a Median that Fernwhistle wins with need. The Minor Nebulous Dream Fragment is
+// ordinary loot. Fernwhistle is also handed the Tremulous Key, and loots it and his Median only after some trash, more
+// than 15 minutes later: each looted line is a row of its own, and each copy counts once.
 const A = {
   name: 'a', title: 'Loot check A (test)', day: '2031-03-04', start: '2031-03-04 19:55', end: '2031-03-04 20:30',
   lines: lines(`
@@ -84,10 +86,21 @@ const A = {
 20:07:00 A Sanctum Key was given to you.
 20:07:02 --You have looted a Sanctum Key from an ornate chest .--
 20:07:30 A Glowing Tangible Dream Fragment was given to Tosspot.
+20:07:40 Fernwhistle rolled a 705 on Median Tangible Dream Fragment.
+20:07:40 Fernwhistle won the need roll on 1 item(s): Median Tangible Dream Fragment with a roll of 705.
+20:07:50 A Tremulous Key was given to Fernwhistle.
 20:08:00 Tosspot rolled a 333 on Barnacle Encrusted Shield.
 20:08:00 Tosspot won the greed roll on 1 item(s): Barnacle Encrusted Shield with a roll of 333.
 20:08:02 --Tosspot has looted a Barnacle Encrusted Shield from an ornate chest .--
-20:12:00 You have entered The Drowned Hall.`)
+20:12:00 You have entered The Drowned Hall.
+20:16:00 Tosspot pierces a drowned sentry for 310 points of damage.
+20:16:01 Brindlewick slashes a drowned sentry for 402 points of damage.
+20:18:00 You crush a drowned sentry for 215 points of damage.
+20:20:00 Brindlewick slashes a drowned sentry for 388 points of damage.
+20:21:00 a drowned sentry has been slain by Brindlewick!
+20:23:10 --Fernwhistle has looted a Median Tangible Dream Fragment from an ornate chest .--
+20:23:20 --Fernwhistle has looted a Tremulous Key from an ornate chest .--
+20:25:00 You have entered The Drowned Hall.`)
 };
 
 // Raid B, two days later: Marrowdeep instead of Fernwhistle, and Tosspot kills Vessaran the Tidecaller. Brindlewick is
@@ -124,33 +137,40 @@ const B = {
 const FROM_A = 'Gorvath the Drowned · An ornate chest';
 const FROM_B = 'Vessaran the Tidecaller · An ornate chest';
 // Rows read as their cells joined by |, then {tags}, (the "from" line) and [the row's class] when there are any.
+// Fernwhistle's Median and Tremulous Key count once, with their win and hand-out ("looted later"); the looted lines that
+// complete them stay in the chest's list, tagged "looted late", and count nowhere.
 const VIEW_A = {
-  cards: { Chests: '1', Items: '11', 'Need / greed wins': '5 / 1', 'Handed out': '4', 'Spell runes': '5', 'Never looted': '2' },
+  cards: { Chests: '1', Items: '13', 'Need / greed wins': '6 / 1', 'Handed out': '5', 'Spell runes': '6', 'Never looted': '2' },
   old: '',
-  groups: [`chest|${FROM_A}|20:04–20:08 · 6 items · 5 spell runes`],
+  groups: [`chest|${FROM_A}|20:04–20:23 · 7 items · 6 spell runes`],
   rows: [
     'Rusty Gate Key|Tosspot|Grabbed||never looted {key} [unlooted]',
     'Minor Nebulous Dream Fragment|Quillfeather|Need|655|looted 20:05',
     'Cloak of the Drowned Tide|Brindlewick|Need|777|looted 20:06',
     'Drowned Tide Bracer|Quillfeather|Need|500|looted 20:06',
     'Sanctum Key|Quillfeather|Handed out||looted 20:07 {key}',
-    'Barnacle Encrusted Shield|Tosspot|Greed|333|looted 20:08'
+    'Tremulous Key|Fernwhistle|Handed out||looted later {key}',
+    'Barnacle Encrusted Shield|Tosspot|Greed|333|looted 20:08',
+    'Median Tangible Dream Fragment|Fernwhistle|Looted||looted 20:23 {looted late}',
+    'Tremulous Key|Fernwhistle|Looted||looted 20:23 {key,looted late}'
   ],
   runes: {
-    title: 'Spell runes (don\'t count toward needs)', side: '5 runes · 3 raiders',
+    title: 'Spell runes (don\'t count toward needs)', side: '6 runes · 4 raiders',
     head: 'Player|Minor|Lesser|Median|Greater|Glowing|Total',
-    people: ['Quillfeather|1|2|0|0|0|3', 'Brindlewick|0|0|0|1|0|1', 'Tosspot|0|0|0|0|1|1'],
+    people: ['Quillfeather|1|2|0|0|0|3', 'Brindlewick|0|0|0|1|0|1', 'Fernwhistle|0|0|1|0|0|1', 'Tosspot|0|0|0|0|1|1'],
     list: [
       `Minor Tangible Dream Fragment|Quillfeather|Handed out||looted 20:04 (from ${FROM_A})`,
       `Lesser Tangible Dream Fragment ×2|Quillfeather|Need|871|looted 20:05 (from ${FROM_A})`,
       `Greater Tangible Dream Fragment|Brindlewick|Need|990|looted 20:06 (from ${FROM_A})`,
-      `Glowing Tangible Dream Fragment|Tosspot|Handed out||never looted (from ${FROM_A}) [unlooted]`
+      `Glowing Tangible Dream Fragment|Tosspot|Handed out||never looted (from ${FROM_A}) [unlooted]`,
+      `Median Tangible Dream Fragment|Fernwhistle|Need|705|looted later (from ${FROM_A})`
     ]
   },
   keys: {
-    side: '2 keys',
+    side: '3 keys',
     rows: [`Rusty Gate Key|Tosspot|Grabbed|20:04|${FROM_A}|never looted [unlooted]`,
-      `Sanctum Key|Quillfeather|Handed out|20:07|${FROM_A}|looted 20:07`]
+      `Sanctum Key|Quillfeather|Handed out|20:07|${FROM_A}|looted 20:07`,
+      `Tremulous Key|Fernwhistle|Handed out|20:07|${FROM_A}|looted later`]
   },
   never: {
     text: '2 items handed out or won but never looted (Tosspot 2). No log saw them loot these afterwards in this raid, so ' +
@@ -160,11 +180,12 @@ const VIEW_A = {
   players: {
     hint: '',
     head: 'Player|Need|Greed|/random|Handed out|Looted|Items|Spell runes|Keys|Never looted',
-    rows: ['Quillfeather|2|0|0|2|0|6|3|1|0', 'Brindlewick|1|0|0|0|0|2|1|0|0', 'Tosspot|0|1|0|2|0|3|1|1|2']
+    rows: ['Quillfeather|2|0|0|2|0|6|3|1|0', 'Brindlewick|1|0|0|0|0|2|1|0|0', 'Tosspot|0|1|0|2|0|3|1|1|2',
+      'Fernwhistle|0|0|0|1|0|2|1|1|0']
   }
 };
-// With a need limit of 1: Quillfeather's two need wins are over it, Brindlewick's Greater Tangible Dream Fragment
-// doesn't count.
+// With a need limit of 1: Quillfeather's two need wins are over it, Brindlewick's Greater Tangible Dream Fragment and
+// Fernwhistle's Median don't count.
 const LIMITED_A = {
   ...VIEW_A,
   players: {
@@ -174,13 +195,14 @@ const LIMITED_A = {
   }
 };
 // Raid A merged before spell runes, keys and items never looted were picked out (its loot.json without kinds,
-// notLooted and neverLooted), still with the need limit of 1: every item in the chest's list, spell runes counted as
-// needs, no Spell runes, Keys or never-looted list, and a note saying so.
+// notLooted, neverLooted and settles), still with the need limit of 1: every item in the chest's list, spell runes
+// counted as needs, no Spell runes, Keys or never-looted list, and a note saying so. Fernwhistle's late looted lines
+// count again, as no one knew then which win or hand-out they complete.
 const OLD_A = {
-  cards: { Chests: '1', Items: '11', 'Need / greed wins': '5 / 1', 'Handed out': '4' },
+  cards: { Chests: '1', Items: '15', 'Need / greed wins': '6 / 1', 'Handed out': '5' },
   old: 'This raid was merged before spell runes, keys and items never looted were picked out, so here spell runes still ' +
     'count toward needs. Whoever has the raid\'s edit link can press Merge again to bring it up to date.',
-  groups: [`chest|${FROM_A}|20:04–20:08 · 11 items`],
+  groups: [`chest|${FROM_A}|20:04–20:23 · 15 items`],
   rows: [
     'Rusty Gate Key|Tosspot|Grabbed||not looted yet',
     'Minor Tangible Dream Fragment|Quillfeather|Handed out||looted 20:04',
@@ -191,7 +213,11 @@ const OLD_A = {
     'Drowned Tide Bracer|Quillfeather|Need|500|looted 20:06',
     'Sanctum Key|Quillfeather|Handed out||looted 20:07',
     'Glowing Tangible Dream Fragment|Tosspot|Handed out||not looted yet',
-    'Barnacle Encrusted Shield|Tosspot|Greed|333|looted 20:08'
+    'Median Tangible Dream Fragment|Fernwhistle|Need|705|not looted yet',
+    'Tremulous Key|Fernwhistle|Handed out||not looted yet',
+    'Barnacle Encrusted Shield|Tosspot|Greed|333|looted 20:08',
+    'Median Tangible Dream Fragment|Fernwhistle|Looted||looted 20:23',
+    'Tremulous Key|Fernwhistle|Looted||looted 20:23'
   ],
   runes: null,
   keys: null,
@@ -200,20 +226,23 @@ const OLD_A = {
     hint: '2 players won more than 1 need roll on chest and boss loot.',
     head: 'Player|Need|Greed|/random|Handed out|Looted|Items',
     rows: ['Quillfeather|3|0|0|2|0|6 {over the limit} [over]', 'Brindlewick|2|0|0|0|0|2 {over the limit} [over]',
-      'Tosspot|0|1|0|2|0|3']
+      'Fernwhistle|1|0|0|1|2|4', 'Tosspot|0|1|0|2|0|3']
   }
 };
 
-// The stored files (Server/Builder.cs): loot.json with the lists it was made with and the items never looted, and
-// manifest.json's roster.
+// The stored files (Server/Builder.cs): loot.json with the lists it was made with, the items never looted and the late
+// looted lines that complete an award, and manifest.json's roster.
 const STORED = {
   a: {
     notLooted: [`2031-03-04 20:04:00|Tosspot|Rusty Gate Key|1|Grabbed|${FROM_A}`,
       `2031-03-04 20:07:30|Tosspot|Glowing Tangible Dream Fragment|1|Given|${FROM_A}`],
+    settles: ['2031-03-04 20:23:10|Fernwhistle|Median Tangible Dream Fragment|1',
+      '2031-03-04 20:23:20|Fernwhistle|Tremulous Key|1'],
     roster: ['Brindlewick', 'Fernwhistle', 'Quillfeather', 'Tosspot']
   },
   b: {
     notLooted: [`2031-03-06 20:05:00|Brindlewick|Lesser Tangible Dream Fragment|1|Given|${FROM_B}`],
+    settles: [],
     roster: ['Brindlewick', 'Marrowdeep', 'Quillfeather', 'Tosspot']
   }
 };
@@ -229,29 +258,29 @@ const NEVER_B = `Mar 6, 2031 20:05|${B.title}|Brindlewick|Lesser Tangible Dream 
 const NEVER_RUSTY = `Mar 4, 2031 20:04|${A.title}|Tosspot|Rusty Gate Key|Grabbed|${FROM_A}`;
 const NEVER_GLOWING = `Mar 4, 2031 20:07|${A.title}|Tosspot|Glowing Tangible Dream Fragment|Handed out|${FROM_A}`;
 // People: person|raids|needs used|spell runes by kind|keys|never looted. Items: item|who has it (name:copies, then
-// :never looted)|who of the people seen doesn't.
+// :never looted)|who of the people seen doesn't. Fernwhistle's late looted Median and Tremulous Key count once.
 const ACROSS = {
   status: 'ready|2 shared raids started from Jan 1, 2031 to Dec 31, 2031.',
   boxes: '2031-01-01|2031-12-31||',
-  cards: { 'Raids read': '2', 'Raiders seen': '5', 'Spell runes': '7', Keys: '3', 'Never looted': '3' },
+  cards: { 'Raids read': '2', 'Raiders seen': '5', 'Spell runes': '8', Keys: '4', 'Never looted': '3' },
   old: '',
-  hint: `${NEEDS} 2 other raiders were in these raids with none of these.`,
-  people: ['Brindlewick|2|2|0,1,0,1,0||1', 'Quillfeather|2|2|1,2,1,0,0|Sanctum Key:1|0',
-    'Tosspot|2|0|0,0,0,0,1|Rusty Gate Key:1,Tremulous Key:1|2'],
+  hint: `${NEEDS} 1 other raider was in these raids with none of these.`,
+  people: ['Brindlewick|2|2|0,1,0,1,0||1', 'Fernwhistle|1|0|0,0,1,0,0|Tremulous Key:1|0',
+    'Quillfeather|2|2|1,2,1,0,0|Sanctum Key:1|0', 'Tosspot|2|0|0,0,0,0,1|Rusty Gate Key:1,Tremulous Key:1|2'],
   items: [
     'Minor Tangible Dream Fragment|Quillfeather:1|Brindlewick,Fernwhistle,Marrowdeep,Tosspot',
     'Lesser Tangible Dream Fragment|Brindlewick:1:1,Quillfeather:2|Fernwhistle,Marrowdeep,Tosspot',
-    'Median Tangible Dream Fragment|Quillfeather:1|Brindlewick,Fernwhistle,Marrowdeep,Tosspot',
+    'Median Tangible Dream Fragment|Fernwhistle:1,Quillfeather:1|Brindlewick,Marrowdeep,Tosspot',
     'Greater Tangible Dream Fragment|Brindlewick:1|Fernwhistle,Marrowdeep,Quillfeather,Tosspot',
     'Glowing Tangible Dream Fragment|Tosspot:1:1|Brindlewick,Fernwhistle,Marrowdeep,Quillfeather',
     'Rusty Gate Key|Tosspot:1:1|Brindlewick,Fernwhistle,Marrowdeep,Quillfeather',
     'Sanctum Key|Quillfeather:1|Brindlewick,Fernwhistle,Marrowdeep,Tosspot',
-    'Tremulous Key|Tosspot:1|Brindlewick,Fernwhistle,Marrowdeep,Quillfeather'
+    'Tremulous Key|Fernwhistle:1,Tosspot:1|Brindlewick,Marrowdeep,Quillfeather'
   ],
   noItems: '',
   never: [NEVER_B, NEVER_RUSTY, NEVER_GLOWING],
   noNever: '',
-  raids: [`${B.title}|ok|4|Read`, `${A.title}|ok|11|Read`]
+  raids: [`${B.title}|ok|4|Read`, `${A.title}|ok|13|Read`]
 };
 const ACROSS_VIEWS = [
   // No address: the month up to the newest raid.
@@ -262,7 +291,7 @@ const ACROSS_VIEWS = [
     items: ['Drowned Tide Bracer|Brindlewick:1,Quillfeather:1|Fernwhistle,Marrowdeep,Tosspot'], never: [], noNever: NOTHING_NEVER
   }],
   ['tosspot', `${RANGE}&person=Tosspot`, {
-    ...ACROSS, boxes: '2031-01-01|2031-12-31||Tosspot', hint: NEEDS, people: [ACROSS.people[2]],
+    ...ACROSS, boxes: '2031-01-01|2031-12-31||Tosspot', hint: NEEDS, people: [ACROSS.people[3]],
     items: ['Minor Tangible Dream Fragment||Tosspot', 'Lesser Tangible Dream Fragment||Tosspot',
       'Median Tangible Dream Fragment||Tosspot', 'Greater Tangible Dream Fragment||Tosspot',
       'Glowing Tangible Dream Fragment|Tosspot:1:1|', 'Rusty Gate Key|Tosspot:1:1|', 'Sanctum Key||Tosspot', 'Tremulous Key|Tosspot:1|'],
@@ -274,17 +303,18 @@ const TYPED = {
   ...ACROSS, boxes: '2031-01-01|2031-12-31|Key|', hint: ACROSS.hint + ITEM_SEARCH, items: ACROSS.items.slice(5), never: [NEVER_RUSTY]
 };
 // Raid A merged before spell runes, keys and items never looted were picked out: its runes and keys are found with raid
-// B's lists, but nothing in it is known to be never looted.
+// B's lists, but nothing in it is known to be never looted, and Fernwhistle's late looted lines count again.
 const ACROSS_OLD = {
   ...ACROSS,
-  cards: { ...ACROSS.cards, 'Never looted': '1' },
+  cards: { ...ACROSS.cards, 'Spell runes': '9', Keys: '5', 'Never looted': '1' },
   old: '1 of these 2 raids was merged before spell runes, keys and items never looted were picked out: their spell runes ' +
     'and keys are found with the newer raids\' lists, but no one knows what in them was never looted. Whoever has a ' +
     'raid\'s edit link can press Merge again on its page to bring it up to date.',
-  people: [ACROSS.people[0], ACROSS.people[1], 'Tosspot|2|0|0,0,0,0,1|Rusty Gate Key:1,Tremulous Key:1|0'],
-  items: ACROSS.items.map((x) => x.replace('Tosspot:1:1', 'Tosspot:1')),
+  people: [ACROSS.people[0], 'Fernwhistle|1|0|0,0,2,0,0|Tremulous Key:2|0', ACROSS.people[2],
+    'Tosspot|2|0|0,0,0,0,1|Rusty Gate Key:1,Tremulous Key:1|0'],
+  items: ACROSS.items.map((x) => x.replace('Tosspot:1:1', 'Tosspot:1').replace('Fernwhistle:1', 'Fernwhistle:2')),
   never: [NEVER_B],
-  raids: [ACROSS.raids[0], `${A.title}|old|11|${OLD_NOTE}`]
+  raids: [ACROSS.raids[0], `${A.title}|old|15|${OLD_NOTE}`]
 };
 // And raid B merged before loot was kept (no loot.json): no raid knows the lists, so only needs are shown, with spell
 // runes counted.
@@ -294,13 +324,13 @@ const ACROSS_NOLOOT = {
   old: 'This raid was merged before spell runes, keys and items never looted were picked out, so only its needs are ' +
     'shown, and those still count spell runes. Whoever has a raid\'s edit link can press Merge again on its page to ' +
     'bring it up to date.',
-  hint: `${NEEDS} 3 other raiders were in these raids with none of these.`,
-  people: ['Brindlewick|2|2|||0', 'Quillfeather|2|3|||0'],
+  hint: `${NEEDS} 2 other raiders were in these raids with none of these.`,
+  people: ['Brindlewick|2|2|||0', 'Fernwhistle|1|1|||0', 'Quillfeather|2|3|||0'],
   items: [],
   noItems: 'No spell runes or keys went to anyone in these raids.',
   never: [],
   noNever: NOTHING_NEVER,
-  raids: [`${B.title}|noloot|—|Merged before loot was kept. Merge it again to see its loot.`, `${A.title}|old|11|${OLD_NOTE}`]
+  raids: [`${B.title}|noloot|—|Merged before loot was kept. Merge it again to see its loot.`, `${A.title}|old|15|${OLD_NOTE}`]
 };
 
 // ---------- Helpers ----------
@@ -337,6 +367,22 @@ function watch(page, problems, what, expected = null) {
       problems.push(`${what}: ${m.text()}`);
     }
   });
+}
+
+// Serves a stored loot.json as a raid merged before spell runes, keys and items never looted were picked out kept it:
+// without the lists, the items never looted and the late looted lines that complete an award.
+async function mergedBefore(route) {
+  const response = await route.fetch();
+  const json = await response.json();
+  delete json.kinds;
+  delete json.notLooted;
+  for (const group of json.groups) {
+    for (const award of group.items) {
+      delete award.neverLooted;
+      delete award.settles;
+    }
+  }
+  await route.fulfill({ response, json });
 }
 
 // Runs in the page: the Loot view as rows of text.
@@ -596,6 +642,8 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const stored = {
         kinds: loot.kinds,
         notLooted: (loot.notLooted ?? []).map((n) => [n.time, n.player, n.item, n.count, n.method, n.source].join('|')),
+        settles: (loot.groups ?? []).flatMap((g) => g.items ?? []).filter((x) => x.settles > 0)
+          .map((x) => [x.time, x.player, x.item, x.settles].join('|')),
         roster: manifest.roster
       };
       r[`stored${m.raid.name.toUpperCase()}`] = stored;
@@ -624,14 +672,7 @@ async function checkRaids({ browser, base, api, code, folder }) {
 
       const old = await context.newPage();
       watch(old, problems, 'raid.html, raid A merged before');
-      await old.route((url) => url.href === `${a.base}loot.json`, async (route) => {
-        const response = await route.fetch();
-        const json = await response.json();
-        delete json.kinds;
-        delete json.notLooted;
-        for (const group of json.groups) for (const award of group.items) delete award.neverLooted;
-        await route.fulfill({ response, json });
-      });
+      await old.route((url) => url.href === `${a.base}loot.json`, (route) => mergedBefore(route));
       await old.goto(`${base}raid.html#${a.id}`);
       await old.waitForSelector('#report', { state: 'visible', timeout: 120000 });
       await showView(old, 'loot');
@@ -687,14 +728,7 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
       const page = await context.newPage();
       watch(page, problems, `loot.html (${name})`, noLoot ? /status of 404/ : null);
-      await page.route((url) => url.href === `${a.base}loot.json`, async (route) => {
-        const response = await route.fetch();
-        const json = await response.json();
-        delete json.kinds;
-        delete json.notLooted;
-        for (const group of json.groups) for (const award of group.items) delete award.neverLooted;
-        await route.fulfill({ response, json });
-      });
+      await page.route((url) => url.href === `${a.base}loot.json`, (route) => mergedBefore(route));
       if (noLoot) {
         await page.route((url) => url.href === `${b.base}loot.json`, (route) =>
           route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' }));

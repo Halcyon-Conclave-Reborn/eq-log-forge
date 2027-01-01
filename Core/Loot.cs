@@ -33,6 +33,9 @@ public sealed record LootAward(string Id, DateTime Time, string Item, int Count,
     // Copies won, handed out or grabbed that the winner never looted: no looted line for them, by them, followed in
     // the raid. Copies looted too late to join this award still count as looted (their looted line is its own award).
     public int NeverLooted { get; init; }
+    // Copies of this looted line that complete an earlier award of the same item to the same player, looted too late to
+    // join it. They are that award's copies, so counts leave them out.
+    public int Settles { get; init; }
 }
 
 // A /random round that no hand-out could be tied to. The item is only ever named in chat, which logs keep private.
@@ -74,7 +77,8 @@ public sealed record LootSettings(int NeedLimit = 0, string[]? Ignore = null, bo
 
 // Need counts need wins on chest and boss loot only, the loot the need limit is about, and never spell runes (the guild's
 // rule); TrashNeed counts need wins on trash, shown or not. Runes and Keys count the copies of spell runes and keys among
-// the shown items; NotLooted counts the copies never looted, shown or not.
+// the shown items; NotLooted counts the copies never looted, shown or not. A copy looted too late to join its win or
+// hand-out counts once, with that award (LootAward.Settles).
 public sealed record LootPlayer(string Player, int Need, int Greed, int Random, int HandedOut, int Looted, int Items, bool OverLimit,
     int TrashNeed = 0, int Runes = 0, int Keys = 0, int NotLooted = 0);
 
@@ -311,6 +315,7 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
 
         // A won, handed-out or grabbed item looted too late to complete its award still shows a looted line of its own:
         // each such line, by the same player for the same item, settles that player's oldest copies left waiting before it.
+        // The copies it settles are counted with their award, which takes the line's chest if no looted line named one.
         var waiting = drafts.Where(d => d.Claimed && d.Method is not (LootMethod.Looted or LootMethod.Unclaimed) &&
             d.Looted < d.Count).OrderBy(d => d.Time).ToList();
         foreach (var d in waiting) d.Missing = d.Count - d.Looted;
@@ -323,8 +328,10 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
                 var settled = Math.Min(left, d.Missing);
                 d.Missing -= settled;
                 left -= settled;
+                if (d.Source.Length == 0) d.Source = late.Source;
                 if (left == 0) break;
             }
+            late.Settles = late.Count - left;
         }
 
         var ours = announcements.Where(a => people.Contains(a.Player)).ToList();
@@ -403,7 +410,8 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
                 Source = d.Source.Trim(),
                 LootedAt = d.LootedAt,
                 LootedCount = d.Looted,
-                NeverLooted = d.Missing
+                NeverLooted = d.Missing,
+                Settles = d.Settles
             }).ToArray();
             var randoms = g.Randoms.OrderBy(r => r.Time).ToArray();
             var times = items.Select(i => i.Time).Concat(randoms.Select(r => r.Time)).ToArray();
@@ -425,6 +433,9 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
     }
 
     private static List<LootRoll> Ranked(IEnumerable<LootRoll> rolls) => rolls.OrderByDescending(r => r.Value).ToList();
+
+    // An award's own copies: not those its late looted line settles for an earlier award.
+    private static int Own(LootAward award) => award.Count - award.Settles;
 
     // A named NPC, not "a dragon", "an ogre" or someone's pet.
     internal static bool Named(string name) =>
@@ -468,7 +479,8 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
                 .Select(a => new LootTrashNeed(a.Id, a.Time, a.Item, a.Count, a.Player, g.Title)))
             .OrderBy(t => t.Time).ToArray();
         var counted = shown.SelectMany(g => g.Items.Select(a => (Award: a, g.Wanted)))
-            .Where(x => x.Award.Method != LootMethod.Unclaimed && x.Award.Player.Length > 0 && !skip.Contains(x.Award.Id))
+            .Where(x => x.Award.Method != LootMethod.Unclaimed && x.Award.Player.Length > 0 && !skip.Contains(x.Award.Id) &&
+                Own(x.Award) > 0)
             .ToArray();
         var notLooted = Groups.SelectMany(g => g.Items.Where(a => a.NeverLooted > 0)
                 .Select(a => new LootNotLooted(a.Id, a.Time, a.Item, a.NeverLooted, a.Player, a.Method, g.Title)))
@@ -480,10 +492,10 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
             {
                 var mine = counted.Where(x => Names.Equals(x.Award.Player, name)).ToArray();
                 int Count(params LootMethod[] methods) => mine.Count(x => methods.Contains(x.Award.Method));
-                int Copies(Func<string, bool> kind) => mine.Where(x => kind(x.Award.Item)).Sum(x => x.Award.Count);
+                int Copies(Func<string, bool> kind) => mine.Where(x => kind(x.Award.Item)).Sum(x => Own(x.Award));
                 var need = mine.Count(x => x.Wanted && x.Award.Method == LootMethod.Need && !kinds.IsRune(x.Award.Item));
                 return new LootPlayer(name, need, Count(LootMethod.Greed), Count(LootMethod.Random),
-                    Count(LootMethod.Given, LootMethod.Grabbed), Count(LootMethod.Looted), mine.Sum(x => x.Award.Count),
+                    Count(LootMethod.Given, LootMethod.Grabbed), Count(LootMethod.Looted), mine.Sum(x => Own(x.Award)),
                     settings.NeedLimit > 0 && need > settings.NeedLimit, trashNeeds.Count(t => Names.Equals(t.Player, name)),
                     Copies(kinds.IsRune), Copies(kinds.IsKey),
                     notLooted.Where(n => Names.Equals(n.Player, name)).Sum(n => n.Count));
@@ -509,8 +521,9 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
             foreach (var group in ledger.Groups)
                 foreach (var award in group.Items)
                 {
-                    if (award.Method == LootMethod.Unclaimed || !match.IsMatch(award.Item) || !seen.Add(award.Id)) continue;
-                    var holder = new LootHolder(award.Item, award.Player, award.Count, award.Method, award.Time, group.Title,
+                    if (award.Method == LootMethod.Unclaimed || Own(award) <= 0 || !match.IsMatch(award.Item) || !seen.Add(award.Id))
+                        continue;
+                    var holder = new LootHolder(award.Item, award.Player, Own(award), award.Method, award.Time, group.Title,
                         ledger.Label, award.Id);
                     if (moves.TryGetValue(award.Id, out var move))
                         holder = holder with { Player = move.Player, Method = LootMethod.Transfer, Via = award.Player, Note = move.Note };
@@ -564,6 +577,8 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
         public int Looted { get; set; }
         // Copies never looted, once every looted line is placed.
         public int Missing { get; set; }
+        // A late looted line's copies that settle an earlier award's Missing ones.
+        public int Settles { get; set; }
         // Tied to a roll result or hand-out, so a looted line completes it.
         public bool Claimed { get; set; }
         public DateTime When => LootedAt ?? Time;

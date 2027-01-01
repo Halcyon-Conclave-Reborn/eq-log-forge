@@ -21,6 +21,9 @@
   const byName = (a, b) => { const x = upper(a), y = upper(b); return x < y ? -1 : x > y ? 1 : 0; };
   const day = (stamp) => `${MONTHS[Number(stamp.slice(5, 7)) - 1]} ${Number(stamp.slice(8, 10))}, ${stamp.slice(0, 4)}`;
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // An award's own copies: a looted line too late to join its win or hand-out settles that award's copies, which count
+  // there, not again. Raids merged before that was worked out have no settles.
+  const own = (award) => award.count - (award.settles ?? 0);
   // As the Loot view's ignored items and "Who has this?": * matches any text, and partial matches part of a name.
   function pattern(text, partial) {
     const body = escape(text).replace(/\\\*/g, '.*');
@@ -183,6 +186,8 @@
           if (a.method === 'Unclaimed' || !a.player) continue;
           const p = person(a.player);
           p.raids.add(raid.id);
+          const n = own(a);
+          if (n <= 0) continue;
           const rune = kinds.isRune(a.item), key = !rune && kinds.isKey(a.item);
           if (wanted && a.method === 'Need' && !rune && !ignored(a.item)) needs.set(p, (needs.get(p) ?? 0) + 1);
           if (!items.has(upper(a.item))) items.set(upper(a.item), { item: a.item, rune, key, holders: new Map() });
@@ -191,13 +196,13 @@
           item.key ||= key;
           if (!item.holders.has(upper(a.player))) item.holders.set(upper(a.player), { person: p, count: 0, never: 0, raids: new Set() });
           const holder = item.holders.get(upper(a.player));
-          holder.count += a.count;
+          holder.count += n;
           holder.never += a.neverLooted ?? 0;
           holder.raids.add(raid);
           if (rune || key) {
             const mine = rune ? p.runes : p.keys;
             const entry = mine.get(upper(a.item)) ?? { item: a.item, count: 0 };
-            entry.count += a.count;
+            entry.count += n;
             mine.set(upper(a.item), entry);
           }
         }
@@ -356,7 +361,7 @@
           el('th', { class: 'num', title: 'Items that went to someone, counting each copy' }, 'Items'), el('th', {}, 'Note'))),
         el('tbody', {}, entries.map(({ raid, got }) => {
           const copies = (got.loot?.groups ?? []).flatMap((g) => g.items ?? []).filter((a) => a.method !== 'Unclaimed' && a.player)
-            .reduce((n, a) => n + a.count, 0);
+            .reduce((n, a) => n + own(a), 0);
           const note = got.state === 'failed' ? `Couldn't read its loot: ${got.error}`
             : got.state === 'unmerged' && got.failed ? "Couldn't merge its logs." : NOTES[got.state] ?? '';
           return el('tr', { class: got.state === 'ok' ? null : got.state === 'failed' ? 'failed' : 'old', 'data-raid': raid.id,

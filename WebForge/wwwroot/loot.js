@@ -22,7 +22,8 @@
   const TRASH_NEED = 'Won with need on a trash corpse. Trash is free to win, but with greed: need is for boss loot.';
   const RUNES = 'Spell runes (don\'t count toward needs)';
   const NEVER = 'Handed out or won, but no log saw them loot it afterwards in this raid';
-  const LATE = 'Looted more than 15 minutes after it was won or handed out, so that looted line is a row of its own';
+  const LATE = 'Looted more than 15 minutes after it was won or handed out, so that looted line is a row of its own, ' +
+    'marked looted late';
   const PLACES = { Chest: 'Chest', Boss: 'Boss', Corpse: 'Corpse', Unknown: 'Source not seen' };
 
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -30,6 +31,9 @@
   const plural = (n, word, many = `${word}s`) => `${count(n)} ${n === 1 ? word : many}`;
   const hhmm = (stamp) => stamp.slice(11, 16);
   const when = (stamp) => `${MONTHS[Number(stamp.slice(5, 7)) - 1]} ${Number(stamp.slice(8, 10))} ${hhmm(stamp)}`;
+  // An award's own copies: a looted line too late to join its win or hand-out settles that award's copies, which count
+  // there, not again. Raids merged before that was worked out have no settles.
+  const own = (award) => award.count - (award.settles ?? 0);
 
   function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
@@ -193,6 +197,9 @@
       el('td', {}, itemName(award.item, award.count), ignored.has(award.id) ? el('span', { class: 'tag' }, ' ignored') : null,
         trash.has(award.id) ? el('span', { class: 'tag trash-need', title: TRASH_NEED }, ' need on trash') : null,
         key ? el('span', { class: 'tag key', title: 'A key: see who got which under Keys' }, ' key') : null,
+        award.settles > 0 ? el('span', { class: 'tag late', title: award.settles < award.count
+          ? `${count(award.settles)} of these were won or handed out more than 15 minutes before, and count there, not again`
+          : 'Won or handed out more than 15 minutes before: it counts there, not again' }, ' looted late') : null,
         from ? el('div', { class: 'muted from' }, `from ${from}`) : null,
         rolls(award.rolls, award.player)),
       el('td', {}, unclaimed ? el('span', { class: 'muted' }, 'No one') : award.player),
@@ -211,12 +218,13 @@
   }
 
   function groupCard(group, marks) {
-    // Spell runes are listed on their own (runesCard).
+    // Spell runes are listed on their own (runesCard), all but a looted line that only completes one listed there.
     const runes = group.items.filter((a) => marks.kinds.isRune(a.item));
-    const rows = [...group.items.filter((a) => !marks.kinds.isRune(a.item)).map((a) => ({ time: a.time, row: itemRow(a, marks) })),
+    const rows = [...group.items.filter((a) => !marks.kinds.isRune(a.item) || own(a) <= 0)
+      .map((a) => ({ time: a.time, row: itemRow(a, marks) })),
       ...group.randoms.map((r) => ({ time: r.time, row: randomRow(r) }))]
       .sort((a, b) => a.time.localeCompare(b.time)).map((r) => r.row);
-    const copies = (list) => list.reduce((n, a) => n + a.count, 0);
+    const copies = (list) => list.reduce((n, a) => n + own(a), 0);
     const items = copies(group.items) - copies(runes);
     // The whole header picks this chest's stretch of the raid, so the timeline and Fights show it too.
     return el('div', { class: `loot-group ${group.place.toLowerCase()}${picked(group) ? ' picked' : ''}`,
@@ -227,7 +235,7 @@
         el('span', { class: 'title' }, group.title),
         group.place === 'Boss' && group.source ? el('span', { class: 'muted' }, `from ${group.source}`) : null,
         el('span', { class: 'side' }, el('span', { class: 'time' }, `${hhmm(group.start)}–${hhmm(group.end)}`), ' · ',
-          plural(items, 'item'), runes.length ? ` · ${plural(copies(runes), 'spell rune')}` : '',
+          plural(items, 'item'), copies(runes) ? ` · ${plural(copies(runes), 'spell rune')}` : '',
           group.randoms.length ? ` · ${plural(group.randoms.length, '/random round')}` : '')),
       el('div', { class: 'scroll' }, el('table', { class: 'grid loot-items' },
         el('thead', {}, el('tr', {}, el('th', {}, 'Item'), el('th', {}, 'Went to'), el('th', {}, 'How'),
@@ -237,22 +245,22 @@
   }
 
   // Every spell rune in the shown chests, which needing on doesn't count toward the need limit: who got how many of
-  // each kind, then the list.
+  // each kind, then the list. A looted line that only completes a win or hand-out listed here stays in its chest.
   function runesCard(view, marks) {
     const { kinds, ignored } = marks;
-    const list = view.groups.flatMap((g) => g.items.filter((a) => kinds.isRune(a.item)).map((a) => ({ a, from: g.title })))
+    const list = view.groups.flatMap((g) => g.items.filter((a) => kinds.isRune(a.item) && own(a) > 0).map((a) => ({ a, from: g.title })))
       .sort((x, y) => x.a.time.localeCompare(y.a.time));
     if (!list.length) return null;
     const who = new Map();
     for (const { a } of list) {
       if (a.method === 'Unclaimed' || !a.player || ignored.has(a.id)) continue;
       if (!who.has(a.player)) who.set(a.player, kinds.runes.map(() => 0));
-      who.get(a.player)[kinds.rune(a.item)] += a.count;
+      who.get(a.player)[kinds.rune(a.item)] += own(a);
     }
     const sum = (row) => row.reduce((n, x) => n + x, 0);
     const people = [...who.entries()].sort((x, y) => sum(y[1]) - sum(x[1]) || x[0].localeCompare(y[0]));
     const names = shortNames(kinds.runes);
-    const total = list.reduce((n, { a }) => n + a.count, 0);
+    const total = list.reduce((n, { a }) => n + own(a), 0);
     return el('div', { class: 'loot-kind runes', id: 'loot-runes' },
       el('div', { class: 'loot-kind-head' },
         el('span', { class: 'place rune' }, 'Spell runes'),
@@ -273,17 +281,17 @@
           el('tbody', {}, list.map(({ a, from }) => itemRow(a, marks, from)))))));
   }
 
-  // Who got which key, from the shown chests.
+  // Who got which key, from the shown chests. A looted line that only completes a key listed here stays in its chest.
   function keysCard(view, marks) {
     const list = view.groups.flatMap((g) => g.items.filter((a) => marks.kinds.isKey(a.item) && a.method !== 'Unclaimed' &&
-      a.player && !marks.ignored.has(a.id)).map((a) => ({ a, from: g.title })))
+      a.player && !marks.ignored.has(a.id) && own(a) > 0).map((a) => ({ a, from: g.title })))
       .sort((x, y) => x.a.time.localeCompare(y.a.time));
     if (!list.length) return null;
     return el('div', { class: 'loot-kind keys', id: 'loot-keys' },
       el('div', { class: 'loot-kind-head' },
         el('span', { class: 'place key' }, 'Keys'),
         el('span', { class: 'title' }, 'Who got which key'),
-        el('span', { class: 'side' }, plural(list.reduce((n, { a }) => n + a.count, 0), 'key'))),
+        el('span', { class: 'side' }, plural(list.reduce((n, { a }) => n + own(a), 0), 'key'))),
       el('div', { class: 'scroll' }, el('table', { class: 'grid loot-key-list' },
         el('thead', {}, el('tr', {}, ['Key', 'Went to', 'How', 'When', 'From', 'Looted'].map((h) => el('th', {}, h)))),
         el('tbody', {}, list.map(({ a, from }) => el('tr', { class: a.neverLooted > 0 ? 'unlooted' : null, 'data-id': a.id },
@@ -489,7 +497,7 @@
     const wanted = new Set(view.groups.filter((g) => g.place === 'Chest' || g.place === 'Boss').flatMap((g) => g.items.map((a) => a.id)));
     const claimed = view.groups.flatMap((g) => g.items).filter((a) => a.method !== 'Unclaimed' && !ignored.has(a.id));
     const wins = (methods) => claimed.filter((a) => methods.includes(a.method)).length;
-    const copies = (list) => list.reduce((n, a) => n + a.count, 0);
+    const copies = (list) => list.reduce((n, a) => n + own(a), 0);
     const runes = copies(claimed.filter((a) => kinds.isRune(a.item)));
     const never = copies(view.notLooted ?? []);
     const empty = !view.groups.length;
