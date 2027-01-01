@@ -103,6 +103,9 @@
         case 'tanking':
           // Raids built before the Tanking tab have no tanking-N.json; the tab says so.
           return manifest.tanking ? get(`tanking-${args.number}.json`) : null;
+        case 'roles':
+          // Raids built before the role views have no roles-N.json; roles.js says so.
+          return manifest.roles ? get(`roles-${args.number}.json`) : null;
         default:
           // timelineDetail and whatDiffered need the engine; the views manage without them.
           throw new Error('Not available on a shared raid page.');

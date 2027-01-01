@@ -88,6 +88,8 @@ const commands = {
   cc: ({ number }) => JSON.parse(bridge.CrowdControl(number)),
   // One fight's swings at the raid, aggro abilities, aggro pulls and early deaths, for the Tanking tab (tanking.js).
   tanking: ({ number }) => JSON.parse(bridge.Tanking(number)),
+  // One fight's cast times and healing by target, for the role views on the Abilities tab (roles.js).
+  roles: ({ number }) => JSON.parse(bridge.Roles(number)),
   // The Loot view (loot.js).
   loot: ({ settings }) => JSON.parse(bridge.Loot(settings)),
   lootHolders: ({ query }) => JSON.parse(bridge.LootHolders(query)),

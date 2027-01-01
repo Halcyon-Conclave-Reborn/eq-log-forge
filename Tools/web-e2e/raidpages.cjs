@@ -26,7 +26,10 @@
 //   begun the stored master log's cast lines), must add up (actions.cjs); so must the Tanking tab, from the stored
 //   tanking-N.json (which must equal the engine's and agree with its actions and the stored master log), and show the
 //   case's facts; a raid merged before it says so (tanking.cjs); the Crowd Control tab, from the stored cc-N.json
-//   (which must equal the engine's), must list the stored master log's mez breaks and landings (cc.cjs);
+//   (which must equal the engine's), must list the stored master log's mez breaks and landings (cc.cjs); the stored
+//   roles-N.json must equal the engine's, and the Abilities tab's spell value, "used by most others of their class" and
+//   healing, and the Class column and class row of the Damage Done, Healing and Damage Taken tables, be what the stored
+//   files give, and a raid page built before the roles data was kept say so under a player's abilities (roles.cjs);
 // - each part is read in its tab of the report; every tab opens, the Damage Done, Healing and Damage Taken tables match
 //   the Summary, Back/Forward step through tabs and open rows, a copied address (tab, open row, pick) opens the same in
 //   a fresh page, the old raid.html#<id> still opens the report, and only another raid's address reloads (tabs.cjs);
@@ -64,7 +67,7 @@
 // must show without scrolling with its steps hidden until it is pressed (and again after Close), and clicking a row of
 // the raid list must open its raid.
 // Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, events-*.png, graphs-*.png,
-// tab-*.png, meter-*.png, overheal-*.png, tanking*.png, address-fresh.png, pets-*.png, add-my-log/*.png,
+// tab-*.png, meter-*.png, overheal-*.png, tanking*.png, roles-*.png, address-fresh.png, pets-*.png, add-my-log/*.png,
 // start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
@@ -91,6 +94,7 @@ const { checkPets, checkOldPets } = require('./pets.cjs');
 const actions = require('./actions.cjs');
 const { checkCc } = require('./cc.cjs');
 const tanking = require('./tanking.cjs');
+const roles = require('./roles.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
@@ -392,6 +396,7 @@ function native(reference, start, end, clips, folder) {
       for (const f of got.fights.fights) got[`actions-${f.number}`] = await call('actions', { number: f.number });
       for (const f of got.fights.fights) got[`cc-${f.number}`] = await call('cc', { number: f.number });
       for (const f of got.fights.fights) got[`tanking-${f.number}`] = await call('tanking', { number: f.number });
+      for (const f of got.fights.fights) got[`roles-${f.number}`] = await call('roles', { number: f.number });
       got.loot = await call('loot', { settings: JSON.stringify({ everything: true }) });
       got.lootSettings = [];
       for (const s of lootSettings) got.lootSettings.push(await call('loot', { settings: JSON.stringify(s) }));
@@ -474,6 +479,14 @@ function native(reference, start, end, clips, folder) {
     const tankStored = await tanking.checkStored({ read, engine, manifest, master });
     r.tanking = tankStored.r;
     for (const p of tankStored.problems) problem(`tanking: ${p}`);
+    // Each fight's roles data (cast times, healing by target), and how big they are.
+    if (!manifest.roles) problem('the manifest doesn\'t say the roles data is stored');
+    r.roles = { files: 0, bytes: 0, largest: 0 };
+    for (const f of engine.fights.fights) {
+      const raw = await read(`roles-${f.number}.json`, false);
+      if (!same(JSON.parse(raw.toString('utf8')), engine[`roles-${f.number}`])) problem(`roles-${f.number}.json differs from the engine's answer`);
+      Object.assign(r.roles, { files: r.roles.files + 1, bytes: r.roles.bytes + raw.length, largest: Math.max(r.roles.largest, raw.length) });
+    }
     if (manifest.fights !== engine.fights.fights.length) problem(`the manifest lists ${manifest.fights} fights, the engine ${engine.fights.fights.length}`);
     // What the raid fought: the case's bosses, and the name they suggest kept beside the creator's title, never over it.
     for (const p of encounterProblems(c, engine.encounters.encounters)) problem(p);
@@ -695,6 +708,15 @@ function native(reference, start, end, clips, folder) {
     const oldTanking = await tanking.checkOld(browser, `${base}raid.html#${id}`, stored, folder);
     r.page.oldTanking = oldTanking.r;
     for (const p of oldTanking.problems) problem(`raid.html's old tanking: ${p}`);
+
+    // Spell value, what most of a class used, healing, and the meters' classes, from the stored roles-N.json (roles.cjs);
+    // then a raid page stored before the roles data was kept.
+    const roleData = await roles.checkData(page);
+    const roleViews = await roles.checkViews(page, folder);
+    const roleClasses = await roles.checkClasses(page, folder);
+    r.page.roles = { fights: roleData.fights, heals: roleData.heals, views: roleViews.r, classes: roleClasses.r };
+    for (const p of [...roleData.problems, ...roleViews.problems, ...roleClasses.problems]) problem(`raid.html's roles: ${p}`);
+    for (const p of (await roles.checkOld(browser, `${base}raid.html#${id}`, stored)).problems) problem(`raid.html's old roles: ${p}`);
 
     // A reader without the edit link sees no editor (nor its Settings button); the header offers the rest.
     const reader = await browser.newPage();

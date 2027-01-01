@@ -6,6 +6,8 @@
 // Healing has each healer's Overheal and Overheal %, from the log's bracketed number ("for 0 (4359) hit points"); heals
 // without one have an unknown overheal and aren't counted. They come from the breakdowns, a moment after the table: a
 // raid page built before overheal was kept shows "—" and says so.
+// The tables by player have a Class column (inferred from the spells cast, or from a raid dump) that sorts by class, and a
+// row of classes to show just one, kept in the address too (classes.js).
 // The open row is in the address (tabs.js): { tab: 'damageDone', actor }, { tab: 'damageTaken', by: 'source', source }
 // or { tab: 'damageTaken', by: 'ability', ability }.
 // Pets are counted in their owners' rows (pets.js): an owner's open row lists its pets' rows under it, and a pet's
@@ -190,15 +192,16 @@
       .sort((a, b) => b.amount - a.amount || shown(a.name).localeCompare(shown(b.name)))
       .map((r) => ({ ...row(r), pets: r.pets.map(row) }));
     const total = rows.reduce((n, r) => n + r.amount, 0);
+    const classes = window.ForgeClasses?.meter(m.key, rows, () => draw(m.key));
     const late = [];
-    const nodes = table(m, s, rows, total, seconds, lateColumns(m, late), (row) => {
+    const nodes = table(m, s, classes?.rows ?? rows, classes?.total ?? total, seconds, [...(classes?.columns ?? []), ...lateColumns(m, late)], (row) => {
       const box = el('div', { class: 'meter-breakdown' });
       const options = segments().breakdown();
       if (options) breakdowns()?.show(box, { ...options, actor: row.key, tab: m.tab });
       return box;
     }, 'actor');
     if (late.length) fill(s, late, s.ticket);
-    return { nodes, total: totalLine(total, seconds, m.rate) };
+    return { nodes: [classes?.chips, ...nodes], total: totalLine(classes?.total ?? total, seconds, m.rate) };
   }
 
   const OVERHEAL = 'What their heals could have healed beyond what they did: the log\'s bracketed number less the amount, as ' +
@@ -404,7 +407,8 @@
     ];
   }
 
-  const base = (m, s) => m.key === 'damageTaken' && s.mode !== 'player' ? { tab: m.key, by: s.mode } : { tab: m.key };
+  const base = (m, s) => m.key === 'damageTaken' && s.mode !== 'player' ? { tab: m.key, by: s.mode }
+    : { tab: m.key, ...window.ForgeClasses?.params(m.key) };
 
   window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { meters: { show, clear } });
 })();

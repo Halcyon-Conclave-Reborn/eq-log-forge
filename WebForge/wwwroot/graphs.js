@@ -286,10 +286,11 @@
     return fights.reduce((n, f) => n + Math.max(0, Math.min(to, f.base + f.seconds) - Math.max(from, f.base)), 0);
   }
 
+  // The lines drawn until the reader picks their own: the top ones, of the class the meter shows if it shows one (classes.js).
   function chosen(list) {
     const own = view.chosen[`${view.metric}/${folded()}/${view.mobs}`];
     if (own) return own;
-    return new Set(list.slice(0, TOP).map((a) => a.name));
+    return new Set((window.ForgeClasses?.lines(view.metric, list) ?? list).slice(0, TOP).map((a) => a.name));
   }
 
   // ---------- Drawing ----------
@@ -886,6 +887,15 @@
     // The picker's own range comes with a new pick, which refresh() takes care of.
     if (source === 'segments') return;
     follow(start, end);
+  });
+
+  // The meter's class shown changed (classes.js), or was just worked out: its lines, in place of any picked by hand for
+  // the measure when it changed.
+  document.addEventListener('forge:meter-class', (event) => {
+    const d = event.detail ?? {};
+    if (!root || !fights || parts.mode !== 'metric' || METRICS.find((m) => m.key === view.metric)?.tab !== d.tab) return;
+    if (d.changed) for (const key of Object.keys(view.chosen)) if (key.startsWith(`${view.metric}/`)) delete view.chosen[key];
+    drawChart();
   });
 
   document.addEventListener('forge:open', (event) => {
