@@ -222,7 +222,8 @@
     let unnamed = 0, partial = false;
     const entry = (map, name, fresh) => map.get(name) ?? map.set(name, fresh()).get(name);
     const player = (name) => entry(players, name, () => ({ breaks: 0, ae: 0, woken: 0 }));
-    const caster = (name) => entry(casters, name, () => ({ landed: 0, broken: 0, remezzed: 0, woreOff: 0, open: 0, held: 0 }));
+    const caster = (name) => entry(casters, name,
+      () => ({ landed: 0, broken: 0, remezzed: 0, woreOff: 0, open: 0, held: 0, seen: 0 }));
     const fights = list.map((f) => ({ ...f, start: parse(f.data.start) })).sort((a, b) => a.start - b.start || a.number - b.number);
     for (const f of fights) {
       const d = f.data, names = d.names;
@@ -264,7 +265,7 @@
 
       const mezzes = d.landings.filter((l) => kept(l.mob)).map((l) => ({ fight, at: l.at, mob: names[l.mob],
         spell: l.spell >= 0 ? names[l.spell] : null, message: names[l.message], caster: l.caster >= 0 ? names[l.caster] : null,
-        end: l.end, held: l.held, by: l.by >= 0 ? names[l.by] : null }));
+        end: l.end, held: l.held, by: l.by >= 0 ? names[l.by] : null, seen: !!l.seen }));
       landings.push(...mezzes);
       if (wanted) {
         for (const l of mezzes) {
@@ -276,11 +277,12 @@
           } else if (l.end === REMEZZED) c.remezzed++;
           else if (l.end === WORE_OFF) c.woreOff++;
           else c.open++;
+          if (l.seen) c.seen++;
         }
       } else {
         for (const row of d.casters) {
           const c = caster(row.name >= 0 ? names[row.name] : '');
-          for (const k of ['landed', 'broken', 'remezzed', 'woreOff', 'open', 'held']) c[k] += row[k];
+          for (const k of ['landed', 'broken', 'remezzed', 'woreOff', 'open', 'held', 'seen']) c[k] += row[k] ?? 0;
         }
       }
     }
@@ -340,7 +342,8 @@
     }
     parts.push(el('p', { class: 'cc-source' }, 'Where this comes from: the game\'s own "… has been awakened by …" lines, which ' +
       'every log nearby has, and the lines others see when a mez lands ("… gazes happily into space."), credited to whoever ' +
-      'began casting a mez just before. How long a mez held is an estimate.'));
+      'began casting a mez just before. A mez wore off when its caster\'s own log says so, if they sent it; otherwise how ' +
+      'long it held is an estimate.'));
     root.replaceChildren(...parts.filter(Boolean));
     last = {
       old: false, partial, fights,
@@ -351,7 +354,7 @@
       players: players.map((p) => ({ ...p, owner: owners.get(p.name) ?? null })), unnamed,
       casters: casters.map((c) => ({ ...c })),
       landings: landings.map((l) => ({ fight: l.fight.number, time: stamp(when(l.fight, l.at)), at: l.at, mob: l.mob, spell: l.spell,
-        message: l.message, caster: l.caster, end: l.end, held: l.held, by: l.by })),
+        message: l.message, caster: l.caster, end: l.end, held: l.held, by: l.by, seen: l.seen })),
       player: view.player, aeOnly: view.ae, listed: listed.length
     };
   }
@@ -430,17 +433,19 @@
         el('thead', {}, el('tr', {}, th('Caster'), th('Landed', 'num', 'Mezzes that landed on a mob'),
           th('Woken', 'num', 'Mezzes someone broke by waking the mob'),
           th('Mezzed again', 'num', 'Mezzes renewed before they broke or wore off'),
-          th('Wore off', 'num', 'Mezzes not seen woken or renewed: they likely ran their full length'),
+          th('Wore off', 'num', 'Mezzes not seen woken or renewed: their caster\'s log said they wore off, or they likely ran ' +
+            'their full length'),
           open ? th('No end seen', 'num', 'Mezzes not seen woken or renewed, of a spell whose length isn\'t known') : null,
           th('Held before a break', 'num', 'How long the woken ones lasted, on average'))),
         el('tbody', {}, casters.map((c) => el('tr', { 'data-caster': c.name ?? '', 'data-landed': c.landed, 'data-broken': c.broken,
-          'data-remezzed': c.remezzed, 'data-wore-off': c.woreOff, 'data-open': c.open, 'data-held': c.held },
+          'data-remezzed': c.remezzed, 'data-wore-off': c.woreOff, 'data-open': c.open, 'data-held': c.held, 'data-seen': c.seen },
         el('td', { class: `name${c.name ? '' : ' muted'}`, title: c.name ? null : 'The logs saw these mezzes land, but not who cast them' },
           c.name ?? 'Not known'),
         el('td', { class: 'num' }, count(c.landed)),
         el('td', { class: 'num' }, count(c.broken)),
         el('td', { class: 'num' }, count(c.remezzed)),
-        el('td', { class: 'num' }, count(c.woreOff)),
+        el('td', { class: 'num', title: c.seen ? `${count(c.seen)} of them when ${c.name ?? 'their caster'}'s own log said` : null },
+          count(c.woreOff)),
         open ? el('td', { class: 'num' }, count(c.open)) : null,
         el('td', { class: 'num' }, c.broken ? span(Math.round(c.held / c.broken)) : '—')))))) :
         el('p', { class: 'cc-empty' }, 'No mez seen landing in the pick.'));
@@ -477,6 +482,10 @@
     if (l.end === BROKEN) return el('span', { class: 'cc-end broken' }, l.by ? `Woken by ${l.by} after ${span(l.held)}` : `Woken after ${span(l.held)}`);
     if (l.end === REMEZZED) return el('span', { class: 'cc-end again', title: 'Mezzed again before it broke or wore off' }, `Mezzed again after ${span(l.held)}`);
     if (l.end === WORE_OFF) {
+      if (l.seen) {
+        return el('span', { class: 'cc-end off', title: `${l.caster ? `${l.caster}'s` : 'Its caster\'s'} own log says when it wore off` },
+          `Wore off after ${span(l.held)}`);
+      }
       return el('span', { class: 'cc-end off', title: `Not seen woken or mezzed again, so it likely ran its full ${l.held} seconds` },
         `Likely wore off after ${span(l.held)}`);
     }

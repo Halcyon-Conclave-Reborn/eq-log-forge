@@ -32,10 +32,17 @@ public sealed class CrowdControlTests
         return new(e.Time, [new("Aria", e)], false);
     }
 
-    private static Analysis Build(params UnionEvent[] events) =>
+    private static Analysis Build(params UnionEvent[] events) => Build([], events);
+
+    // own: what only a log's owner saw (Raid.OwnEffects), such as their mez wearing off a mob.
+    private static Analysis Build(OwnEffect[] own, params UnionEvent[] events) =>
         new(new Raid("teek", "Aria", Start, Start.AddHours(2), [],
             new([new("Aria", 0, 9, ""), new("Borin", 0, 9, "")], [.. events.OrderBy(e => e.Time)]),
-            [new("Aria", Start, "You have entered The Grounds.", EventKind.Zone)]));
+            [new("Aria", Start, "You have entered The Grounds.", EventKind.Zone)]) { OwnEffects = [.. own.OrderBy(e => e.Time)] });
+
+    // The caster's own "Your Dazzle spell has worn off of a gnoll.", which only their log has.
+    private static OwnEffect Off(int second, string caster, string mob, string spell) =>
+        new(caster, Start.AddSeconds(second), spell, 0, $"Your {spell} spell has worn off of {mob}.") { Target = mob };
 
     private static string Name(CcFight fight, int index) => index < 0 ? "-" : fight.Names[index];
 
@@ -136,6 +143,79 @@ public sealed class CrowdControlTests
         CollectionAssert.AreEqual(new[] { "Kiz 4 1 1 2 0 12", "Lyra 1 0 0 1 0 0", "Sola 1 1 0 0 0 8", "- 1 0 0 1 0 0" },
             fight.Casters.Select(c => $"{Name(fight, c.Name)} {c.Landed} {c.Broken} {c.Remezzed} {c.WoreOff} {c.Open} {c.Held}").ToArray());
         Assert.AreEqual(2, fight.Breaks.Length);
+    }
+
+    [TestMethod]
+    public void ACastersOwnLogSaysWhenTheirMezWoreOffAndWhoseABreakWoke()
+    {
+        var fight = CrowdControl.Build(Build([
+                Off(40, "Dara", "a gnoll", "Dazzle"),
+                // A second before the break another log wrote: that break's line.
+                Off(19, "Dara", "a bat", "Dazzle"),
+                Off(30, "Dara", "a rat", "Dazzle"),
+                Off(50, "Cal", "a newt", "Dazzle"),
+                // A second after it was taken to have worn off: it held longer.
+                Off(31, "Cal", "a toad", "Hush"),
+                // Just after Dara mezzed the imp and the wisp again: the old mezzes' lines, not the new ones ending.
+                Off(61, "Dara", "an imp", "Dazzle"),
+                Off(71, "Dara", "a wisp", "Dazzle")
+            ],
+            Line(0, "Borin hits a gnoll for 100 points of damage."),
+            // Nobody seen casting it: Dara's later line on a wisp is her own mez's, not this one's.
+            Lands(0, "a wisp", Gazes),
+            Lands(4, "a gnoll", Gazes, "Dara", "Dazzle"),
+            Lands(5, "a bat", Gazes, "Dara", "Dazzle"),
+            // Two rats: the break with Dara's line woke hers, not Cal's older one.
+            Lands(6, "a rat", Gazes, "Cal", "Dazzle"),
+            Lands(8, "a rat", Gazes, "Dara", "Dazzle"),
+            // Nobody seen casting it, nor which spell: Cal's line names both.
+            Lands(10, "a newt", Gazes),
+            Lands(12, "a toad", " falls unconscious.", "Cal", "Hush"),
+            Lands(14, "an imp", Gazes, "Dara", "Dazzle"),
+            Line(20, "A bat has been awakened by Borin."),
+            Line(30, "Borin hits a gnoll for 100 points of damage."),
+            Line(30, "A rat has been awakened by Borin."),
+            Lands(56, "a wisp", Gazes, "Dara", "Dazzle"),
+            Line(60, "Borin hits a gnoll for 100 points of damage."),
+            Lands(60, "an imp", Gazes, "Dara", "Dazzle"),
+            Lands(70, "a wisp", Gazes, "Dara", "Dazzle"),
+            Line(90, "Borin hits a gnoll for 100 points of damage."),
+            Line(120, "Borin hits a gnoll for 100 points of damage.")), Mez).Single();
+
+        CollectionAssert.AreEqual(new[]
+        {
+            "0 a wisp - - 54 wore off -",
+            "4 a gnoll Dazzle Dara 36 wore off - seen",
+            "5 a bat Dazzle Dara 15 broken Borin",
+            "6 a rat Dazzle Cal 54 wore off -",
+            "8 a rat Dazzle Dara 22 broken Borin",
+            "10 a newt Dazzle Cal 40 wore off - seen",
+            "12 a toad Hush Cal 19 wore off - seen",
+            "14 an imp Dazzle Dara 46 remezzed -",
+            "56 a wisp Dazzle Dara 14 remezzed -",
+            "60 an imp Dazzle Dara 54 wore off -",
+            "70 a wisp Dazzle Dara 54 wore off -"
+        }, fight.Landings.Select(l => $"{l.At} {Name(fight, l.Mob)} {Name(fight, l.Spell)} {Name(fight, l.Caster)} {l.Held} {l.End} " +
+            $"{Name(fight, l.By)}{(l.Seen ? " seen" : "")}").ToArray());
+        CollectionAssert.AreEqual(new[] { "Dara 7 2 2 3 0 37 1", "Cal 3 0 0 3 0 0 2", "- 1 0 0 1 0 0 0" },
+            fight.Casters.Select(c => $"{Name(fight, c.Name)} {c.Landed} {c.Broken} {c.Remezzed} {c.WoreOff} {c.Open} {c.Held} {c.Seen}").ToArray());
+    }
+
+    [TestMethod]
+    public void ABreakWithItsCastersLineAfterTheMezWasTakenToHaveWornOffEndsItAndWakesItsMobOnce()
+    {
+        var fight = CrowdControl.Build(Build([Off(22, "Cal", "a toad", "Hush")],
+            Line(0, "Borin hits a gnoll for 100 points of damage."),
+            Lands(2, "a toad", " falls unconscious.", "Cal", "Hush"),
+            Line(22, "A toad has been awakened by Borin."),
+            // The one toad awake is mezzed again, so the next landing refreshes it.
+            Lands(25, "a toad", " falls unconscious.", "Cal", "Hush"),
+            Lands(30, "a toad", " falls unconscious.", "Cal", "Hush"),
+            Line(40, "Borin hits a gnoll for 100 points of damage.")), Mez).Single();
+
+        CollectionAssert.AreEqual(new[] { "2 a toad Cal 20 broken Borin", "25 a toad Cal 5 remezzed -", "30 a toad Cal 18 wore off -" },
+            fight.Landings.Select(l => $"{l.At} {Name(fight, l.Mob)} {Name(fight, l.Caster)} {l.Held} {l.End} {Name(fight, l.By)}").ToArray());
+        Assert.AreEqual("Borin 1 0 1", string.Join(";", fight.Players.Select(p => $"{Name(fight, p.Name)} {p.Breaks} {p.Ae} {p.Woken}")));
     }
 
     [TestMethod]

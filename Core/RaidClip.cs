@@ -45,7 +45,8 @@ public sealed class ClipPart
 // "has been defeated by a group of hardy adventurers" announcements, your own shared task being assigned, timed,
 // ended or left (later expansions' raids are shared tasks), or a raid event's reset message (RaidResets), each matched
 // as the game's whole sentence, or a spell message, exactly the game's text: a landing on someone else (a name followed
-// by the spell's message), a landing on you or a spell wearing off (Core/SpellMessages.cs). It also keeps the game's own
+// by the spell's message), a landing on you, a spell wearing off you or one of your own spells wearing off someone ("Your
+// Mesmerize spell has worn off of a gnoll.", Core/SpellMessages.cs). It also keeps the game's own
 // ability, interrupt, unconscious, taunt and mez break ("A gnoll has been awakened by Bob.") messages, and what a mob
 // says, shouts or emotes when MobSpeech finds the speaker is a mob in this span of the log and never a player in the
 // file (a charmed raider could pass for one).

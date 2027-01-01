@@ -9,7 +9,8 @@
 // - every mez landing listed is a line of the master log (the mob, then what others saw), and every line on a mob whose
 //   message is mostly a mez's (Core/MezSpells.txt's message rows; a line's message is the longest of the spell catalog's
 //   it ends with, as the parser reads it) near a fight is listed; a mez woken ends at a break of its mob by whoever it
-//   names, one mezzed again at another landing on its mob, and each caster's totals are their rows';
+//   names, one mezzed again at another landing on its mob, only one that wore off can have its caster's own log say so
+//   (seen, with its caster named), and each caster's totals are their rows';
 // - the page: the stats and the alerts say the same, the breakers' table lists them, a breaker picked there, in the list's
 //   menu or with 'forge:open' lists only theirs, "Only several at once" only the AE breaks, the landings unfold, and an
 //   Events link opens the Events tab at that moment.
@@ -288,10 +289,13 @@ async function checkCc(page, folder, master, label = '') {
     } else if (x.end === 'wore off' && !(x.held > 0)) problem(`the mez on ${x.mob} at ${x.time} wore off after ${x.held} s`);
     else if (x.end === 'open' && x.held !== -1) problem(`the mez on ${x.mob} at ${x.time} has no end but held ${x.held} s`);
     else if (!['broken', 'remezzed', 'wore off', 'open'].includes(x.end)) problem(`the mez on ${x.mob} at ${x.time} ended "${x.end}"`);
+    // Only a mez whose caster's own log said it wore off is seen, and its caster is known from that line.
+    if (x.seen && (x.end !== 'wore off' || !x.caster)) problem(`the mez on ${x.mob} at ${x.time} ended "${x.end}" by ${x.caster || 'no one'}, seen`);
   }
   const tally = new Map();
   for (const x of shown.landings) {
-    const c = tally.get(x.caster ?? '') ?? tally.set(x.caster ?? '', { landed: 0, broken: 0, remezzed: 0, woreOff: 0, open: 0, held: 0 }).get(x.caster ?? '');
+    const c = tally.get(x.caster ?? '') ??
+      tally.set(x.caster ?? '', { landed: 0, broken: 0, remezzed: 0, woreOff: 0, open: 0, held: 0, seen: 0 }).get(x.caster ?? '');
     c.landed++;
     if (x.end === 'broken') {
       c.broken++;
@@ -299,8 +303,9 @@ async function checkCc(page, folder, master, label = '') {
     } else if (x.end === 'remezzed') c.remezzed++;
     else if (x.end === 'wore off') c.woreOff++;
     else c.open++;
+    if (x.seen) c.seen++;
   }
-  const c = (name, x) => `${name || 'not known'} ${x.landed}/${x.broken}/${x.remezzed}/${x.woreOff}/${x.open}/${x.held}`;
+  const c = (name, x) => `${name || 'not known'} ${x.landed}/${x.broken}/${x.remezzed}/${x.woreOff}/${x.open}/${x.held}/${x.seen}`;
   const gotCasters = shown.casters.map((x) => c(x.name, x)).sort(), wantCasters = [...tally].map(([name, x]) => c(name, x)).sort();
   if (gotCasters.join('; ') !== wantCasters.join('; ')) problem(`the casters are ${gotCasters.join('; ')}, their landings ${wantCasters.join('; ')}`);
 

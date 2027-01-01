@@ -12,10 +12,14 @@ namespace Forge;
 // happily into space.", which the logs can't pin on one spell), and a mob put to sleep (" falls unconscious.", some
 // lullabies' and slumber spells' line). The caster is the one a log saw begin casting it just before
 // (SpellTable.AttributeCasters), else the one raider the merged casts show beginning a mez with that message just before.
-// How long a mez held is an estimate: the logs name a mob only by its name, so same-named mobs are told apart by order (a
-// break ends the oldest running mez of that name; a new landing on a name none of whose mobs is awake refreshes its oldest
-// mez at least RemezGap seconds old), and only its caster's log says a mez wore off, which Forge doesn't read, so a mez that
-// wasn't broken or refreshed is taken to have worn off at the end of its longest duration.
+// How long a mez held: the logs name a mob only by its name, so same-named mobs are told apart by order (a break ends the
+// oldest running mez of that name; a new landing on a name none of whose mobs is awake refreshes its oldest mez at least
+// RemezGap seconds old). Only its caster's log says a mez wore off ("Your Mesmerize spell has worn off of a gnoll.",
+// Raid.OwnEffects), and it says so when a mez breaks too (real logs show a root broken by a hit giving its caster the same
+// line): a caster's line within PairSeconds of a break of that name is that break's, and names whose mez it was; any other
+// ends their oldest running mez of that name at least RemezGap seconds old (Seen), or gives the exact time to one taken to
+// have worn off just before. A mez that wasn't broken or refreshed and whose caster's log didn't say is taken to have worn
+// off at the end of its longest duration.
 public static class CrowdControl
 {
     // Breaks this close to the breaker's first are one AE break.
@@ -25,6 +29,8 @@ public static class CrowdControl
     public const int Before = 60, After = 30;
     // How a landing ended (CcLanding.End).
     public const string Broken = "broken", Remezzed = "remezzed", WoreOff = "wore off", Open = "open";
+    // A caster's wear-off this close to a break of that name is the break's (whole-second stamps from two logs' clocks).
+    private const int PairSeconds = 2;
     private const int RemezGap = 3, CastSlack = 3;
     private const string Lullaby = " falls unconscious.";
 
@@ -37,8 +43,8 @@ public static class CrowdControl
     {
         var raid = view.Raid;
         var side = RaidSide.Of(raid);
-        var (breaks, landings, deaths) = Read(raid, side, mez);
-        Hold(breaks, landings, deaths);
+        var (breaks, landings, deaths, wearOffs) = Read(raid, side, mez);
+        Hold(breaks, landings, deaths, wearOffs, mez);
         var spelling = Spelling(raid);
         var owner = Breakdowns.Owners(raid, side);
         var periods = view.Periods;
@@ -52,23 +58,30 @@ public static class CrowdControl
 
     private sealed record Break(DateTime Time, string Mob, string By);
 
+    // A caster's own line that their mez wore off a mob ("Your Mesmerize spell has worn off of a gnoll."); Spell is its family.
+    private sealed record WearOff(DateTime Time, string Mob, string Spell, string Caster);
+
     private sealed class Landing(DateTime time, string mob, string? spell, string message, string caster, int? seconds)
     {
         public DateTime Time { get; } = time;
         public string Mob { get; } = mob;
-        public string? Spell { get; } = spell;
+        // null when the logs can't say which, until its caster's wear-off names it.
+        public string? Spell { get; set; } = spell;
         public string Message { get; } = message;
-        public string Caster { get; } = caster;
+        // "" when unknown, until its caster's wear-off names them.
+        public string Caster { get; set; } = caster;
         // The longest it can last; null when unknown.
         public int? Seconds { get; } = seconds;
         public string End { get; set; } = Open;
         public int Held { get; set; } = -1;
         public string By { get; set; } = "";
+        // It wore off when its caster's log said, not at the end of its longest duration.
+        public bool Seen { get; set; }
     }
 
-    // The raid's mez breaks, mez landings on mobs and mob deaths, in time order.
-    private static (List<Break> Breaks, List<Landing> Landings, List<(DateTime Time, string Mob)> Deaths) Read(Raid raid,
-        RaidSide side, MezSpells mez)
+    // The raid's mez breaks, mez landings on mobs, mob deaths and the casters' mez wear-offs, each in time order.
+    private static (List<Break> Breaks, List<Landing> Landings, List<(DateTime Time, string Mob)> Deaths, List<WearOff> WearOffs)
+        Read(Raid raid, RaidSide side, MezSpells mez)
     {
         var breaks = new List<Break>();
         var landings = new List<Landing>();
@@ -103,7 +116,11 @@ public static class CrowdControl
                     break;
             }
         }
-        return (breaks, landings, deaths);
+        // Only a caster's own log has these, so they're never in the master log.
+        var wearOffs = raid.OwnEffects
+            .Where(o => o is { Amount: 0, Target.Length: > 0 } && mez.IsMez(o.Spell) && !side.Ours(o.Target))
+            .Select(o => new WearOff(o.Time, o.Target, o.Spell!, o.Character)).ToList();
+        return (breaks, landings, deaths, wearOffs);
     }
 
     // The one raider the merged casts show beginning a mez that lands with this message (and is the landing's spell, when it
@@ -125,14 +142,34 @@ public static class CrowdControl
         return caster is null ? ("", spell) : (caster, spell ?? (family is { Length: > 0 } ? family : null));
     }
 
-    // How each landing ended, over the whole raid in time order (at a tie: landings, then breaks, then deaths). A break ends
-    // the oldest running mez on that name and leaves a mob of it awake; a landing mezzes an awake one again if there is one,
-    // else refreshes the oldest running mez on that name at least RemezGap seconds old (a new mob when there's none); a death
-    // takes an awake one; a mez running past its longest duration wore off, and its mob is awake.
-    private static void Hold(List<Break> breaks, List<Landing> landings, List<(DateTime Time, string Mob)> deaths)
+    // How each landing ended, over the whole raid in time order (at a tie: landings, then wear-offs, then breaks, then
+    // deaths). A break ends the oldest running mez on that name (its caster's, when their wear-off came with it) and leaves a
+    // mob of it awake; a landing mezzes an awake one again if there is one, else refreshes the oldest running mez on that name
+    // at least RemezGap seconds old (a new mob when there's none); any other wear-off ends its caster's oldest running mez on
+    // that name at least RemezGap seconds old and leaves its mob awake, else is the line of one of theirs just broken or
+    // mezzed again, else gives its time to one of theirs taken to have worn off; a death takes an awake one; a mez running
+    // past its longest duration wore off, and its mob is awake. A wear-off also names the caster of a mez nobody was seen
+    // casting, and its spell when the logs couldn't say which.
+    private static void Hold(List<Break> breaks, List<Landing> landings, List<(DateTime Time, string Mob)> deaths,
+        List<WearOff> wearOffs, MezSpells mez)
     {
         var open = new Dictionary<string, List<Landing>>(Names);
+        var ended = new Dictionary<string, List<Landing>>(Names);
         var awake = new Dictionary<string, int>(Names);
+        List<Landing> Of(Dictionary<string, List<Landing>> map, string mob) => map.TryGetValue(mob, out var list) ? list : map[mob] = [];
+        void Wake(string mob) => awake[mob] = awake.GetValueOrDefault(mob) + 1;
+        bool Take(string mob)
+        {
+            if (awake.GetValueOrDefault(mob) == 0) return false;
+            awake[mob]--;
+            return true;
+        }
+        void End(List<Landing> running, Landing l, string end, DateTime at)
+        {
+            (l.End, l.Held) = (end, (int)(at - l.Time).TotalSeconds);
+            running.Remove(l);
+            Of(ended, l.Mob).Add(l);
+        }
         void Expire(DateTime now)
         {
             foreach (var (mob, running) in open)
@@ -141,23 +178,64 @@ public static class CrowdControl
                 {
                     if (l.Seconds is not { } seconds || l.Time.AddSeconds(seconds) >= now) return false;
                     (l.End, l.Held) = (WoreOff, seconds);
-                    awake[mob] = awake.GetValueOrDefault(mob) + 1;
+                    Of(ended, mob).Add(l);
+                    Wake(mob);
                     return true;
                 });
             }
         }
-        List<Landing> Running(string mob) => open.TryGetValue(mob, out var list) ? list : open[mob] = [];
-        void Wake(string mob) => awake[mob] = awake.GetValueOrDefault(mob) + 1;
-        bool Take(string mob)
+        // Whether a wear-off can be this landing's: cast by its caster or by no one the logs showed, and of its spell (when
+        // the landing names none, a spell that lands with its message).
+        bool Theirs(Landing l, WearOff w) =>
+            (l.Caster.Length == 0 || Names.Equals(l.Caster, w.Caster)) &&
+            (l.Spell is { } named ? named.Split(" / ").Any(n => SameFamily(n, w.Spell)) : mez.Lands(w.Spell, l.Message));
+        // The oldest landing the wear-off can be, the caster's own before one nobody was seen casting.
+        Landing? Pick(IEnumerable<Landing> candidates, WearOff w)
         {
-            if (awake.GetValueOrDefault(mob) == 0) return false;
-            awake[mob]--;
-            return true;
+            Landing? unknown = null;
+            foreach (var l in candidates.Where(l => Theirs(l, w)))
+            {
+                if (l.Caster.Length > 0) return l;
+                unknown ??= l;
+            }
+            return unknown;
+        }
+        // The wear-off names the caster, and the spell when the landing's message is several spells'.
+        void Claim(Landing l, WearOff w)
+        {
+            if (l.Caster.Length == 0) l.Caster = w.Caster;
+            if (l.Spell is null || l.Spell.Contains(" / ", StringComparison.Ordinal)) l.Spell = w.Spell;
+        }
+        // The caster's mez taken to have worn off at the end of its longest duration that was still running when their
+        // wear-off came (a whole-second stamp later, or focus effects the game's files don't show): the last to end, the
+        // caster's own before one nobody was seen casting.
+        Landing? Late(WearOff w, DateTime now)
+        {
+            var late = Of(ended, w.Mob).Where(l => l is { End: WoreOff, Seen: false, Seconds: { } most } && Theirs(l, w) &&
+                (now - l.Time).TotalSeconds <= 2 * most).ToList();
+            return late.LastOrDefault(l => l.Caster.Length > 0) ?? late.LastOrDefault();
         }
 
+        // A broken mez gives both the break and its caster's wear-off: each break takes the nearest wear-off on that name
+        // within PairSeconds, one to one. Both lists are in time order.
+        var pairs = new List<(double Gap, int Break, int Off)>();
+        for (int w = 0, first = 0; w < wearOffs.Count; w++)
+        {
+            var off = wearOffs[w];
+            while (first < breaks.Count && (off.Time - breaks[first].Time).TotalSeconds > PairSeconds) first++;
+            for (var b = first; b < breaks.Count && (breaks[b].Time - off.Time).TotalSeconds <= PairSeconds; b++)
+                if (Names.Equals(breaks[b].Mob, off.Mob)) pairs.Add((Math.Abs((breaks[b].Time - off.Time).TotalSeconds), b, w));
+        }
+        var partner = new int[breaks.Count];
+        Array.Fill(partner, -1);
+        var paired = new bool[wearOffs.Count];
+        foreach (var (_, b, w) in pairs.OrderBy(p => p.Gap).ThenBy(p => p.Break).ThenBy(p => p.Off))
+            if (partner[b] < 0 && !paired[w]) (partner[b], paired[w]) = (w, true);
+
         var steps = landings.Select((l, i) => (l.Time, Order: 0, Index: i))
-            .Concat(breaks.Select((b, i) => (b.Time, Order: 1, Index: i)))
-            .Concat(deaths.Select((d, i) => (d.Time, Order: 2, Index: i)))
+            .Concat(wearOffs.Select((w, i) => (w.Time, Order: 1, Index: i)).Where(s => !paired[s.Index]))
+            .Concat(breaks.Select((b, i) => (b.Time, Order: 2, Index: i)))
+            .Concat(deaths.Select((d, i) => (d.Time, Order: 3, Index: i)))
             .OrderBy(s => s.Time).ThenBy(s => s.Order).ThenBy(s => s.Index);
         foreach (var (time, order, index) in steps)
         {
@@ -165,23 +243,48 @@ public static class CrowdControl
             if (order == 0)
             {
                 var landing = landings[index];
-                var running = Running(landing.Mob);
+                var running = Of(open, landing.Mob);
                 if (!Take(landing.Mob) && running.FirstOrDefault(l => (time - l.Time).TotalSeconds >= RemezGap) is { } old)
-                {
-                    (old.End, old.Held) = (Remezzed, (int)(time - old.Time).TotalSeconds);
-                    running.Remove(old);
-                }
+                    End(running, old, Remezzed, time);
                 running.Add(landing);
             }
             else if (order == 1)
             {
-                var b = breaks[index];
-                var running = Running(b.Mob);
-                if (running.Count > 0)
+                var w = wearOffs[index];
+                var running = Of(open, w.Mob);
+                if (Pick(running.Where(l => (time - l.Time).TotalSeconds >= RemezGap), w) is { } off)
                 {
-                    var broken = running[0];
-                    (broken.End, broken.Held, broken.By) = (Broken, (int)(time - broken.Time).TotalSeconds, b.By);
-                    running.RemoveAt(0);
+                    Claim(off, w);
+                    off.Seen = true;
+                    End(running, off, WoreOff, time);
+                    Wake(w.Mob);
+                }
+                // Else the line of one of theirs just broken or mezzed again, or one that ran longer than its estimate.
+                else if (!Of(ended, w.Mob).Any(l => l.End is Broken or Remezzed && Theirs(l, w) &&
+                    (time - l.Time.AddSeconds(l.Held)).TotalSeconds is >= 0 and <= PairSeconds) && Late(w, time) is { } late)
+                {
+                    Claim(late, w);
+                    (late.Seen, late.Held) = (true, (int)(time - late.Time).TotalSeconds);
+                }
+            }
+            else if (order == 2)
+            {
+                var b = breaks[index];
+                var running = Of(open, b.Mob);
+                var w = partner[index] >= 0 ? wearOffs[partner[index]] : null;
+                var broken = w is null ? null : Pick(running, w);
+                if (broken is null && w is not null && Late(w, time) is { } late)
+                {
+                    // Its caster's mez, running longer than its estimate; its mob was taken to be awake already.
+                    Claim(late, w);
+                    (late.End, late.Held, late.By) = (Broken, (int)(time - late.Time).TotalSeconds, b.By);
+                    continue;
+                }
+                if (broken is not null) Claim(broken, w!);
+                if ((broken ?? running.FirstOrDefault()) is { } woken)
+                {
+                    woken.By = b.By;
+                    End(running, woken, Broken, time);
                 }
                 Wake(b.Mob);
             }
@@ -190,6 +293,13 @@ public static class CrowdControl
         foreach (var running in open.Values)
             foreach (var l in running)
                 if (l.Seconds is { } seconds) (l.End, l.Held) = (WoreOff, seconds);
+    }
+
+    // "Ensorcelling Wave Rk. III" and "Ensorcelling Wave", or "Beam of Slumber II" and "Beam of Slumber" (SpellTable.Base).
+    private static bool SameFamily(string a, string b)
+    {
+        var (x, y) = (SpellBook.Family(a.Trim()), SpellBook.Family(b.Trim()));
+        return Names.Equals(x, y) || Names.Equals(SpellTable.Base(x), SpellTable.Base(y));
     }
 
     // The fight an event belongs to: the one it's in, else the nearest it comes up to Before seconds ahead of or follows by
@@ -248,10 +358,10 @@ public static class CrowdControl
         }
 
         var mezzes = landings.Select(l => new CcLanding(At(l.Time), table.Name(l.Mob), l.Spell is null ? -1 : table.Text(l.Spell),
-            table.Text(l.Message), Who(l.Caster), l.Held, l.End, Who(l.By))).ToArray();
+            table.Text(l.Message), Who(l.Caster), l.Held, l.End, Who(l.By), l.Seen)).ToArray();
         var casters = mezzes.GroupBy(l => l.Caster).Select(g => new CcCaster(g.Key, g.Count(), g.Count(l => l.End == Broken),
             g.Count(l => l.End == Remezzed), g.Count(l => l.End == WoreOff), g.Count(l => l.End == Open),
-            g.Where(l => l.End == Broken).Sum(l => l.Held)))
+            g.Where(l => l.End == Broken).Sum(l => l.Held), g.Count(l => l.Seen)))
             .OrderBy(c => c.Name < 0).ThenByDescending(c => c.Landed).ThenBy(c => c.Name < 0 ? "" : table.Text(c.Name), Names).ToArray();
 
         var pets = new List<int[]>();
@@ -322,8 +432,10 @@ public static class CrowdControl
 // woken first. Pets: [pet, owner] for the pets named here.
 // Landings: every mez that landed on a mob, in time order: Spell (-1 when the logs can't say which), Message (what others saw
 // after the mob's name), Caster (-1 when unknown), and how it ended (End, CrowdControl.Broken and the rest) after Held seconds
-// (-1 when open): broken (By woke it), remezzed, wore off (an estimate: its longest duration) or open (no known duration).
-// Casters: per caster (Name -1 for unknown), their landings by how they ended, and Held: the seconds the broken ones held.
+// (-1 when open): broken (By woke it), remezzed, wore off or open (no known duration). Seen: it wore off when its caster's
+// own log said; a wore off without it is an estimate (its longest duration).
+// Casters: per caster (Name -1 for unknown), their landings by how they ended, Held: the seconds the broken ones held, and
+// Seen: how many wore off when their log said.
 public sealed record CcFight(int Number, string Start, int Seconds, string[] Names, CcBreak[] Breaks, CcGroup[] Groups,
     CcPlayer[] Players, int[][] Pets, CcLanding[] Landings, CcCaster[] Casters);
 
@@ -333,9 +445,9 @@ public sealed record CcGroup(int By, int At, int Until, int Mobs);
 
 public sealed record CcPlayer(int Name, int Breaks, int Ae, int Woken);
 
-public sealed record CcLanding(int At, int Mob, int Spell, int Message, int Caster, int Held, string End, int By);
+public sealed record CcLanding(int At, int Mob, int Spell, int Message, int Caster, int Held, string End, int By, bool Seen);
 
-public sealed record CcCaster(int Name, int Landed, int Broken, int Remezzed, int WoreOff, int Open, int Held);
+public sealed record CcCaster(int Name, int Landed, int Broken, int Remezzed, int WoreOff, int Open, int Held, int Seen);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(CcFight))]

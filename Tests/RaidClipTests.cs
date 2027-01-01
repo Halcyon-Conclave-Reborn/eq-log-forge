@@ -30,6 +30,7 @@ public sealed class RaidClipTests
             Line(6, "LOADING, PLEASE WAIT..."),
             Line(7, "Fennix says, 'My leader is Aria.'"),
             Line(8, "A giant has been awakened by Bob."),
+            Line(8, "Your Mesmerize spell has worn off of a giant."),
             Line(9, "You have entered Plane of Fear."),
             Line(10, "Returning to Bind Location. Please wait..."),
             Line(299, "A fiery chest has been defeated by a group of hardy adventurers! Please join us in congratulating Bob " +

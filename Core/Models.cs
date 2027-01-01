@@ -4,8 +4,9 @@ namespace Forge;
 // them is combat, so they never start, extend or split a fight:
 // - Ability: Actor activated Spell ("Deadlifts activates Shield Topple Rk. III.").
 // - Effect: Spell's message landed on Target (Amount 1; "Deadlifts is fortified by Brell's Stone Balm.") or wore off
-//   (Amount 0). Actor is the caster only when the logs show it. Only the game's own spell messages are read, never
-//   typed emotes. SpellBook tells buffs from debuffs and how long they last.
+//   (Amount 0). Actor is the caster only when the logs show it, as in a caster's own "Your Mesmerize spell has worn off of
+//   a gnoll." (Local). Only the game's own spell messages are read, never typed emotes. SpellBook tells buffs from debuffs
+//   and how long they last.
 // - Interrupt: Actor's Spell was interrupted.
 // - Unconscious: Target was knocked unconscious (Amount 1), or came to again (Amount 0).
 // - Taunt: Actor taunted Target (Amount 1), or failed to (Amount 0).
@@ -28,7 +29,7 @@ public sealed record Observation(DateTime Time, int Line, EventKind Kind, string
         EventKind.Effect or EventKind.Interrupt or EventKind.Unconscious or EventKind.Taunt or EventKind.Speech or
         EventKind.MezBreak || (Kind == EventKind.Identity && Actor.Length > 0));
     // An Effect only the log's owner saw (a wear-off, or a landing with no message for others): kept out of the master
-    // log, it reaches the views through Raid.OwnEffects.
+    // log, it reaches the views through Raid.OwnEffects. That includes their own spell wearing off someone else.
     public bool Local { get; init; }
     // The spell, ability or effect a Cast, Ability, Effect or Interrupt names, as the game spells it.
     public string? Spell { get; init; }
