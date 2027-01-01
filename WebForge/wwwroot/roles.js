@@ -370,8 +370,10 @@
   // ---------- Drawing ----------
 
   const num = (text, cls, attrs) => el('td', { class: `num${cls ? ` ${cls}` : ''}`, ...attrs }, text);
+  // The role views use their own class names and attributes (rl-more, rl-stat, rl-cmp-all, data-who), not the Abilities
+  // tab's (more, ac-stat, ac-cmp-all, data-player), which its checks read across the whole tab.
   const more = (list, limit, state, key, label, redraw) => list.length <= limit || state[key] ? null
-    : el('button', { type: 'button', class: 'more', onclick: () => { state[key] = true; redraw(); } }, `Show all ${count(list.length)} ${label}`);
+    : el('button', { type: 'button', class: 'rl-more', onclick: () => { state[key] = true; redraw(); } }, `Show all ${count(list.length)} ${label}`);
   const table = (cls, heads, rows, attrs = {}) => el('div', { class: 'ac-table-box' },
     el('table', { class: `ac-table ${cls}`, ...attrs },
       el('thead', {}, el('tr', {}, heads.map((h, i) => h instanceof Node ? h : el('th', { class: i ? 'num' : null }, h)))),
@@ -548,14 +550,14 @@
       const m = median(mates.map(pick).filter((x) => x !== null));
       return m === null ? null : `${many(c)}' median ${show(m)}`;
     };
-    const stat = (label, value, sub, attrs) => el('div', { class: 'ac-stat', ...attrs },
+    const stat = (label, value, sub, attrs) => el('div', { class: 'rl-stat', ...attrs },
       el('div', { class: 'k' }, label), el('div', { class: 'v' }, value), el('div', { class: 's', title: sub }, sub ?? ''));
     const overheal = overhealOf(h.all);
     const tanks = built.tanks;
     const share = (x) => x.all.amount > 0 ? x.toTanks / x.all.amount : null;
     const fights = el('span', {}, built.fights === 1 ? 'the picked fight' : `the ${built.fights} picked fights`);
     const stats = el('div', {
-      class: 'ac-stats rl-heal', 'data-player': a.name, 'data-healing': h.all.amount, 'data-hits': h.all.hits, 'data-overheal': h.all.overheal,
+      class: 'rl-stats rl-heal', 'data-player': a.name, 'data-healing': h.all.amount, 'data-hits': h.all.hits, 'data-overheal': h.all.overheal,
       'data-known': h.all.known, 'data-tanks': tanks.map((t) => t.name).join(','), 'data-to-tanks': h.toTanks, 'data-casts': h.casts,
       'data-active': h.active, 'data-gap': h.gap ? h.gap.seconds : '', 'data-gap-fight': h.gap ? h.gap.number : '', 'data-gap-from': h.gap ? h.gap.from : ''
     },
@@ -640,14 +642,15 @@
       }
     });
     const order = [...rows.values()].sort((a, b) => b.by.size - a.by.size || b.total - a.total || a.name.localeCompare(b.name));
-    const heads = ['Spell or ability', ...players.map((p) => el('th', { class: 'num', 'data-player': p.name }, p.name))];
+    // A heading row of its own for each table (a node can't be in two).
+    const heads = (first) => [first, ...players.map((p) => el('th', { class: 'num', 'data-who': p.name }, p.name))];
     const damage = order.length ? [
       el('h3', {}, 'Damage by spell'),
       el('p', { class: 'hint' }, 'Each one\'s damage per use of every spell or ability that did damage (its damage over time and procs named ' +
         'after it too), over the picked time; hover for the uses and per cast second. The most per use in a row is in bold.'),
-      table('rl-cmp-value', heads, [
-        el('tr', { class: 'ac-cmp-all' }, el('td', { class: 'name strong' }, 'All damage'),
-          values.map((v, i) => num(compact(v.total), 'strong', { 'data-player': players[i].name, 'data-damage': v.total, title: `${players[i].name}: ${count(v.total)} damage` }))),
+      table('rl-cmp-value', heads('Spell or ability'), [
+        el('tr', { class: 'rl-cmp-all' }, el('td', { class: 'name strong' }, 'All damage'),
+          values.map((v, i) => num(compact(v.total), 'strong', { 'data-who': players[i].name, 'data-damage': v.total, title: `${players[i].name}: ${count(v.total)} damage` }))),
         ...order.map((row) => {
           const best = row.by.size > 1 ? Math.max(...[...row.by.values()].map((r) => r.perUse)) : null;
           return el('tr', { 'data-family': row.name, 'data-users': row.by.size },
@@ -655,9 +658,9 @@
             players.map((p, i) => {
               const r = row.by.get(i);
               return r ? num(count(r.perUse), r.perUse === best ? 'strong' : '', {
-                'data-player': p.name, 'data-damage': r.damage, 'data-uses': r.uses,
+                'data-who': p.name, 'data-damage': r.damage, 'data-uses': r.uses,
                 title: `${p.name}: ${plural(r.uses, 'use')}, ${count(r.damage)} damage` + (r.perSecond === null ? '' : `, ${count(r.perSecond)} per cast second`)
-              }) : num('—', 'muted', { 'data-player': p.name, 'data-damage': 0, 'data-uses': 0, title: `${p.name} did no damage with it` });
+              }) : num('—', 'muted', { 'data-who': p.name, 'data-damage': 0, 'data-uses': 0, title: `${p.name} did no damage with it` });
             }));
         })
       ])
@@ -668,7 +671,7 @@
       el('p', { class: 'hint' }, 'Over the whole of the picked fights. Main tanks are the raiders the mobs hit most in melee' +
         (built.tanks.length ? ` (${built.tanks.map((t) => t.name).join(', ')})` : '') + '; casts a minute and the longest stretch without a ' +
         'cast are over the fights each one cast in.'),
-      table('rl-cmp-heal', heads, [
+      table('rl-cmp-heal', heads(''), [
         ['Healing', 'healing', (h) => h.all.amount, (h) => compact(h.all.amount)],
         ['To main tanks', 'tanks', (h) => h.toTanks, (h) => h.all.amount ? percent(h.toTanks, h.all.amount) : '—'],
         ['Overheal', 'overheal', (h) => h.all.overheal, (h) => overhealOf(h.all) === null ? '—' : percent(h.all.overheal, h.all.amount + h.all.overheal)],
@@ -677,7 +680,7 @@
       ].map(([label, id, raw, text]) => el('tr', { 'data-row': id },
         el('td', { class: 'name' }, label),
         heals.map((h, i) => num(text(h), h.all.amount || id === 'casts' || id === 'gap' ? '' : 'muted', {
-          'data-player': players[i].name, 'data-value': raw(h), title: id === 'gap' && h.gap ? where(h.gap) : null
+          'data-who': players[i].name, 'data-value': raw(h), title: id === 'gap' && h.gap ? where(h.gap) : null
         })))))
     ] : [];
     return [...damage, ...healing];
