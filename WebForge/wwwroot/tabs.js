@@ -19,6 +19,7 @@
     { key: 'damageDone', name: 'Damage Done' },
     { key: 'healing', name: 'Healing' },
     { key: 'damageTaken', name: 'Damage Taken' },
+    { key: 'tanking', name: 'Tanking', soon: 'Who the mobs swung at, the tanks\' aggro abilities, and the mobs\' hits on others than their tank.' },
     { key: 'deaths', name: 'Deaths', soon: 'Each death with what led up to it: the hits, heals and effects in the last seconds.' },
     { key: 'abilities', name: 'Abilities', soon: 'Every ability and spell used in the pick: who used it, on whom, and how often.' },
     { key: 'buffs', name: 'Buffs & Debuffs', soon: 'Which buffs and debuffs were up, on whom, and for how long.' },

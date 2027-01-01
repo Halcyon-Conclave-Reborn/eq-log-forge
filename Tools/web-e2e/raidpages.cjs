@@ -21,7 +21,9 @@
 //   from the stored breakdown-N.json (which must equal the engine's), to the picker's rows (breakdown.cjs); the stored
 //   events-N.json must equal the engine's, and the Events tab's rows the stored master log's lines (events.cjs);
 //   the Abilities and Buffs & Debuffs tabs, from the stored actions-N.json (which must equal the engine's, its spells
-//   begun the stored master log's cast lines), must add up (actions.cjs);
+//   begun the stored master log's cast lines), must add up (actions.cjs); so must the Tanking tab, from the stored
+//   tanking-N.json (which must equal the engine's and agree with its actions and the stored master log), and show the
+//   case's facts; a raid merged before it says so (tanking.cjs);
 // - each part is read in its tab of the report; every tab opens, the Damage Done, Healing and Damage Taken tables match
 //   the Summary, Back/Forward step through tabs and open rows, a copied address (tab, open row, pick) opens the same in
 //   a fresh page, the old raid.html#<id> still opens the report, and only another raid's address reloads (tabs.cjs);
@@ -55,7 +57,7 @@
 // must show without scrolling with its steps hidden until it is pressed (and again after Close), and clicking a row of
 // the raid list must open its raid.
 // Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, events-*.png, graphs-*.png,
-// tab-*.png, meter-*.png, overheal-*.png, address-fresh.png, add-my-log/*.png, start-from-log/*.png.
+// tab-*.png, meter-*.png, overheal-*.png, tanking*.png, address-fresh.png, add-my-log/*.png, start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -77,6 +79,7 @@ const { checkDeaths } = require('./deaths.cjs');
 const { checkOverheal, checkOldOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
 const actions = require('./actions.cjs');
+const tanking = require('./tanking.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
@@ -376,6 +379,7 @@ function native(reference, start, end, clips, folder) {
       for (const f of got.fights.fights) got[`deaths-${f.number}`] = await call('deaths', { number: f.number });
       for (const f of got.fights.fights) got[`graphs-${f.number}`] = await call('graphs', { number: f.number });
       for (const f of got.fights.fights) got[`actions-${f.number}`] = await call('actions', { number: f.number });
+      for (const f of got.fights.fights) got[`tanking-${f.number}`] = await call('tanking', { number: f.number });
       got.loot = await call('loot', { settings: JSON.stringify({ everything: true }) });
       got.lootSettings = [];
       for (const s of lootSettings) got.lootSettings.push(await call('loot', { settings: JSON.stringify(s) }));
@@ -446,6 +450,10 @@ function native(reference, start, end, clips, folder) {
       Object.assign(r.actions, cast.r);
       for (const p of cast.problems) problem(`actions: ${p}`);
     }
+    // Each fight's tanking, against the engine's, its actions and the stored master log (tanking.cjs).
+    const tankStored = await tanking.checkStored({ read, engine, manifest, master });
+    r.tanking = tankStored.r;
+    for (const p of tankStored.problems) problem(`tanking: ${p}`);
     if (manifest.fights !== engine.fights.fights.length) problem(`the manifest lists ${manifest.fights} fights, the engine ${engine.fights.fights.length}`);
     // What the raid fought: the case's bosses, and the name they suggest kept beside the creator's title, never over it.
     for (const p of encounterProblems(c, engine.encounters.encounters)) problem(p);
@@ -630,6 +638,13 @@ function native(reference, start, end, clips, folder) {
     if (r.page.download !== stored + manifest.fileName) problem(`the download link is ${r.page.download}`);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(folder, 'raid.png'), fullPage: true });
+    // Tanking, from the stored tanking-N.json; a raid merged before it says so (tanking.cjs).
+    const tank = await tanking.checkCase(page, folder, c.name, configPath);
+    r.page.tanking = tank.r;
+    for (const p of tank.problems) problem(`raid.html's tanking: ${p}`);
+    const oldTanking = await tanking.checkOld(browser, `${base}raid.html#${id}`, stored, folder);
+    r.page.oldTanking = oldTanking.r;
+    for (const p of oldTanking.problems) problem(`raid.html's old tanking: ${p}`);
 
     // A reader without the edit link sees no editor (nor its Settings button); the header offers the rest.
     const reader = await browser.newPage();

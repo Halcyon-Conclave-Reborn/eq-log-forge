@@ -32,6 +32,9 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // And every fight's actions-N.json, the Abilities and Buffs & Debuffs tabs' casts and effects: not for raids built
     // before them, nor when they failed.
     public bool Actions { get; init; }
+    // And every fight's tanking-N.json, the Tanking tab's swings, aggro abilities, aggro pulls and early deaths: not for
+    // raids built before it, nor when the segments or it failed.
+    public bool Tanking { get; init; }
     // How far each merged log's clock is from the reference's, in seconds to add to its times (Alignment.Offset), by
     // character: what RaidTimeZone reads the raid's time zone from. Not stored in manifest.json.
     [JsonIgnore]
@@ -62,6 +65,8 @@ public static class Builder
     public static string Graph(int number) => $"graphs-{number}.json";
     // A fight's casts, abilities, interrupts and spell effects (RaidActions), numbered like fight-N.json.
     public static string Actions(int number) => $"actions-{number}.json";
+    // A fight's swings at the raid, aggro abilities, aggro pulls and early deaths (Forge.Tanking), numbered like fight-N.json.
+    public static string Tanking(int number) => $"tanking-{number}.json";
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -208,6 +213,24 @@ public static class Builder
             foreach (var file in Directory.EnumerateFiles(output, "actions-*.json")) File.Delete(file);
             skipped?.Invoke("actions-N.json", e);
         }
+        var tanking = false;
+        if (segments is not null)
+        {
+            try
+            {
+                foreach (var fight in Forge.Tanking.Build(view, segments))
+                {
+                    token.ThrowIfCancellationRequested();
+                    Write(Tanking(fight.Number), JsonSerializer.Serialize(fight, TankingJson.Default.TankingFight));
+                }
+                tanking = true;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                foreach (var file in Directory.EnumerateFiles(output, "tanking-*.json")) File.Delete(file);
+                skipped?.Invoke("tanking-N.json", e);
+            }
+        }
         var shifts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var alignment in raid.Result.Alignments)
             if (alignment.Offset is int shift) shifts[alignment.Character] = shift;
@@ -216,7 +239,7 @@ public static class Builder
             encounters.Fought, RaidRoster.Of(raid))
         {
             Segments = segments is not null, Breakdown = breakdowns, Events = events, Deaths = deaths, Graphs = graphs,
-            Actions = actions, Shifts = shifts
+            Actions = actions, Tanking = tanking, Shifts = shifts
         };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;
