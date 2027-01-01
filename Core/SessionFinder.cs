@@ -93,6 +93,12 @@ public static partial class SessionFinder
             seen.Clear();
         }
 
+        // The session reaches this time: a clock set back a little (see ClockStep) never moves its end back.
+        void Reach(DateTime time)
+        {
+            if (time > last) last = time;
+        }
+
         LogReader.Scan(source, token, (time, line, action) =>
         {
             var text = action.TrimEnd();
@@ -114,7 +120,7 @@ public static partial class SessionFinder
                     EqParser.Parse(time, line, source.Character, action.ToString()) is
                         { Loot.Action: not (LootAction.Defeated or LootAction.Random or LootAction.MasterLooter or LootAction.MasterLooterEnd) })
                 {
-                    last = time;
+                    Reach(time);
                     return;
                 }
                 if (time == lastCombat || !LooksLikeCombat(action) ||
@@ -127,7 +133,7 @@ public static partial class SessionFinder
             if (signal == Signal.Context)
             {
                 // Zoning in after logging back in doesn't extend the session before, so a join after it is still a relog.
-                if (start.HasValue && time - last <= TimeSpan.FromMinutes(5) && !(login > last)) last = time;
+                if (start.HasValue && time - last <= TimeSpan.FromMinutes(5) && !(login > last)) Reach(time);
                 else context = time;
                 return;
             }
@@ -167,6 +173,7 @@ public static partial class SessionFinder
                         time - loggedIn <= Reinvite;
                     Finish();
                     start = time;
+                    last = time;
                     joined = true;
                     relog = relogged;
                     if (invitation is DateTime sent && time >= sent && time - sent <= RejoinGap)
@@ -180,7 +187,7 @@ public static partial class SessionFinder
             {
                 if (start.HasValue)
                 {
-                    last = time;
+                    Reach(time);
                     Finish(true);
                 }
                 return;
@@ -197,7 +204,8 @@ public static partial class SessionFinder
             var fresh = start is null;
             start ??= context is DateTime nearby && time >= nearby && time - nearby <= TimeSpan.FromMinutes(5)
                 ? nearby : time;
-            last = time;
+            if (fresh) last = time;
+            else Reach(time);
             Claim(time, fresh);
             if (signal == Signal.Roster && who != null) names.Add(who);
         });

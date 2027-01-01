@@ -292,6 +292,33 @@ public sealed class SessionFinderTests
     }
 
     [TestMethod]
+    public void AClockSetBackNeverMovesTheSessionEndBack()
+    {
+        // Fighting until 20:58:50, then the clock is corrected back to 20:56:10, and the log ends at 20:56:40 with a hit,
+        // a zone line or leaving the raid: the raid still ends at 20:58:50, with the last kill.
+        var from = Evening.Date.AddHours(20);
+        (int, string)[] before = [(0, Invite), (5, Join), (10, Hit), (3530, Hit), (3370, Hit)];
+        string[] ends = [Hit, "You have entered The Plane of Knowledge.", "You have left the raid."];
+        for (var i = 0; i < ends.Length; i++)
+        {
+            var raid = SessionFinder.Find(WriteFrom(from, $"eqlog_Aria_teek_{i}.txt", [.. before, (3400, ends[i])])).Single();
+            Assert.AreEqual((from.AddSeconds(5), from.AddSeconds(3530), i == 2), (raid.Start, raid.End, raid.Left), ends[i]);
+        }
+        // The same in two files, the second written after the correction.
+        var whole = SessionFinder.Find(WriteFrom(from, "eqlog_Aria_teek.txt", [.. before, (3400, Hit)])).ToArray();
+        CollectionAssert.AreEqual(whole, SessionFinder.Find([WriteFrom(from, "eqlog_Aria_teek_a.txt", before[..4]),
+            WriteFrom(from, "eqlog_Aria_teek_b.txt", [.. before[4..], (3400, Hit)])]).ToArray());
+    }
+
+    [TestMethod]
+    public void AClockSetBackAfterTheFirstFightNeverEndsBeforeItStarts()
+    {
+        var from = Evening.Date.AddHours(20);
+        var fight = SessionFinder.Find(WriteFrom(from, "eqlog_Aria_teek.txt", (0, Hit), (-120, Hit))).Single();
+        Assert.AreEqual((from, from), (fight.Start, fight.End));
+    }
+
+    [TestMethod]
     public void RelogIntoAnotherRaidOrMuchLaterStaysSeparate()
     {
         // Invited by someone the first raid never named, and nobody from it in sight: another raid.
