@@ -59,8 +59,10 @@
       for (const key of ['title', 'reference', 'start', 'end']) if (!typed.has(key)) f[key].value = view[key];
       named(view.characters);
       found.replaceChildren(...(view.encounters.length ? view.encounters.map((row) => {
-        const where = row.raid ?? row.zone;
-        return el('li', {}, el('strong', {}, row.name), ` · ${where && where !== row.name ? `${where} · ` : ''}`,
+        // A zone shows shortened (a guild hall's address as "Guild Hall", zones.js), in full on hover.
+        const where = row.raid ?? window.ForgeZones?.short(row.zone) ?? row.zone;
+        return el('li', { title: row.raid ? null : window.ForgeZones?.title(row.zone) ?? null }, el('strong', {}, row.name),
+          ` · ${where && where !== row.name ? `${where} · ` : ''}`,
           row.killed ? `killed at ${clock(row.killed)}`
             : `${row.attempts} ${row.attempts === 1 ? 'attempt' : 'attempts'} from ${clock(row.start)}, not killed`);
       }) : [el('li', { class: 'muted' }, 'No raid bosses in it. Name the raid page yourself.')]));

@@ -26,7 +26,8 @@ public sealed record Observation(DateTime Time, int Line, EventKind Kind, string
         EventKind.Effect or EventKind.Interrupt or EventKind.Unconscious or EventKind.Taunt or EventKind.Speech ||
         (Kind == EventKind.Identity && Actor.Length > 0));
     // An Effect only the log's owner saw (a wear-off, or a landing with no message for others): kept out of the master
-    // log, it reaches the views through Raid.OwnEffects.
+    // log, it reaches the views through Raid.OwnEffects. Also a pet's report to its owner ("Fennix told you, 'Attacking
+    // a gnoll Master.'"), which reaches them through Raid.PetOwners.
     public bool Local { get; init; }
     // The spell, ability or effect a Cast, Ability, Effect or Interrupt names, as the game spells it.
     public string? Spell { get; init; }

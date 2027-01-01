@@ -213,10 +213,12 @@
             player</li>
           <li>Pets answering <code>/pet leader</code> (“Fennix says, 'My leader is Orlen.'”), so the parser knows whose
             pet it is</li>
+          <li>Your pet telling you what it attacks (“Fennix told you, 'Attacking a gnoll Master.'”), when it fought that
+            mob during the raid, so Forge can count the pet with you</li>
           <li>Only from 10 minutes before the raid to 5 minutes after, plus the last zone you entered</li>
         </ul>
         <ul class="never">
-          <li>Tells, and players' says and shouts (apart from that exact pet sentence and a charmed raider as above)</li>
+          <li>Tells, and players' says and shouts (apart from those exact pet sentences and a charmed raider as above)</li>
           <li>Emotes typed with <code>/em</code></li>
           <li>Guild, group, raid and chat channel messages</li>
           <li>OOC and auction</li>

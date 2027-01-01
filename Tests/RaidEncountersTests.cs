@@ -223,6 +223,21 @@ public sealed class RaidEncountersTests
     }
 
     [TestMethod]
+    [DataRow("Sunrise Village, 12 Lantern Way, Palatial Guild Hall", "Guild Hall")]
+    [DataRow("Sunrise Village, 7 Lantern Way, modest guild hall", "Guild Hall")]
+    [DataRow("Sunrise Village, 104 Market Street, Three Room House", "Three Room House")]
+    [DataRow("Sunrise Village, 105B Guild Way, Aureate Chalet Three Room", "Aureate Chalet Three Room")]
+    [DataRow("Sunrise Village", "Sunrise Village")]
+    [DataRow("Temple of Vorn, Upper Floors", "Temple of Vorn, Upper Floors")]
+    [DataRow("The Well: Terror in the Dark", "The Well: Terror in the Dark")]
+    public void AHouseOrGuildHallShowsAsItsBuildingNotItsAddress(string zone, string shown)
+    {
+        Assert.AreEqual(shown, ZoneNames.Short(zone));
+        var note = CoverageNote.Create(Build(Fight("Aria", "a rotdog pup", 100, 190), Zone("Aria", 0, zone), Zone("Borin", 0, zone)));
+        StringAssert.Contains(note.Split(Environment.NewLine)[0], $" · mostly {shown}");
+    }
+
+    [TestMethod]
     public void ARaiderTheRaidHealedIsNoBossAndANamedNpcWithABacktickIsNoPet()
     {
         var view = Build([

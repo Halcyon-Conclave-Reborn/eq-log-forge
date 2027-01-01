@@ -161,15 +161,25 @@
     });
   });
   document.addEventListener('forge:segments-pick', () => { if (call && seen) draw(); });
+  // Pets' deaths shown or left out (pets.js): a pet's death the reader had open closes with the rest of them.
+  document.addEventListener('forge:pets', () => {
+    if (!call) return;
+    const s = last?.selected;
+    if (s && view.selected && s.fight === view.selected.fight && s.index === view.selected.index && pets()?.hideDeath(s.who)) view.selected = null;
+    if (seen) draw();
+  });
 
   // ---------- The list ----------
+
+  const pets = () => window.ForgeViews.pets;
 
   const header = () => el('div', { class: 'dt-head' },
     el('h2', {}, 'Deaths'),
     el('p', { class: 'hint' }, 'What happened to each raider in the seconds before they died, as the logs saw it. EQ logs ' +
       'don\'t record hit points, so this is hits, heals, casts and what was said, not how much health was left.'));
 
-  // The deaths in the pick that have a timeline (players and pets), with their fight's data, in time order.
+  // The deaths in the pick that have a timeline (players, and pets when their deaths are shown), with their fight's
+  // data, in time order.
   async function deaths(mine) {
     const picks = window.ForgeViews.segments?.picks?.();
     if (!picks) {
@@ -186,16 +196,18 @@
     for (const p of picks) {
       const fight = fights.get(p.fight);
       const d = fight.deaths[p.index];
-      if (d?.ours) list.push(entry(fight, p.index, p.label));
+      if (d?.ours && (!p.pet || pets()?.deaths() !== false)) list.push(entry(fight, p.index, p.label, !!p.pet));
     }
     return list.sort((a, b) => a.at - b.at || a.fight.number - b.fight.number || a.index - b.index);
   }
 
-  function entry(fight, index, label) {
+  // A death; a pet's (pet) names its owner (owner), as the Summary's rows do.
+  function entry(fight, index, label, pet) {
     const d = fight.deaths[index];
     const blow = d.blow >= 0 ? d.rows[d.blow] : null;
-    return { fight, index, label, death: d, at: parse(fight.start) + d.at * 1000, who: fight.names[d.who],
-      killer: d.killer >= 0 ? fight.names[d.killer] : null, blow };
+    const who = fight.names[d.who];
+    return { fight, index, label, death: d, at: parse(fight.start) + d.at * 1000, who,
+      killer: d.killer >= 0 ? fight.names[d.killer] : null, blow, pet, owner: pet ? pets()?.ownerOf(who) ?? null : null };
   }
 
   async function draw() {
@@ -232,7 +244,11 @@
         try {
           const fight = await load(s.fight);
           if (mine !== drawing) return;
-          if (fight?.deaths[s.index]?.ours) selected = { ...entry(fight, s.index, null), outside: true };
+          if (fight?.deaths[s.index]?.ours) {
+            const e = entry(fight, s.index, null, !!pets()?.deadPet(fight.names[fight.deaths[s.index].who]));
+            // A pet's death while they're left out (a link to it) shows as one, in or out of the pick.
+            selected = { ...e, outside: pets()?.hideDeath(e.who) ? 'pet' : 'pick' };
+          }
         } catch { /* the death stays unselected */ }
       }
     }
@@ -262,6 +278,7 @@
       el('label', {}, 'Totals over ', el('select', { class: 'dt-totals', 'aria-label': 'Damage taken and healing received over how many seconds before each death',
         onchange: (e) => { view.window = +e.target.value; draw(); } },
       WINDOWS.map((w) => el('option', { value: w, selected: view.window === w }, `the last ${w} s`)))),
+      pets()?.checkbox('deaths') ?? null,
       el('span', { class: 'dt-count' }, `${plural(shown.length, 'death')}${shown.length < list.length ? ` of ${count(list.length)}` : ''} in the pick`));
     const table = rows.length === 0 ? el('p', { class: 'dt-empty' }, list.length ? 'No death matches the filters.' : 'Nobody died in the pick.') :
       el('div', { class: 'dt-scroll' }, el('table', { class: 'dt-list' },
@@ -278,12 +295,13 @@
           const names = d.fight.names;
           const blow = d.blow;
           const last3 = lastHits(d);
-          return el('tr', { class: `dt-row${isSelected(d) ? ' on' : ''}${d.outside ? ' outside' : ''}`,
-            'data-death': `${d.fight.number}/${d.index}`, 'aria-selected': isSelected(d) ? 'true' : 'false',
+          return el('tr', { class: `dt-row${d.pet ? ' pet' : ''}${isSelected(d) ? ' on' : ''}${d.outside ? ' outside' : ''}`,
+            'data-death': `${d.fight.number}/${d.index}`, 'data-pet': d.pet, 'data-owner': d.owner,
+            'aria-selected': isSelected(d) ? 'true' : 'false',
             onclick: () => { view.selected = { fight: d.fight.number, index: d.index }; draw(); } },
           el('td', { class: 'when' }, clock(d.at)),
           el('td', { class: 'num into' }, into(d.death.at)),
-          el('td', { class: 'who', title: d.who }, el('button', { type: 'button', class: 'bd-link' }, d.who)),
+          el('td', { class: 'who', title: d.owner ? `${d.who}, ${d.owner}'s pet` : d.who }, el('button', { type: 'button', class: 'bd-link' }, d.who)),
           el('td', { class: 'blow' }, blow ? [blow[4] >= 0 ? spell(names[blow[4]]) : 'A hit', ' ',
             el('span', { class: 'amount' }, `${count(blow[5])}${blow[6] % 2 ? ' ✦' : ''}`)] : el('span', { class: 'muted' }, 'Not seen in any log')),
           el('td', { class: 'killer', title: d.killer ?? null }, d.killer ?? '—'),
@@ -294,7 +312,7 @@
           total(d.death.taken, 'taken'),
           total(d.death.healed, 'healed'),
           el('td', { class: 'fight', title: `Fight ${d.fight.number}${d.label ? `: ${d.label}` : ''}` },
-            d.outside ? 'Outside the pick' : d.label ?? `Fight ${d.fight.number}`));
+            d.outside === 'pet' ? 'A pet\'s death, left out' : d.outside ? 'Outside the pick' : d.label ?? `Fight ${d.fight.number}`));
         }))));
     const more = rows.length > limit ? el('button', { type: 'button', class: 'more',
       onclick: () => { view.more = true; draw(); } }, `Show all ${count(rows.length)}`) : null;

@@ -100,13 +100,17 @@ public sealed class RaidSegmentsTests
         // A death goes with the mob that died, else the one that killed, else the whole fight. The raid's players and pets
         // are marked (Fennix is Aria's pet), not a mob or Cael, whom nobody fought or named in the raid, as in the Deaths
         // tab's timelines, so the tab can be counted before they load.
-        string Death(long[] d) => $"{d[0]} {segments.Actors[d[1]]} by {(d[2] < 0 ? "-" : segments.Actors[d[2]])} mob {d[3]}{(d[4] == 1 ? " raid" : "")}";
-        CollectionAssert.AreEqual(new[] { "41 Fennix by a decaying skeleton mob 1 raid", "50 Cael by - mob -1" }, trash.Deaths.Select(Death).ToArray());
+        string Death(long[] d) => $"{d[0]} {segments.Actors[d[1]]} by {(d[2] < 0 ? "-" : segments.Actors[d[2]])} mob {d[3]}" +
+            $"{(d[4] == 1 ? " raid" : "")}{(d[5] == 1 ? " pet" : "")}";
+        CollectionAssert.AreEqual(new[] { "41 Fennix by a decaying skeleton mob 1 raid pet", "50 Cael by - mob -1" }, trash.Deaths.Select(Death).ToArray());
         CollectionAssert.AreEqual(new[] { "100 Lilth by Borin mob 0" }, kill.Deaths.Select(Death).ToArray());
         CollectionAssert.AreEqual(new[] { "98 Corvin by Lilth mob 0 raid", "99 Dorn by Lilth mob 0 raid", "100 Borin by Lilth mob 0 raid" },
             wipe.Deaths.Select(Death).ToArray());
         CollectionAssert.AreEqual(DeathTimelines.Build(Night(), segments, new SpellBook([])).SelectMany(f => f.Deaths).Select(d => d.Ours).ToArray(),
             segments.Fights.SelectMany(f => f.Deaths).Select(d => d[4] == 1).ToArray());
+        // Whose pets are whose, so a page can fold each into its owner.
+        CollectionAssert.AreEquivalent(new[] { "Fennix Aria", "Aria`s pet Aria" },
+            segments.Pets.Select(p => $"{segments.Actors[p[0]]} {segments.Actors[p[1]]}").ToArray());
     }
 
     [TestMethod]

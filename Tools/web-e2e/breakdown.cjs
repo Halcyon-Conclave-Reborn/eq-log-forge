@@ -5,9 +5,10 @@
 //   the deaths must be the same;
 // - over each whole fight, the ability rows must add up to every actor's row in the Fights view's detail of that fight;
 // - clicking a Summary row must open the breakdown for that actor with the row's amount as its total, clicking a death
-//   must open the Deaths tab at it (its recap when it has no timeline), and an owner's breakdown must list their pets apart.
-// Screenshots: breakdown-dealt.png, breakdown-healing.png, breakdown-taken.png, breakdown-pets.png, breakdown-death.png and
-// breakdown-mob.png (the second mob picked alone).
+//   must open the Deaths tab at it (its recap when it has no timeline), and an owner's breakdown must have their pets'
+//   rows in its table, each labelled with the pet (pets.js, pets folded in), or list them apart (shown separately).
+// Screenshots: breakdown-dealt.png, breakdown-healing.png, breakdown-taken.png, breakdown-pets.png (folded in),
+// breakdown-pets-apart.png, breakdown-death.png and breakdown-mob.png (the second mob picked alone).
 const path = require('path');
 const { showView } = require('./views.cjs');
 
@@ -78,10 +79,11 @@ async function checkFights(page) {
   }, METRICS);
 }
 
-// Opens the actor's breakdown from a Summary row and checks its total; returns the row's actor or null.
+// Opens the actor's breakdown from a Summary row and checks its total; returns the row's actor or null. A folded pet's
+// own rows under its owner's (pets.js) aren't counted.
 async function clickRow(page, metric, problems, label, row = 0) {
   await showView(page, 'summary');
-  const tr = page.locator(`.seg-panel[data-metric="${metric}"] tbody tr`).nth(row);
+  const tr = page.locator(`.seg-panel[data-metric="${metric}"] tbody tr[data-actor]`).nth(row);
   if (!await tr.count()) return null;
   const actor = await tr.getAttribute('data-actor');
   const amount = Number(await tr.getAttribute('data-amount'));
@@ -125,24 +127,57 @@ async function checkClicks(page, folder) {
     await page.locator('dialog.bd-dialog').screenshot({ path: path.join(folder, `breakdown-${metric}.png`) });
     await close(page);
   }
-  // An owner whose pet did damage: the pet is listed apart, labelled with its owner.
-  const owner = await page.evaluate(async () => {
-    const mine = await window.ForgeViews.breakdown.sums(window.ForgeViews.segments.breakdown());
-    const rows = [...document.querySelectorAll('.seg-panel[data-metric="dealt"] tbody tr')].map((tr) => tr.dataset.actor);
-    const owners = Object.entries(mine.owners).filter(([pet]) => mine.actors[pet]?.dealt).map(([, o]) => o.toLowerCase());
-    const row = rows.findIndex((a) => owners.includes(a.toLowerCase()));
-    return row < 0 ? null : { row, pets: owners.filter((o) => o === rows[row].toLowerCase()).length };
-  });
-  if (owner) {
-    const actor = await clickRow(page, 'dealt', problems, 'everything', owner.row);
-    const pets = await page.locator('dialog.bd-dialog .bd-pet').count();
-    r.pets = { owner: owner.row, pets };
-    if (pets !== owner.pets) problems.push(`everything: ${actor}'s breakdown lists ${pets} pets, not ${owner.pets}`);
-    const of = await page.locator('dialog.bd-dialog .bd-pet .bd-pet-of').first().textContent().catch(() => '');
-    if (of !== `Pet of ${actor}`) problems.push(`everything: ${actor}'s pet is labelled "${of}"`);
-    await page.locator('dialog.bd-dialog').screenshot({ path: path.join(folder, 'breakdown-pets.png') });
+  // An owner whose pet did damage. Its pets folded in (pets.js, the default), the pets' abilities are in the owner's
+  // table, each labelled with the pet's name, and the header names them; shown separately (or on a raid page that
+  // doesn't name the owners), the pets are listed apart, each labelled with its owner.
+  const known = await page.evaluate(() => !!window.ForgeViews.pets?.known());
+  const was = known ? await page.evaluate(() => window.ForgeViews.pets.separate()) : null;
+  r.pets = {};
+  for (const mode of known ? ['folded', 'separate'] : ['apart']) {
+    if (known) await page.evaluate((s) => window.ForgeViews.pets.set({ separate: s }), mode === 'separate');
+    const owner = await page.evaluate(async () => {
+      const P = window.ForgeViews.pets;
+      const mine = await window.ForgeViews.breakdown.sums(window.ForgeViews.segments.breakdown());
+      const rows = [...document.querySelectorAll('.seg-panel[data-metric="dealt"] tbody tr[data-actor]')].map((tr) => tr.dataset.actor);
+      const petsOf = (o) => P?.known() ? P.petsOf(o).map((p) => p.toLowerCase())
+        : Object.entries(mine.owners).filter(([, x]) => x.toLowerCase() === o.toLowerCase()).map(([pet]) => pet);
+      const row = rows.findIndex((a) => petsOf(a).some((p) => mine.actors[p]?.dealt));
+      return row < 0 ? null : { row, pets: petsOf(rows[row]).filter((p) => mine.actors[p]?.dealt).sort() };
+    });
+    if (!owner) continue;
+    const label = `everything (pets ${mode})`;
+    const actor = await clickRow(page, 'dealt', problems, label, owner.row);
+    if (!actor) continue;
+    if (mode === 'folded') {
+      const more = page.locator('dialog.bd-dialog .bd-body > button.more').first();
+      if (await more.count()) await more.click();
+      const got = await page.evaluate(() => {
+        const table = document.querySelector('dialog.bd-dialog .bd-table');
+        const rows = [...table?.querySelectorAll(':scope > tbody > tr.pet[data-pet]') ?? []];
+        return { apart: document.querySelectorAll('dialog.bd-dialog .bd-pet').length,
+          labelled: [...new Set(rows.map((tr) => tr.dataset.pet.toLowerCase()))].sort(),
+          tagged: rows.filter((tr) => tr.querySelector('.bd-pet-tag')?.textContent === tr.dataset.pet).length, rows: rows.length,
+          with: document.querySelector('dialog.bd-dialog .bd-head .bd-with')?.textContent ?? '' };
+      });
+      r.pets[mode] = { owner: actor, pets: got.labelled, rows: got.rows };
+      if (got.apart) problems.push(`${label}: ${actor}'s breakdown lists ${got.apart} pets apart`);
+      if (JSON.stringify(got.labelled) !== JSON.stringify(owner.pets)) {
+        problems.push(`${label}: ${actor}'s breakdown has rows of ${got.labelled.join(', ') || 'no pet'}, their pets ${owner.pets.join(', ')}`);
+      }
+      if (got.tagged !== got.rows) problems.push(`${label}: ${got.rows - got.tagged} of ${actor}'s pets' rows aren't labelled with the pet`);
+      if (!got.with.startsWith('With ')) problems.push(`${label}: ${actor}'s breakdown header says "${got.with}"`);
+      await page.locator('dialog.bd-dialog').screenshot({ path: path.join(folder, 'breakdown-pets.png') });
+    } else {
+      const pets = await page.locator('dialog.bd-dialog .bd-pet').count();
+      r.pets[mode] = { owner: actor, pets };
+      if (pets !== owner.pets.length) problems.push(`${label}: ${actor}'s breakdown lists ${pets} pets, not ${owner.pets.length}`);
+      const of = await page.locator('dialog.bd-dialog .bd-pet .bd-pet-of').first().textContent().catch(() => '');
+      if (of !== `Pet of ${actor}`) problems.push(`${label}: ${actor}'s pet is labelled "${of}"`);
+      await page.locator('dialog.bd-dialog').screenshot({ path: path.join(folder, mode === 'apart' ? 'breakdown-pets.png' : 'breakdown-pets-apart.png') });
+    }
     await close(page);
   }
+  if (known) await page.evaluate((s) => window.ForgeViews.pets.set({ separate: s }), was);
   // A death: the Deaths tab opens at it (deaths.js), or its recap when there's no timeline for it.
   await showView(page, 'summary');
   const death = page.locator('.seg-panel[data-metric="deaths"] tbody tr').first();

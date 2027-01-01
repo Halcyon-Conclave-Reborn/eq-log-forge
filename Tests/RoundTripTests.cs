@@ -90,6 +90,42 @@ public sealed class RoundTripTests
     }
 
     [TestMethod]
+    public void APetsReportsNameItsOwnerEverywhereButNeverReachTheMasterLog()
+    {
+        string Write(string name, params string[] lines)
+        {
+            var path = Path.Combine(folder, $"eqlog_{name}_teek.txt");
+            File.WriteAllLines(path, lines.Select(line => "[Sun Dec 27 19:00:" + line));
+            return path;
+        }
+        var aria = Write("Aria", "01 2026] You hit a giant for 505 points of damage.",
+            "02 2026] You hit a giant for 537 points of damage.",
+            "03 2026] Fennix told you, 'Attacking a giant Master.'",
+            "04 2026] Fennix hits a giant for 40 points of damage.",
+            "05 2026] You hit a giant for 502 points of damage.",
+            "06 2026] Fennix told you, 'Attacking a giant Master.'");
+        var borin = Write("Borin", "01 2026] Aria hits a giant for 505 points of damage.",
+            "02 2026] Aria hits a giant for 537 points of damage.",
+            "04 2026] Fennix hits a giant for 40 points of damage.",
+            "05 2026] Aria hits a giant for 502 points of damage.",
+            "07 2026] You healed Fennix for 100 hit points by Mend.");
+        var raid = Raid.Build(LogReader.Discover([aria, borin]), "Aria", Sample.Start, Sample.Start.AddMinutes(2));
+
+        Assert.AreEqual(new PetOwner("Fennix", "Aria", 2), raid.PetOwners.Single());
+        var side = RaidSide.Of(raid);
+        Assert.IsTrue(side.Pet("Fennix"));
+        Assert.AreEqual("Aria", Breakdowns.Owners(raid, side)("Fennix"));
+        // A raider healed it, yet it's no raider.
+        CollectionAssert.AreEqual(new[] { "Aria", "Borin" }, RaidRoster.Of(raid));
+        var segments = RaidSegments.Build(new Analysis(raid));
+        CollectionAssert.AreEqual(new[] { "Fennix Aria" }, segments.Pets.Select(p => $"{segments.Actors[p[0]]} {segments.Actors[p[1]]}").ToArray());
+        var master = Path.Combine(folder, raid.FileName);
+        raid.Export(master, false);
+        Assert.IsFalse(File.ReadAllLines(master).Any(line => line.Contains("told")));
+        Assert.HasCount(3, File.ReadAllLines(master).Where(line => line.Contains("Aria hits a giant")));
+    }
+
+    [TestMethod]
     public void PlayerRangeCoversUncertainMatchesAndPossibleLagCopies()
     {
         string Write(string name, params (int Seconds, int Amount)[] hits)

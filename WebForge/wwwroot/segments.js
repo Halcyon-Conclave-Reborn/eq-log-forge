@@ -8,6 +8,8 @@
 // they don't overlap, so every figure here is a sum, on the merge page and on a shared raid page alike. The Fights list
 // and the timeline follow the pick through the 'forge:select-segments' event, and a single whole fight (or everything)
 // is also announced as 'forge:select-range'.
+// Each pet is counted in its owner's bar, which opens onto the pet's, unless "Show pets separately" is ticked, and pets'
+// deaths are left out unless "Show pet deaths" is (pets.js); Compare logs keeps every actor's own row.
 (function () {
   'use strict';
 
@@ -87,7 +89,9 @@
   let pending = null;  // a pick asked for (set()) before the picker loaded
   let reports = [];    // #summary-view and #compare-view
   const parts = {};
-  const view = { metric: 'dealt', sorts: {}, mobs: false, more: {}, tree: null };
+  // open: the owners' rows opened onto their pets, by panel and lower-case name.
+  const view = { metric: 'dealt', sorts: {}, mobs: false, more: {}, tree: null, open: new Set() };
+  const pets = () => window.ForgeViews.pets;
 
   async function show(engineCall, container) {
     clear();
@@ -136,7 +140,7 @@
     }
     seg = model = picked = latest = null;
     drawn = [];
-    Object.assign(view, { metric: 'dealt', sorts: {}, mobs: false, more: {}, tree: null });
+    Object.assign(view, { metric: 'dealt', sorts: {}, mobs: false, more: {}, tree: null, open: new Set() });
     for (const node of [root, ...reports]) {
       if (!node) continue;
       node.hidden = true;
@@ -305,7 +309,8 @@
         if (!map.has(key)) map.set(key, []);
         map.get(key).push(node);
       }
-      return [...map].map(([name, list], i) => ({ kind: 'group', key: `${rootKey}/${i}`, label: name || 'Zone not recorded',
+      return [...map].map(([name, list], i) => ({ kind: 'group', key: `${rootKey}/${i}`,
+        label: name ? window.ForgeZones?.short(name) ?? name : 'Zone not recorded', full: name || null,
         sub: plural(list.length, ...what), ...span(list), open: map.size <= 4, children: () => fold(list, `${rootKey}/${i}`) }));
     };
     const instances = encounters.filter((n) => n.encounter.instance);
@@ -419,7 +424,7 @@
         box,
         node.mark ? mark(node.mark, node.markTitle) : null,
         node.kind === 'attempt' ? el('span', { class: 'seg-num' }, `#${node.number}`) : null,
-        el('span', { class: 'seg-name', title: node.label }, node.label),
+        el('span', { class: 'seg-name', title: node.full ?? node.label }, node.label),
         node.sub ? el('span', { class: 'seg-sub' }, node.sub) : null),
       el('span', { class: 'seg-meta' }, meta),
       el('span', { class: 'seg-dmg', title: `${count(node.damage)} damage to the mobs` }, node.damage ? compact(node.damage) : '—'),
@@ -533,9 +538,11 @@
       }
       for (const row of fight.healing) add(healing, row[0], row, HEAL);
       // ours: one of the raid's players or pets (the server's mark); a raid page built before it has everyone but the mobs.
-      fight.deaths.forEach(([offset, dead, killer, mob, ours], index) => {
+      // pet: one of the pets (a raid page built before pets were named has none).
+      fight.deaths.forEach(([offset, dead, killer, mob, ours, pet], index) => {
         if (mob < 0 || picked[fight.leaves[mob]]) {
-          deaths.push({ at: fight.from + offset * 1000, dead, killer, fight, index, ours: ours === undefined ? !model.mobs.has(dead) : ours === 1 });
+          deaths.push({ at: fight.from + offset * 1000, dead, killer, fight, index,
+            ours: ours === undefined ? !model.mobs.has(dead) : ours === 1, pet: pet === 1 });
         }
       });
       if (on.length === fight.leaves.length) stretches.push({ from: fight.from, to: fight.to });
@@ -569,6 +576,11 @@
 
   const name = (i) => seg.actors[i] || '(no name)';
   const shown = (who) => view.mobs || !model.mobs.has(who);
+  // A death the Summary lists: a player's or pet's (a mob's too with "Show mobs too"), a pet's only with "Show pet deaths".
+  const listed = (d) => (view.mobs || d.ours) && (!d.pet || pets().deaths());
+
+  // A pets' setting changed (pets.js): the pets in or out of their owners' rows, their deaths in or out.
+  document.addEventListener('forge:pets', () => { if (latest) drawReport(); });
 
   function drawReport() {
     const t = latest;
@@ -589,7 +601,8 @@
     if (summaryRoot) {
       summaryRoot.hidden = false;
       summaryRoot.replaceChildren(
-        el('div', { class: 'seg-report-head' }, el('h2', {}, 'Summary'), mobs()),
+        el('div', { class: 'seg-report-head' }, el('h2', {}, 'Summary'),
+          el('div', { class: 'seg-checks' }, mobs(), pets().checkbox('separate'), pets().checkbox('deaths'))),
         t.none ? empty() : el('div', { class: 'seg-report-body' }, summary(t)));
     }
     if (compareRoot) {
@@ -603,21 +616,27 @@
   function summary(t) {
     const sums = Object.fromEntries(PANELS.map((p) => [p.key,
       [...t[p.key].values()].reduce((n, a) => n + (shown(a.actor) ? a.union : 0), 0)]));
-    const deaths = t.deaths.filter((d) => view.mobs || d.ours);
+    const deaths = t.deaths.filter(listed);
     const what = t.all ? `All ${plural(model.fights.length, 'fight')}` : `${count(t.fights.length)} of ${plural(model.fights.length, 'fight')}`;
     const stat = (key, label, value, sub, title) => el('div', { class: `seg-stat ${key}`, 'data-stat': key, title },
       el('div', { class: 'k' }, label), el('div', { class: 'v' }, value), el('div', { class: 's' }, sub));
     const who = view.mobs ? 'mobs counted too' : 'players and pets';
+    const known = pets().known();
+    const dying = !known || pets().deaths() ? (view.mobs ? 'mobs too' : 'players and pets')
+      : view.mobs ? 'mobs too, no pets' : 'players, no pets';
+    const grouping = !known ? 'pets have their own rows here: this raid was built before pets were matched to their owners'
+      : pets().separate() ? 'pets have their own rows ("Show pets separately")'
+        : 'each pet is counted in its owner\'s row, which opens onto the pet\'s';
     return [
       el('div', { class: 'seg-overview' },
         stat('time', 'Total time', duration(t.seconds), `${what} · ${plural(t.ranges.length, 'stretch', 'stretches')}`,
           'Whole fights, or each picked mob from its first damage to its last'),
         ...PANELS.map((p) => stat(p.key, p.name, compact(sums[p.key]), `${count(sums[p.key] / t.seconds)} ${p.rate} · ${who}`,
           `${count(sums[p.key])}`)),
-        stat('deaths', 'Deaths', count(deaths.length), view.mobs ? 'mobs too' : 'players and pets')),
+        stat('deaths', 'Deaths', count(deaths.length), dying)),
       el('div', { class: 'seg-panels' }, PANELS.map((p) => panel(p, t, sums[p.key])), deathPanel(deaths)),
-      el('p', { class: 'hint seg-note' }, 'Raw amounts from the merged log, as in the Logs tab\'s fight list; pets are not folded ' +
-        'into their owners. Per second is over the picked time: whole fights, or a mob from its first damage to its last ' +
+      el('p', { class: 'hint seg-note' }, `Raw amounts from the merged log, as in the Logs tab's fight list; ${grouping}. ` +
+        'Per second is over the picked time: whole fights, or a mob from its first damage to its last ' +
         'when only some of a fight\'s mobs are picked. Healing counts the whole of every fight with something picked.')
     ];
   }
@@ -629,11 +648,42 @@
       onclick: () => document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: TAB_OF[key] } })) }, text, ' ›')
     : text;
 
+  // A pet's amounts are in its owner's row (pets.js fold()), and the row's arrow opens the pet's own rows under it.
   function panel(p, t, total) {
-    const rows = [...t[p.key].values()].filter((a) => shown(a.actor) && a.union > 0)
-      .sort((a, b) => b.union - a.union || name(a.actor).localeCompare(name(b.actor)));
-    const top = rows[0]?.union || 1;
+    const rows = pets().fold([...t[p.key].values()].filter((a) => shown(a.actor) && a.union > 0)
+      .map((a) => ({ name: name(a.actor), amount: a.union })))
+      .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
+    const top = rows[0]?.amount || 1;
     const limit = view.more[p.key] ? Infinity : PANEL_ROWS;
+    const cells = (amount) => [
+      el('td', { class: 'num amount' }, bar('seg-bar', amount / top), el('span', {}, count(amount))),
+      el('td', { class: 'num share' }, share(amount, total)),
+      el('td', { class: 'num rate' }, count(amount / t.seconds))];
+    const body = rows.slice(0, limit).flatMap((r) => {
+      const key = `${p.key}/${r.name.toLowerCase()}`;
+      const opened = r.pets.length > 0 && view.open.has(key);
+      const petNames = names(r.pets.map((x) => x.name));
+      const toggle = r.pets.length ? el('button', { type: 'button', class: 'seg-pet-toggle', 'aria-expanded': opened ? 'true' : 'false',
+        title: `${opened ? 'Hide' : 'Show'} ${petNames}${r.pets.length > 1 ? '\'s rows' : '\'s row'}`,
+        onclick: (event) => {
+          event.stopPropagation();
+          if (opened) view.open.delete(key);
+          else view.open.add(key);
+          drawReport();
+          reports[0]?.querySelector(`.seg-panel[data-metric="${p.key}"] tr[data-actor="${CSS.escape(r.name)}"] .seg-pet-toggle`)?.focus();
+        } }, opened ? '▾' : '▸') : null;
+      const row = el('tr', { 'data-actor': r.name, 'data-amount': r.amount, 'data-pets': r.pets.length || null,
+        'data-owner': r.owner, class: 'bd-open', onclick: () => drill(r.name, p.key) },
+      el('td', { class: 'who', title: r.pets.length ? `${r.name}, with ${petNames}` : r.name }, toggle,
+        el('button', { type: 'button', class: 'bd-link' }, r.name)),
+      ...cells(r.amount));
+      if (r.pets.length) row.cells[1].title = `${count(r.own)} own + ${count(r.amount - r.own)} from ${petNames}`;
+      if (!opened) return [row];
+      return [row, ...r.pets.map((pet) => el('tr', { class: 'bd-open seg-pet', 'data-pet': pet.name, 'data-owner': r.name,
+        'data-amount': pet.amount, onclick: () => drill(pet.name, p.key) },
+      el('td', { class: 'who', title: `${pet.name}, ${r.name}'s pet` }, el('button', { type: 'button', class: 'bd-link' }, pet.name)),
+      ...cells(pet.amount)))];
+    });
     return el('section', { class: `seg-panel ${p.key}`, 'data-metric': p.key },
       el('header', {}, el('h4', {}, tabLink(p.key, p.name)),
         el('span', { class: 'seg-panel-total' }, `${count(total)} · ${count(total / t.seconds)} ${p.rate}`)),
@@ -642,18 +692,14 @@
           el('thead', {}, el('tr', {},
             el('th', { scope: 'col' }, 'Name'), el('th', { scope: 'col', class: 'num' }, 'Amount'),
             el('th', { scope: 'col', class: 'num' }, '%'), el('th', { scope: 'col', class: 'num' }, p.rate))),
-          el('tbody', {}, rows.slice(0, limit).map((a) => el('tr', { 'data-actor': name(a.actor), 'data-amount': a.union,
-            class: 'bd-open', onclick: () => drill(a.actor, p.key) },
-            el('td', { class: 'who', title: name(a.actor) }, el('button', { type: 'button', class: 'bd-link' }, name(a.actor))),
-            el('td', { class: 'num amount' }, bar('seg-bar', a.union / top), el('span', {}, count(a.union))),
-            el('td', { class: 'num share' }, share(a.union, total)),
-            el('td', { class: 'num rate' }, count(a.union / t.seconds)))))),
+          el('tbody', {}, body)),
       rows.length > limit ? el('button', { type: 'button', class: 'more',
         onclick: () => { view.more[p.key] = true; drawReport(); } }, `Show all ${count(rows.length)}`) : null);
   }
 
   function deathPanel(deaths) {
     const limit = view.more.deaths ? Infinity : PANEL_ROWS;
+    const owner = (d) => d.pet && pets().ownerOf(seg.actors[d.dead]);
     return el('section', { class: 'seg-panel deaths', 'data-metric': 'deaths' },
       el('header', {}, el('h4', {}, tabLink('deaths', 'Deaths')), el('span', { class: 'seg-panel-total' }, plural(deaths.length, 'death'))),
       deaths.length === 0 ? el('p', { class: 'seg-empty' }, 'Nobody died in the pick.') :
@@ -661,10 +707,11 @@
           el('thead', {}, el('tr', {},
             el('th', { scope: 'col' }, 'Time'), el('th', { scope: 'col' }, 'Name'), el('th', { scope: 'col' }, 'Killed by'),
             el('th', { scope: 'col' }, 'Fight'))),
-          el('tbody', {}, deaths.slice(0, limit).map((d) => el('tr', { 'data-actor': name(d.dead), class: 'bd-open',
-            onclick: () => open(d) },
+          el('tbody', {}, deaths.slice(0, limit).map((d) => el('tr', { 'data-actor': name(d.dead), 'data-pet': d.pet ? '' : null,
+            'data-owner': owner(d) || null, class: d.pet ? 'bd-open pet' : 'bd-open', onclick: () => open(d) },
             el('td', { class: 'when' }, time(stamp(d.at))),
-            el('td', { class: 'who', title: name(d.dead) }, el('button', { type: 'button', class: 'bd-link' }, name(d.dead))),
+            el('td', { class: 'who', title: owner(d) ? `${name(d.dead)}, ${owner(d)}'s pet` : name(d.dead) },
+              el('button', { type: 'button', class: 'bd-link' }, name(d.dead))),
             el('td', { class: 'killer', title: d.killer >= 0 ? name(d.killer) : null }, d.killer >= 0 ? name(d.killer) : '—'),
             el('td', { class: 'fight', title: `Fight ${d.fight.number}: ${d.fight.label}` }, d.fight.label))))),
       deaths.length > limit ? el('button', { type: 'button', class: 'more',
@@ -727,7 +774,8 @@
       missing: a.union - a.seen[0], uncertain: a.uncertain, low: a.union - a.lag, high: a.union + a.doubt }));
     return { all: latest.all, fights: latest.fights.map((f) => f.number), ranges: latest.ranges, seconds: latest.seconds,
       dealt: rows(latest.dealt), taken: rows(latest.taken), healing: rows(latest.healing),
-      deaths: latest.deaths.map((d) => ({ time: stamp(d.at), dead: seg.actors[d.dead], killer: d.killer >= 0 ? seg.actors[d.killer] : null })),
+      deaths: latest.deaths.map((d) => ({ time: stamp(d.at), dead: seg.actors[d.dead], killer: d.killer >= 0 ? seg.actors[d.killer] : null,
+        ours: d.ours, pet: d.pet })),
       leaves: [...picked].flatMap((p, i) => p ? [i] : []) };
   }
 
@@ -738,17 +786,18 @@
   const breakdown = () => latest && { call, key: seg, seconds: latest.seconds, labels: Object.fromEntries(latest.fights.map((f) => [f.number, f.label])),
     fights: latest.fights.map((f) => ({ number: f.number, mobs: f.leaves.every((leaf) => picked[leaf]) ? null
       : f.leaves.flatMap((leaf, m) => picked[leaf] ? [m] : []) })) };
-  const drill = (actor, tab, death) => window.ForgeViews.breakdown?.open({ ...breakdown(), actor: seg.actors[actor], tab, death });
+  const drill = (who, tab, death) => window.ForgeViews.breakdown?.open({ ...breakdown(), actor: who, tab, death });
   // A death opens the Deaths tab at it (deaths.js); a raid page built before that tab still opens the breakdowns' recap.
   const open = (d) => {
     const deaths = window.ForgeViews.deaths;
-    const recap = () => drill(d.dead, 'deaths', { fight: d.fight.number, index: d.index });
+    const recap = () => drill(seg.actors[d.dead], 'deaths', { fight: d.fight.number, index: d.index });
     if (!deaths) return recap();
     deaths.has(d.fight.number, d.index).then((yes) => yes ? deaths.reveal(d.fight.number, d.index) : recap(), recap);
   };
-  // The pick's deaths, every one (mobs too), for the Deaths tab: its fight's number, label and start, and its index there.
+  // The pick's deaths, every one (mobs too), for the Deaths tab: its fight's number, label and start, its index there, and
+  // whether it's one of the raid's (ours) and a pet's.
   const picks = () => latest && latest.deaths.map((d) => ({ fight: d.fight.number, index: d.index, label: d.fight.label,
-    start: d.fight.start }));
+    start: d.fight.start, ours: d.ours, pet: d.pet }));
 
   // Damage by who hit whom over the pick ({ source, target, amount }, by name), and the mobs' names (meters.js).
   function pairs() {
@@ -771,8 +820,10 @@
   const mobNames = () => model ? new Set([...model.mobs].map((i) => seg.actors[i].toLowerCase())) : new Set();
   // The same names as written, which the Summary leaves out of its players-and-pets sums (graphs.js's Summary totals).
   const mobActors = () => model ? new Set([...model.mobs].map((i) => seg.actors[i])) : null;
-  // The tab shell's counts: the players' and pets' deaths in the pick, the ones the Deaths tab lists.
-  const stats = () => latest ? { deaths: latest.deaths.filter((d) => d.ours).length, seconds: latest.seconds } : null;
+  // The tab shell's counts: the players' and pets' deaths in the pick, the ones the Deaths tab lists (the pets' only with
+  // "Show pet deaths").
+  const stats = () => latest ? { deaths: latest.deaths.filter((d) => d.ours && (!d.pet || pets().deaths())).length,
+    seconds: latest.seconds } : null;
 
   window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { segments: {
     show, clear, current, whole, breakdown, picks, data: () => seg, get, set, ready: () => ready, stats, pairs, mobs: mobNames, mobActors,

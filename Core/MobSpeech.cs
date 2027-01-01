@@ -200,7 +200,7 @@ public sealed partial class MobSpeech
                 Pair(healed, parsed.Actor, parsed.Target);
                 break;
             case EventKind.Identity when parsed.Signature.Contains("|PLAYER|", StringComparison.Ordinal) ||
-                parsed.Signature.Contains("|PET LEADER|", StringComparison.Ordinal):
+                parsed.Signature.Contains("|PET LEADER|", StringComparison.Ordinal) || EqParser.IsPetReport(parsed):
                 players.Add(parsed.Target);
                 break;
             case EventKind.Identity when parsed.Actor.Length > 0 && !parsed.Signature.Contains("|NPC|", StringComparison.Ordinal):

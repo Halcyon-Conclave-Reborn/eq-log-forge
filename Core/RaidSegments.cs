@@ -69,8 +69,14 @@ public static class RaidSegments
             built[i] = new(i + 1, Stamp(period.Start), Stamp(period.End), Seconds(period.Start, period.End), period.Target,
                 period.Events, attempt > 0 ? encounter : -1, attempt, fight.Raid, fight.Zone, fight.Players, fight.Died,
                 fight.Wipe ? true : null, fight.Kills.Count > 0 ? [.. fight.Kills.Select(k => k.Name)] : null,
-                bossKills.Length > 0 ? bossKills : null, mobs, healing.ToArray(), Deaths(items, mobs, actors, period, side.Ours));
+                bossKills.Length > 0 ? bossKills : null, mobs, healing.ToArray(), Deaths(items, mobs, actors, period, side));
         }
+        // Whose pets are whose, when the owner is a player's name, so a page can fold each pet into its owner's row.
+        var owner = Breakdowns.Owners(raid, side);
+        var pets = new List<int[]>();
+        foreach (var pet in actors.ToArray())
+            if (owner(pet) is { } boss && RaidRoster.Character(boss) && !Names.Equals(boss, pet))
+                pets.Add([actors.Intern(pet), actors.Intern(boss)]);
         // Each mob spelled as in Actors, which a later fight may have changed.
         foreach (var fight in built)
             for (var i = 0; i < fight.Mobs.Length; i++)
@@ -84,7 +90,7 @@ public static class RaidSegments
                 Label(list, built, named, killed, a.Outcome, a.Reset), killed.Length > 0 ? killed : null);
         })]));
         return new(raid.Reference, view.Names, Stamp(raid.Start), Stamp(raid.End), Seconds(raid.Start, raid.End),
-            actors.ToArray(), [.. encounters], built);
+            actors.ToArray(), [.. encounters], built, [.. pets]);
     }
 
     // An attempt's name, so a night's progress shows ("The Synarcana killed · Miragul Reformed · reset 17:27"): the bosses
@@ -154,8 +160,9 @@ public static class RaidSegments
 
     // The fight's deaths, each with the mob it goes with: the mob that died, else the mob that killed, else none (-1), so
     // a death counts when its mob is picked, or any of the fight when it has none. Ours marks the raid's players and pets,
-    // whose deaths have timelines (DeathTimelines), so a page can count them before loading those.
-    private static long[][] Deaths(UnionEvent[] items, SegmentMob[] mobs, Actors actors, Period period, Func<string, bool> ours)
+    // whose deaths have timelines (DeathTimelines), so a page can count them before loading those; Pet marks the pets,
+    // whose deaths a page can leave out.
+    private static long[][] Deaths(UnionEvent[] items, SegmentMob[] mobs, Actors actors, Period period, RaidSide side)
     {
         int Mob(string name) => name.Length == 0 ? -1 : Array.FindIndex(mobs, m => m.Name != null && Names.Equals(m.Name, name));
         return [.. items.Where(i => i.Representative.Kind == EventKind.Death).Select(item =>
@@ -163,7 +170,7 @@ public static class RaidSegments
             var e = item.Representative;
             var mob = Mob(e.Target) is >= 0 and var dead ? dead : Mob(e.Actor);
             return new long[] { (long)(item.Time - period.Start).TotalSeconds, actors.Intern(e.Target),
-                e.Actor.Length > 0 ? actors.Intern(e.Actor) : -1, mob, ours(e.Target) ? 1 : 0 };
+                e.Actor.Length > 0 ? actors.Intern(e.Actor) : -1, mob, side.Ours(e.Target) ? 1 : 0, side.Pet(e.Target) ? 1 : 0 };
         })];
     }
 
@@ -228,9 +235,11 @@ public static class RaidSegments
 
 // Times are 'yyyy-MM-dd HH:mm:ss' on the reference clock and Seconds include both ends, as in FightViews. Actors holds
 // every name the rows use; a row's actor and target are indexes into it. Seen arrays follow Logs, the reference first.
-// Encounters: the raid instances fought in, then the bosses fought outside one.
+// Encounters: the raid instances fought in, then the bosses fought outside one. Pets: [pet, owner] for every pet among
+// Actors whose owner is a player's name (Breakdowns.Owners), the owner among Actors too; always written, even empty, so a
+// page can tell a raid built before it (no pets field).
 public sealed record SegmentView(string Reference, string[] Logs, string Start, string End, int Seconds, string[] Actors,
-    SegmentEncounter[] Encounters, SegmentFight[] Fights);
+    SegmentEncounter[] Encounters, SegmentFight[] Fights, int[][] Pets);
 // Instance: a raid instance (Name is the raid's), whose fights are everything fought in it; else a boss (Name) and its pulls
 // outside one. Raid is the game's raid it was part of, Zone where most of it was fought.
 public sealed record SegmentEncounter(string Name, bool Instance, string? Raid, string? Zone, SegmentAttempt[] Attempts);
@@ -242,7 +251,7 @@ public sealed record SegmentAttempt(int[] Fights, string Outcome, string Label, 
 // (RaidEncounters.WipeShare), Kills names the NPCs that died and Bosses the bosses among them (RaidEncounters.Read).
 // Healing rows: [healer, union, uncertain, lag, doubt, seen...], counted for the whole fight. Deaths: [seconds after
 // Start, who died, killer or -1, the index in Mobs it goes with or -1 for the whole fight, 1 when who died is one of the
-// raid's players or pets (RaidSide) else 0], in order.
+// raid's players or pets (RaidSide) else 0, 1 when who died is a pet else 0], in order.
 public sealed record SegmentFight(int Number, string Start, string End, int Seconds, string Target, int Events, int Encounter,
     int Attempt, string? Raid, string? Zone, int Players, int Died, bool? Wipe, string[]? Kills, string[]? Bosses,
     SegmentMob[] Mobs, long[][] Healing, long[][] Deaths);

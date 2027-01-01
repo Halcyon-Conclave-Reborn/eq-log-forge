@@ -6,7 +6,7 @@ namespace Forge;
 //   - the logs' own characters;
 //   - everyone the logs saw join, leave or lead the raid, targeted as a player, or named in a loot line;
 //   - anyone healed by one of those, by their pet, warder, ward or familiar ("Linar`s pet"), and so on, unless the name
-//     is a pet (it answered /pet leader) or something a raider hit (an NPC).
+//     is a pet (it answered /pet leader, or reported to its owner what it attacks) or something a raider hit (an NPC).
 public static class RaidRoster
 {
     // Two rosters are the same raid's when they share at least MinShared characters and at least MinShare of the smaller
@@ -50,6 +50,9 @@ public static class RaidRoster
                     break;
             }
         }
+
+        foreach (var report in raid.PetOwners)
+            if (!players.Contains(report.Pet)) pets.Add(report.Pet);
 
         // A raider's own heals reach other raiders: follow them until no one new turns up.
         var npcs = new HashSet<string>(Names);

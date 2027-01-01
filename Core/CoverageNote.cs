@@ -16,7 +16,7 @@ public static partial class CoverageNote
         var lines = new List<string>();
         var span = $"{raid.Start:ddd MMM d HH:mm}–" + (raid.End.Date == raid.Start.Date ? $"{raid.End:HH:mm}" : $"{raid.End:MMM d HH:mm}");
         lines.Add($"**Merged raid parse** · {span} ({raid.Reference}'s clock)" +
-            (MainZone(view) is { } zone ? $" · mostly {zone}" : ""));
+            (MainZone(view) is { } zone ? $" · mostly {ZoneNames.Short(zone)}" : ""));
         if (Fought(encounters ?? RaidEncounters.Find(view)) is { } fought) lines.Add(fought);
 
         string Percent(double value) => $"{Math.Round(value * 100):0}%";

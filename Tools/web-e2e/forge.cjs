@@ -17,6 +17,9 @@
 // fight's detail in Fights (breakdown.cjs; breakdown-*.png). Each view is read in its tab of the report, every tab must
 // open, the Damage Done, Healing and Damage Taken tables must match the Summary, and Back/Forward must step through the
 // tabs and open rows (tabs.cjs; tab-*.png, meter-*.png). Choosing a boss must also pick its fights in the fight picker.
+// Each pet must be counted in its owner's row in the Summary and those tables, with the same totals, and apart with "Show
+// pets separately"; pets' deaths must be left out of every count until "Show pet deaths"; guild hall addresses must show
+// as "Guild Hall" (pets.cjs; pets-*.png; a raider's own case from Tools/local-data/pets.json, in pets-private).
 // The Deaths tab's timelines must match the downloaded master log (deaths.cjs; deaths.png, deaths-detail.png). The Events
 // tab's rows must be the downloaded master log's lines fight by fight, and its filters and clicks must work (events.cjs;
 // events-1280.png, events-1920.png). Healing's Overheal and Overheal % must be what the breakdowns and the master log
@@ -37,6 +40,7 @@ const { showView } = require('./views.cjs');
 const { checkDeaths } = require('./deaths.cjs');
 const { checkOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
+const { checkPets, checkPetsPrivate } = require('./pets.cjs');
 const actions = require('./actions.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
@@ -368,6 +372,10 @@ function native(c, start, end, folder) {
     const tabs = await checkTabs(page, folder);
     r.tabs = tabs.r;
     problems.push(...tabs.problems.map((p) => `${c.name}: tabs: ${p}`));
+    // Pets in their owners' rows, their deaths, and shortened zone names (pets.cjs).
+    const pets = await checkPets(page, folder);
+    r.pets = pets.r;
+    problems.push(...pets.problems.map((p) => `${c.name}: pets: ${p}`));
 
     // Abilities and Buffs & Debuffs (actions.cjs); the casts are checked against the master log once it's downloaded.
     const actionData = await actions.checkData(page);
@@ -423,6 +431,10 @@ function native(c, start, end, folder) {
     results[c.name] = r;
     await context.close();
   }
+  // A raider's own pets and guild hall, when Tools/local-data/pets.json has them (pets.cjs).
+  const petsPrivate = await checkPetsPrivate(browser, base, configPath, path.join(out, 'pets-private'));
+  results.petsPrivate = petsPrivate.r;
+  problems.push(...petsPrivate.problems.map((p) => `pets (private): ${p}`));
   await browser.close();
   server.close();
   console.log(JSON.stringify({ results, problems }, null, 2));

@@ -4,8 +4,9 @@
 // IntersectionObserver on its root sees it only while its tab is open.
 // A view shared by several tabs ([data-views="<tab> <tab>…"], the graph of graphs.js) moves to the top of whichever of
 // them is open, above that tab's own views.
-// The address keeps the report: ?tab=<tab>, the 'forge:open' params (actor=…, fight=…) and pick=<the pick, see
-// segments.js get()>, so a copied link opens the same view, and Back/Forward step through the tabs and views opened.
+// The address keeps the report: ?tab=<tab>, the 'forge:open' params (actor=…, fight=…), the pets' settings (pets.js:
+// pets=separate, petDeaths=shown) and pick=<the pick, see segments.js get()>, so a copied link opens the same view, and
+// Back/Forward step through the tabs and views opened.
 // Hashes are left alone (raid.html#<id>, index.html#send). The old Timeline tab's address (?tab=graphs&metric=…)
 // opens the table tab its graph now tops.
 //   ForgeViews.tabs.show() after a merge, clear() before the next; count(tab, n) puts a number on a tab (null removes it).
@@ -45,6 +46,9 @@
   }
 
   const segments = () => window.ForgeViews?.segments;
+  // The pets' settings (pets.js) are in the address too, beside the view's params.
+  const pets = () => window.ForgeViews?.pets;
+  const petKeys = () => new Set(pets()?.keys ?? []);
   const open = (tab, params = {}) => document.dispatchEvent(new CustomEvent('forge:open', { detail: { ...params, tab } }));
 
   let report = null;
@@ -193,8 +197,9 @@
   function read() {
     const query = new URLSearchParams(location.search);
     const out = { tab: query.get('tab') ?? FIRST, pick: query.get('pick') ?? '', params: {} };
+    const skip = petKeys();
     for (const [key, value] of query) {
-      if (key !== 'tab' && key !== 'pick') out.params[key] = /^-?\d{1,9}$/.test(value) ? Number(value) : value;
+      if (key !== 'tab' && key !== 'pick' && !skip.has(key)) out.params[key] = /^-?\d{1,9}$/.test(value) ? Number(value) : value;
     }
     if (out.tab === 'graphs') {
       out.tab = graphsTab(out.params.metric);
@@ -214,6 +219,7 @@
         query.set(key, typeof value === 'object' ? JSON.stringify(value) : String(value));
       }
     }
+    for (const [key, value] of pets()?.query?.() ?? []) query.set(key, value);
     const pick = segments()?.get?.() ?? '';
     if (pick) query.set('pick', pick);
     if (url.href === location.href) return;
@@ -226,6 +232,7 @@
     restoring = true;
     try {
       params = s.params;
+      pets()?.restore?.();
       select(s.tab);
       segments()?.set?.(s.pick);
       if (Object.keys(s.params).length) open(s.tab, s.params);
@@ -253,10 +260,17 @@
   });
 
   // Every pick, the first (whole raid) one included, which sends no 'forge:select-segments'.
-  document.addEventListener('forge:segments-pick', () => {
+  document.addEventListener('forge:segments-pick', () => badge());
+  // A pets' setting changed (pets.js): into the address, and the pets' deaths in or out of the count.
+  document.addEventListener('forge:pets', () => {
+    write('push');
+    badge();
+  });
+
+  function badge() {
     const stats = segments()?.stats?.();
     if (parts.top) count('deaths', stats ? stats.deaths : null);
-  });
+  }
 
   window.addEventListener('popstate', () => { if (shown) restore(); });
 
@@ -271,6 +285,7 @@
     const s = read();
     params = s.params;
     restoring = true;
+    pets()?.restore?.();
     select(s.tab);
     restoring = false;
     segments()?.set?.(s.pick);

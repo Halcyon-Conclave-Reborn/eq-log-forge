@@ -1,6 +1,7 @@
 // The Deaths tab's end-to-end checks (WebForge/wwwroot/deaths.js), run by forge.cjs (the merge page) and raidpages.cjs (a
 // shared raid page, from the stored deaths-N.json, which raidpages.cjs compares with the engine's answers):
-// - every death the tab lists is one of the pick's, and every raider's death in the pick is listed;
+// - every death the tab lists is one of the pick's, and every raider's death in the pick is listed (a pet's only with
+//   "Show pet deaths", pets.js; every one is checked against the log all the same);
 // - every death's timeline against the master log, read here with its own patterns: the death's line is there; for each
 //   second before it, the damage taken and healing received add up to the timeline's totals exactly, and the hits, heals
 //   and avoided attacks are the same, one for one, as are the victim's own casts (the lines the cap left out excepted);
@@ -217,30 +218,34 @@ async function checkDeaths(page, folder, master, label = '') {
     const { call } = window.ForgeViews.segments.breakdown();
     const fights = [];
     for (const f of seg.fights) fights.push(await call('deaths', { number: f.number }));
-    return { fights, picks: window.ForgeViews.segments.picks() };
+    return { fights, picks: window.ForgeViews.segments.picks(), petDeaths: window.ForgeViews.pets?.deaths() !== false };
   });
   if (data.fights.some((f) => !f)) return { r, problems: [`${label}no deaths data for some fights`] };
   const log = bySecond(master.toString('utf8'));
   r.deaths = 0; r.mobs = 0; r.rows = 0; r.capped = 0; r.bytes = JSON.stringify(data.fights).length;
+  // Pets' deaths are left out of the list unless "Show pet deaths" is ticked (pets.js); each is still checked here.
+  const hidden = new Set(data.petDeaths ? [] : data.picks.filter((p) => p.pet).map((p) => `${p.fight}/${p.index}`));
+  r.petDeathsLeftOut = hidden.size;
   let busiest = null;
-  for (const f of data.fights) {
-    for (const d of f.deaths) {
-      if (!d.ours) { r.mobs++; continue; }
+  data.fights.forEach((f, i) => {
+    if (problems.length > 30) return;
+    f.deaths.forEach((d, index) => {
+      if (!d.ours) { r.mobs++; return; }
       r.deaths++;
       r.rows += d.rows.length;
       if (d.dropped) r.capped++;
       problems.push(...checkOne(f, d, log, label));
-      if (!busiest || d.rows.length > busiest.d.rows.length) busiest = { f, d };
-    }
-    if (problems.length > 30) break;
-  }
+      if (!hidden.has(`${i + 1}/${index}`) && (!busiest || d.rows.length > busiest.d.rows.length)) busiest = { f, d };
+    });
+  });
 
-  // The list: the pick's deaths that are raiders'.
+  // The list: the pick's deaths that are raiders' (pets' only when shown).
   await showView(page, 'deaths');
   await page.waitForFunction(() => window.ForgeViews.deaths.current()?.listed, null, { timeout: 60000 }).catch(() => {});
   const shown = await page.evaluate(() => window.ForgeViews.deaths.current());
   if (!shown || shown.old) return { r, problems: [...problems, `${label}the Deaths tab didn't list the deaths`] };
-  const want = data.picks.filter((p) => data.fights[p.fight - 1].deaths[p.index]?.ours).map((p) => `${p.fight}/${p.index}`).sort();
+  const want = data.picks.filter((p) => data.fights[p.fight - 1].deaths[p.index]?.ours && !hidden.has(`${p.fight}/${p.index}`))
+    .map((p) => `${p.fight}/${p.index}`).sort();
   const got = shown.listed.map((d) => `${d.fight}/${d.index}`).sort();
   r.listed = got.length;
   if (want.join() !== got.join()) problems.push(`${label}the Deaths tab lists ${got.length} deaths, the pick has ${want.length}`);

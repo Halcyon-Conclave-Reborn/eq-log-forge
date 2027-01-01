@@ -79,6 +79,10 @@ public static partial class EqParser
     // A summon naming its master after /pet leader, which EQLogParser uses to assign the pet. Only this exact sentence
     // passes; the names can't hold quotes or commas, so no other speech rides along.
     private static readonly Regex PetLeader = Rule(@"(?<actor>[a-z][a-z0-9 `-]{0,63}?) says,? 'My leader is (?<target>[a-z]{1,24})\.?'");
+    // A pet telling its owner what it attacks, a line only the owner's log has. The game writes it, never a player:
+    // players' tells read "Bob tells you, '...'", while "told you" is the game speaking for a pet, merchant or trader.
+    // Only this exact sentence passes.
+    private static readonly Regex PetReport = Rule(@"(?<actor>[a-z][a-z0-9 `-]{0,63}?) told you, 'Attacking (?<what>[a-z][a-z0-9 '`,-]{0,78}?) Master\.'");
     private static readonly Regex ResurrectionXp = Rule(@"You regain some experience from resurrection\. \([0-9]+(?:\.[0-9]+)?%\)");
     private static readonly Regex Character = Rule("[a-z]{1,24}");
     private static readonly Regex Speech = new(@"\b(?:says?|tells?|told|shouts?|auctions?|whispers?|ooc|guildsay|emotes?)\b|, *['""]",
@@ -136,7 +140,7 @@ public static partial class EqParser
                 ? new(time, line, EventKind.Loading, character, "", 0, "LOADING", "LOADING, PLEASE WAIT...")
                 : Landing();
 
-        if (!Character.IsMatch(character) || rule != PetLeader && Speech.IsMatch(action)) return null;
+        if (!Character.IsMatch(character) || rule != PetLeader && rule != PetReport && Speech.IsMatch(action)) return null;
         if (rule == Heal && Passive(action)) return Landing();
         var match = rule.Match(action);
         if (!match.Success) return Landing();
@@ -274,6 +278,11 @@ public static partial class EqParser
         }
         if (rule == PetLeader)
             return Emit(EventKind.Identity, "pet leader", $"{actor} says, 'My leader is {target}.'");
+        if (rule == PetReport)
+        {
+            target = character;
+            return Emit(EventKind.Identity, "pet report", $"{actor} told {target}, 'Attacking {Field("what")} Master.'") with { Local = true };
+        }
         if (target.Equals("a safe area", StringComparison.OrdinalIgnoreCase) ||
             target.StartsWith("an area where ", StringComparison.OrdinalIgnoreCase)) return null;
         actor = character;
@@ -312,6 +321,7 @@ public static partial class EqParser
     // The rule a line is read by, from the words it holds.
     private static Regex? RuleOf(ReadOnlySpan<char> action) =>
         Has(action, "'My leader is ") ? PetLeader :
+        Has(action, " told you, 'Attacking ") ? PetReport :
         Has(action, "The gods have healed ") ? DivineHeal :
         Has(action, " points of damage.") || Has(action, " point of damage.") ? (Has(action, " hit by non-melee ") ? NonMelee : Melee) :
         Has(action, " damage by ") && (Has(action, " points of ") || Has(action, " point of ")) ? Direct :
@@ -329,6 +339,14 @@ public static partial class EqParser
     // Passive ticks have no healer; "over time" is not the name of a recipient.
     private static bool Passive(ReadOnlySpan<char> action) =>
         Has(action, " been healed ") || Has(action, " is healed ") || Has(action, " are healed ") || Has(action, " was healed ");
+
+    // A pet's report to its owner (Actor, the pet; Target, the owner), which stays in its log: never merged or exported.
+    internal static bool IsPetReport(Observation e) =>
+        e is { Kind: EventKind.Identity, Local: true } && e.Signature.Contains("|PET REPORT|", StringComparison.Ordinal);
+
+    // The mob a pet's report says it attacks.
+    internal static string PetReportMob(Observation e) =>
+        e.Text[(e.Actor.Length + " told ".Length + e.Target.Length + ", 'Attacking ".Length)..^" Master.'".Length];
 
     private static bool Has(ReadOnlySpan<char> action, string fragment) => action.Contains(fragment, StringComparison.OrdinalIgnoreCase);
 

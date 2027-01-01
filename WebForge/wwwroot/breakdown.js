@@ -3,8 +3,9 @@
 // damage shield), healing by spell, damage taken by source and ability, and a recap of each death. Every fight's rows
 // come from the engine once (Core/Breakdowns.cs through Bridge.Breakdown.cs, or a shared raid's breakdown-N.json); they
 // are additive, so any pick is summed here: amounts, hits and crits add up and the largest hit is the largest of the
-// parts. A player's own rows add up to their row in the Summary, which doesn't fold pets into owners either: pets keep
-// their own rows and are shown apart, labelled with their owner. EQ logs don't record hit points, so a death recap lists
+// parts. A player's rows add up to their row in the Summary, which counts their pets' in it (pets.js): the pets' rows are
+// in the player's tables, labelled with the pet's name, unless "Show pets separately" is ticked, when they're listed
+// apart under the player's own, labelled with their owner. EQ logs don't record hit points, so a death recap lists
 // what happened and nothing more.
 //
 //   ForgeViews.breakdown.show(container, { fights, actor, tab, call, key, seconds, labels, death })
@@ -231,13 +232,20 @@
     const { sums: s } = state.got;
     const who = state.actor ?? '';
     const me = s.actors.get(lower(who));
-    const owner = s.owners.get(lower(who));
-    const pets = [...s.owners].filter(([, o]) => lower(o) === lower(who)).map(([pet]) => s.actors.get(pet)).filter(Boolean);
+    // The pets (pets.js): folded into their owner, their rows are in the owner's tables and figures, labelled with the
+    // pet's name; shown apart (or on a raid page built before pets were matched to owners), listed under the owner's own.
+    const P = window.ForgeViews.pets;
+    const known = P?.known() ?? false;
+    const folded = known && !P.separate();
+    const owner = known ? P.ownerOf(who) : s.owners.get(lower(who));
+    const pets = (known ? P.petsOf(who).map(lower) : [...s.owners].filter(([, o]) => lower(o) === lower(who)).map(([pet]) => pet))
+      .map((pet) => s.actors.get(pet)).filter(Boolean);
+    const all = [me, ...folded ? pets : []].filter(Boolean);
     const deaths = s.deaths.filter((d) => lower(d.who) === lower(who));
     const figures = {
-      dealt: me ? total(me.dealt).amount : 0,
-      healing: me ? total(me.healing).amount : 0,
-      taken: me ? [...me.taken.values()].reduce((n, x) => n + x.amount, 0) : 0,
+      dealt: all.reduce((n, a) => n + total(a.dealt).amount, 0),
+      healing: all.reduce((n, a) => n + total(a.healing).amount, 0),
+      taken: all.reduce((n, a) => n + [...a.taken.values()].reduce((m, x) => m + x.amount, 0), 0),
       deaths: deaths.length
     };
     const fights = state.got.pick.length;
@@ -252,8 +260,10 @@
       el('span', { class: 's' }, t.rate ? `${count(figures[t.key] / state.seconds)} ${t.rate}`
         : figures.deaths ? 'With what hit them last' : 'None in the pick'))));
     const body = state.tab === 'deaths' ? deathList(state, deaths, who)
-      : state.tab === 'healing' ? abilities(state, me, pets, 'healing', figures.healing)
-      : state.tab === 'taken' ? taken(state, me, figures.taken) : abilities(state, me, pets, 'dealt', figures.dealt);
+      : state.tab === 'healing' ? abilities(state, me, pets, 'healing', figures.healing, folded)
+      : state.tab === 'taken' ? taken(state, me, folded ? pets : [], figures.taken)
+        : abilities(state, me, pets, 'dealt', figures.dealt, folded);
+    const withPets = folded ? pets.filter((p) => p.dealt.size || p.healing.size || p.taken.size).map((p) => shown(p.name)) : [];
     state.container = container;
     container.dataset.actor = who;
     container.dataset.tab = state.tab;
@@ -261,7 +271,10 @@
       el('header', { class: 'bd-head' },
         el('div', { class: 'bd-who' },
           el('h3', {}, shown(who)),
-          owner ? el('span', { class: 'bd-pet-of', title: 'Pets have their own rows in the Summary' }, `Pet of ${owner}`) : null),
+          owner ? el('span', { class: 'bd-pet-of', title: folded ? `Counted in ${owner}'s row in the Summary and the tables`
+            : 'Pets have their own rows in the Summary' }, `Pet of ${owner}`) : null,
+          withPets.length ? el('span', { class: 'bd-pet-of bd-with', title: 'Their pets\' amounts are counted in theirs, each ' +
+            'row labelled with the pet\'s name. "Show pets separately" lists the pets apart.' }, `With ${withPets.join(', ')}`) : null),
         el('p', { class: 'bd-scope' }, `${plural(fights, 'fight')}${partly ? ', only the picked mobs' : ''} · ` +
           `${duration(state.seconds)} picked`)),
       tabs,
@@ -290,7 +303,7 @@
     }));
     const body = [];
     for (const row of ordered.slice(0, limit)) {
-      body.push(el('tr', { class: row.className ?? null, 'data-amount': row.amount, 'data-name': row.label },
+      body.push(el('tr', { class: row.className ?? null, 'data-amount': row.amount, 'data-name': row.label, 'data-pet': row.pet ?? null },
         columns.map((c) => el('td', { class: [c.num ? 'num' : '', c.className ?? ''].join(' ').trim() || null },
           c.key === 'amount' ? [bar(row.amount / top), el('span', {}, count(row.amount))] : c.cell ? c.cell(row) : c.value(row)))));
       if (options.under) body.push(...options.under(row, columns.length));
@@ -349,8 +362,10 @@
         'data-mode': c.key, onclick: () => { state.modes[key] = c.key; redraw(); } }, c.label)));
   }
 
-  // Damage done (by ability or by target) or healing (by spell), and the actor's pets apart.
-  function abilities(state, me, pets, metric, whole) {
+  // Damage done (by ability or by target) or healing (by spell). Folded pets (pets.js) are in the table: each ability row
+  // of theirs labelled with the pet's name, and by target their damage added to the actor's. Pets shown apart are listed
+  // under the actor's own.
+  function abilities(state, me, pets, metric, whole, folded) {
     const healing = metric === 'healing';
     const rate = healing ? 'HPS' : 'DPS';
     const redraw = () => draw(state.container, state);
@@ -360,9 +375,12 @@
     const list = (a) => [...(healing ? a.healing : mode === 'target' ? a.targets : a.dealt).values()]
       .map((x) => ({ ...x, label: mode === 'target' ? shown(x.name) : abilityName(x, healing) }));
     const name = mode === 'target'
-      ? { key: 'name', label: 'Target', className: 'name', value: (r) => r.label.toLowerCase(), cell: (r) => r.label }
+      ? { key: 'name', label: 'Target', className: 'name', value: (r) => r.label.toLowerCase(),
+        cell: (r) => r.with?.length ? [el('span', { class: 'bd-label', title: r.label }, r.label),
+          el('span', { class: 'bd-pet-tag', title: `Counting ${r.with.join(', ')}'s damage to it` }, `with ${r.with.join(', ')}`)] : r.label }
       : { key: 'name', label: healing ? 'Spell' : 'Ability', className: 'name', value: (r) => r.label.toLowerCase(),
-        cell: (r) => [el('span', { class: 'bd-label', title: r.label }, r.label), kindTag(r, healing)] };
+        cell: (r) => [el('span', { class: 'bd-label', title: r.label }, r.label), kindTag(r, healing),
+          r.pet ? el('span', { class: 'bd-pet-tag', title: `${r.pet}'s, ${shown(state.actor)}'s pet` }, r.pet) : null] };
     const kept = state.got.sums.kept;
     const columns = (whole) => {
       const list = figures(state, whole, rate, healing ? 'Heals' : 'Hits');
@@ -373,13 +391,28 @@
       out.push(el('p', { class: 'notice bd-overheal-old' }, 'This raid page was built before overhealing was kept, so it ' +
         'isn\'t shown. It appears once the raid is merged again, for example when someone adds a log.'));
     }
-    const mine = me ? list(me) : [];
+    let mine = me ? list(me) : [];
+    if (folded && mode === 'target') {
+      const merged = new Map();
+      for (const a of [me, ...pets].filter(Boolean)) {
+        for (const [key, x] of a.targets) {
+          const m = entry(merged, key, () => ({ name: x.name, label: shown(x.name), with: [], ...blank() }));
+          add(m, x.amount, x.hits, x.crits, x.max);
+          if (a !== me && !m.with.includes(shown(a.name))) m.with.push(shown(a.name));
+        }
+      }
+      mine = [...merged.values()];
+    } else if (folded) {
+      mine = [...mine, ...pets.flatMap((pet) => list(pet).map((r) => ({ ...r, pet: shown(pet.name), className: 'pet' })))];
+    }
     out.push(mine.length ? table(state, metric, columns(whole), mine, { redraw })
       : el('p', { class: 'bd-empty' }, healing ? 'No healing in the pick.' : 'No damage done in the pick.'));
-    const theirs = pets.map((pet) => ({ pet, rows: list(pet) })).filter((p) => p.rows.length);
+    const theirs = folded ? [] : pets.map((pet) => ({ pet, rows: list(pet) })).filter((p) => p.rows.length);
     if (theirs.length && mode === 'ability') {
       out.push(el('h4', { class: 'bd-pets-head' }, 'Pets'),
-        el('p', { class: 'hint' }, 'Each pet has its own row in the Summary, so its amounts aren\'t in the total above.'));
+        el('p', { class: 'hint' }, window.ForgeViews.pets?.known()
+          ? 'Pets are shown separately, each with its own row in the Summary, so their amounts aren\'t in the total above.'
+          : 'Each pet has its own row in the Summary, so its amounts aren\'t in the total above.'));
       for (const { pet, rows: list } of theirs) {
         const sum = list.reduce((n, r) => n + r.amount, 0);
         out.push(el('div', { class: 'bd-pet', 'data-pet': pet.name },
@@ -391,36 +424,43 @@
     return out;
   }
 
-  // Damage taken: by source, each opening onto its abilities, or by ability whoever used it.
-  function taken(state, me, whole) {
+  // Damage taken: by source, each opening onto its abilities, or by ability whoever used it. Folded pets' (pets.js) rows
+  // are in the table too, each labelled "on" the pet.
+  function taken(state, me, pets, whole) {
     const redraw = () => draw(state.container, state);
     const mode = state.modes.taken ?? 'source';
     const out = [modes(state, 'taken', [{ key: 'source', label: 'By source' }, { key: 'ability', label: 'By ability' }], redraw)];
-    if (!me || me.taken.size === 0) return [...out, el('p', { class: 'bd-empty' }, 'No damage taken in the pick.')];
+    const victims = [me, ...pets].filter(Boolean);
+    if (!victims.some((v) => v.taken.size)) return [...out, el('p', { class: 'bd-empty' }, 'No damage taken in the pick.')];
+    const on = (v) => v === me ? null : shown(v.name);
+    const tag = (pet) => pet ? el('span', { class: 'bd-pet-tag', title: `Damage ${pet}, ${shown(state.actor)}'s pet, took` }, `on ${pet}`) : null;
     const columns = (label) => [{ key: 'name', label, className: 'name', value: (r) => r.label.toLowerCase(), cell: (r) => r.cell ?? r.label },
       ...figures(state, whole, 'DTPS')];
     if (mode === 'ability') {
       const merged = new Map();
-      for (const source of me.taken.values()) {
-        for (const [key, a] of source.abilities) {
-          const m = entry(merged, key, () => ({ kind: a.kind, name: a.name, sources: 0, ...blank() }));
-          add(m, a.amount, a.hits, a.crits, a.max);
-          m.sources++;
+      for (const v of victims) {
+        for (const source of v.taken.values()) {
+          for (const [key, a] of source.abilities) {
+            const m = entry(merged, `${lower(v.name)}/${key}`, () => ({ kind: a.kind, name: a.name, sources: 0, pet: on(v), ...blank() }));
+            add(m, a.amount, a.hits, a.crits, a.max);
+            m.sources++;
+          }
         }
       }
-      const list = [...merged.values()].map((a) => ({ ...a, label: a.name,
+      const list = [...merged.values()].map((a) => ({ ...a, label: a.name, className: a.pet ? 'pet' : null,
         cell: [el('span', { class: 'bd-label', title: a.name }, a.name), kindTag(a, false),
-          a.sources > 1 ? el('span', { class: 'bd-from' }, `${a.sources} sources`) : null] }));
+          a.sources > 1 ? el('span', { class: 'bd-from' }, `${a.sources} sources`) : null, tag(a.pet)] }));
       out.push(table(state, 'taken/ability', columns('Ability'), list, { redraw }));
       return out;
     }
-    const list = [...me.taken.values()].map((source) => {
-      const key = `taken/${lower(source.name)}`;
+    const list = victims.flatMap((v) => [...v.taken.values()].map((source) => {
+      const pet = on(v);
+      const key = pet ? `taken/pet/${lower(pet)}/${lower(source.name)}` : `taken/${lower(source.name)}`;
       const open = state.open.has(key);
-      return { ...source, label: shown(source.name), cell: el('button', { type: 'button', class: 'bd-toggle',
+      return { ...source, label: shown(source.name), pet, className: pet ? 'pet' : null, cell: [el('button', { type: 'button', class: 'bd-toggle',
         'aria-expanded': open ? 'true' : 'false', title: open ? 'Hide its abilities' : 'Show its abilities',
-        onclick: () => { if (open) state.open.delete(key); else state.open.add(key); redraw(); } }, shown(source.name)), key, open };
-    });
+        onclick: () => { if (open) state.open.delete(key); else state.open.add(key); redraw(); } }, shown(source.name)), tag(pet)], key, open };
+    }));
     out.push(table(state, 'taken', columns('Source'), list, {
       redraw,
       under: (row) => row.open ? [...row.abilities.values()].sort((a, b) => b.amount - a.amount).map((a) => {

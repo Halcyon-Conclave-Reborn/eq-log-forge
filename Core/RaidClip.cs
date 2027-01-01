@@ -41,6 +41,8 @@ public sealed class ClipPart
 // Copies one raid from character logs into a small archive for sharing. This is an allowlist: a line is kept
 // only when Forge recognizes it as combat, a cast, an observer status, a zone change, a raid notice, a pet naming
 // its owner ("Fennix says, 'My leader is Orlen.'", exactly that sentence, which EQLogParser uses to assign the pet),
+// a pet telling its owner what it attacks ("Fennix told you, 'Attacking a gnoll Master.'", exactly the game's sentence,
+// and only when that pet fought that mob in the span: players' tells read "tells you", never "told you"),
 // a loot line: rolls and their results, looted items, hand-outs, /random results, master looter changes and
 // "has been defeated by a group of hardy adventurers" announcements, your own shared task being assigned, timed,
 // ended or left (later expansions' raids are shared tasks), or a raid event's reset message (RaidResets), each matched
@@ -85,6 +87,9 @@ public static class RaidClip
         int scanned = 0, combat = 0;
         var lines = new List<(int Number, DateTime Time, string Line)>();
         var said = new List<(int Number, DateTime Time, string Line, string Action)>();
+        // Pets' reports to their owner wait until the whole span shows whom each pet fought; "\n" never joins names.
+        var reports = new List<(int Number, DateTime Time, string Line, string Fight)>();
+        var fought = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var speakers = new MobSpeech(source.Character);
         // The last zone entered before the raid tells the parser where the raid began.
         string? zone = null, loading = null;
@@ -111,18 +116,38 @@ public static class RaidClip
                 return;
             }
             if (parsed is { IsCombat: true } && time >= start && time <= end) combat++;
+            if (parsed is { Kind: EventKind.Damage or EventKind.Defense, Actor.Length: > 0, Target.Length: > 0 })
+            {
+                fought.Add($"{parsed.Actor}\n{parsed.Target}");
+                fought.Add($"{parsed.Target}\n{parsed.Actor}");
+            }
+            if (parsed != null && EqParser.IsPetReport(parsed))
+            {
+                reports.Add((number, time, line.ToString(), $"{parsed.Actor}\n{EqParser.PetReportMob(parsed)}"));
+                return;
+            }
             budget?.Keep(line.Length + 2);
             lines.Add((number, time, line.ToString()));
         }, read: budget == null ? null : budget.Read);
 
         speakers.Finish();
+        var added = false;
         foreach (var (number, time, line, action) in said)
             if (EqParser.Parse(time, number, source.Character, action, speakers) is { Kind: EventKind.Speech })
             {
                 budget?.Keep(line.Length + 2);
                 lines.Add((number, time, line));
+                added = true;
             }
-        if (said.Count > 0) lines.Sort((a, b) => a.Number.CompareTo(b.Number));
+        // A report is kept only when its pet fought that mob in this span (either hit the other, or tried to).
+        foreach (var (number, time, line, fight) in reports)
+            if (fought.Contains(fight))
+            {
+                budget?.Keep(line.Length + 2);
+                lines.Add((number, time, line));
+                added = true;
+            }
+        if (added) lines.Sort((a, b) => a.Number.CompareTo(b.Number));
 
         using var buffer = new MemoryStream();
         using (var writer = new StreamWriter(buffer, LogReader.LegacyEncoding, leaveOpen: true) { NewLine = "\r\n" })

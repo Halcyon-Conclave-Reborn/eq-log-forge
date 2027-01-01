@@ -56,9 +56,9 @@ public sealed record RaidKill(string Name, DateTime Time);
 
 // The raid's side of a fight: its players and their pets. Players are the logs, everyone joining or leaving the raid,
 // targeted as a player or winning loot, and anyone a player or a player's pet healed for more than a few hit points (a
-// raider a boss mind-controlled is still a raider). Pets named a player their leader, or are named after one ("Orlen`s
-// warder"), or are called a pet, warder, ward or familiar ("Xyrin`s pet"); "Miragul`s Broken Body" is no one's pet but a
-// named NPC.
+// raider a boss mind-controlled is still a raider). Pets named a player their leader, or reported to one what they attack
+// (Raid.PetOwners: "Fennix told you, 'Attacking a gnoll Master.'"), or are named after one ("Orlen`s warder"), or are
+// called a pet, warder, ward or familiar ("Xyrin`s pet"); "Miragul`s Broken Body" is no one's pet but a named NPC.
 public sealed class RaidSide
 {
     private static readonly string[] PetWords = ["pet", "warder", "ward", "familiar"];
@@ -113,6 +113,8 @@ public sealed class RaidSide
                 targets.Add(e.Target);
             }
         }
+        foreach (var report in raid.PetOwners)
+            if (!side.players.Contains(report.Pet)) leaders.Add((report.Pet, report.Owner));
         // Whoever the raid's side healed is on it too, and so is whoever they healed, and the pets of any of them.
         for (var changed = true; changed;)
         {

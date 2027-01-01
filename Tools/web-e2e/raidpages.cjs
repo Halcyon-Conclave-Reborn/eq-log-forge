@@ -27,6 +27,10 @@
 //   a fresh page, the old raid.html#<id> still opens the report, and only another raid's address reloads (tabs.cjs);
 //   Healing's Overheal and Overheal % are the stored breakdowns' and the master log's, and a raid page built before
 //   overheal was kept (or before breakdowns) shows "—" and says why (overheal.cjs);
+// - each pet is counted in its owner's row in the Summary and the tables, with the same totals, and apart with "Show pets
+//   separately"; pets' deaths are left out of every count until "Show pet deaths"; both settings open a fresh page from
+//   its address, and a raid page built before pets were matched to their owners shows every pet apart and every death
+//   (pets.cjs);
 // - re-filtered clips must hold no chat; a broken upload must be turned away and can be removed with the edit link;
 //   unlisted raids stay off the list;
 // - starting a raid takes the guild code (Server/local.settings.json's hash is of CODE); a wrong one is refused;
@@ -55,7 +59,7 @@
 // must show without scrolling with its steps hidden until it is pressed (and again after Close), and clicking a row of
 // the raid list must open its raid.
 // Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, events-*.png, graphs-*.png,
-// tab-*.png, meter-*.png, overheal-*.png, address-fresh.png, add-my-log/*.png, start-from-log/*.png.
+// tab-*.png, meter-*.png, overheal-*.png, address-fresh.png, pets-*.png, add-my-log/*.png, start-from-log/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -76,6 +80,7 @@ const { showView } = require('./views.cjs');
 const { checkDeaths } = require('./deaths.cjs');
 const { checkOverheal, checkOldOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
+const { checkPets, checkOldPets } = require('./pets.cjs');
 const actions = require('./actions.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
@@ -580,6 +585,14 @@ function native(reference, start, end, clips, folder) {
     const address = await checkAddress(page, context, base, id, folder);
     r.page.address = address.r;
     for (const p of address.problems) problem(`raid.html's address: ${p}`);
+    // Pets in their owners' rows and their deaths, from the stored segments.json, the settings opening a fresh page; then
+    // as a raid page built before owners were named shows them (pets.cjs).
+    const pets = await checkPets(page, folder, { context, base, id });
+    r.page.pets = pets.r;
+    for (const p of pets.problems) problem(`raid.html's pets: ${p}`);
+    const oldPets = await checkOldPets(browser, `${base}raid.html#${id}`, stored, folder);
+    r.page.oldPets = oldPets.r;
+    for (const p of oldPets.problems) problem(`raid.html's old pets: ${p}`);
     // Overheal from the stored breakdowns, against the stored master log; then as a raid page built before it was kept,
     // or before breakdowns, shows it (overheal.cjs).
     const overheal = await checkOverheal(page, folder, master);
@@ -612,7 +625,8 @@ function native(reference, start, end, clips, folder) {
         if (!r.page.oldRaidRecap) problem('on a raid merged before the Deaths tab, a death didn\'t open its recap');
         r.page.oldRaidTimelines = await old.evaluate(() => window.ForgeViews.deaths.has(1));
         if (r.page.oldRaidTimelines) problem('a raid merged before the Deaths tab says it has death timelines');
-      } else if (engine.fights.fights.some((f) => engine[`deaths-${f.number}`].deaths.some((d) => d.ours))) {
+      } else if ((engine.segments?.fights ?? []).some((f) => f.deaths.some((d) => d[4] === 1 && d[5] !== 1))) {
+        // A raider's death (not a pet's, which the Summary leaves out, pets.js).
         problem('on a raid merged before the Deaths tab, the Summary lists no deaths');
       }
       await old.close();

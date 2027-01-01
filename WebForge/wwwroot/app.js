@@ -46,6 +46,13 @@
     parts.push(`${s % 60} s`);
     return sign + parts.join(' ');
   };
+  // A zone line with its zone shortened (a guild hall's address as "Guild Hall", zones.js), as written on hover.
+  function zoneCell(text) {
+    const shown = window.ForgeZones?.line(text) ?? text;
+    const cell = el('td', {}, shown);
+    if (shown !== text) cell.title = text;
+    return cell;
+  }
 
   function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
@@ -453,7 +460,7 @@
       el('td', {}, c.reason, c.lean ? el('div', { class: 'lean' }, c.lean) : null))));
     $('zones-box').hidden = r.zones.length === 0;
     $('zones').tBodies[0].replaceChildren(...r.zones.map((z) => el('tr', {},
-      el('td', { class: 'num' }, z.time.slice(11)), el('td', {}, z.text), el('td', {}, z.observers.join(', ')))));
+      el('td', { class: 'num' }, z.time.slice(11)), zoneCell(z.text), el('td', {}, z.observers.join(', ')))));
     $('summary-box').hidden = !state.summary;
     $('summary-text').value = state.summary;
     $('step-result').hidden = false;

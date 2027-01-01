@@ -37,8 +37,8 @@ for (var i = 0; i < args.Length; i++)
 Console.Title = "EQ Log Clipper";
 Console.WriteLine("EQ Log Clipper");
 Console.WriteLine("Saves one raid from your EverQuest log as a small zip you can send for parsing.");
-Console.WriteLine("Only combat, spell casts, abilities, deaths, zoning, raid join/leave lines, what mobs say and pets saying \"My leader is ...\" are copied.");
-Console.WriteLine("Tells, players' says, emotes, guild, group, raid and channel chat stay on your computer.");
+Console.WriteLine("Only combat, spell casts, abilities, deaths, zoning, raid join/leave lines, what mobs say and pets saying \"My leader is ...\" or telling you \"Attacking ... Master.\" are copied.");
+Console.WriteLine("Players' tells and says, emotes, guild, group, raid and channel chat stay on your computer.");
 Console.WriteLine();
 var code = 0;
 try

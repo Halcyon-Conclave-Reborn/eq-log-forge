@@ -8,8 +8,9 @@ namespace Forge;
 // FightViews.List and RaidSegments) is stored on its own, and every damage row carries the index of its mob in the fight's
 // SegmentFight.Mobs, so any pick of fights and mobs is a sum the browser does: amounts, hits and crits add up, and the
 // largest hit is the largest of the parts. The rows are the union events Analysis.Compare and RaidSegments count, so an
-// actor's rows add up to the Summary's row for them and, over a whole fight, to the Fights view's. Pets keep their own rows,
-// as in the Summary; Pets says whose they are. EQ logs don't record hit points, so a recap only lists what happened.
+// actor's rows add up to the Summary's row for them and, over a whole fight, to the Fights view's. Pets keep their own rows
+// and Pets says whose they are, so a page folds them into their owners' as the Summary does (or not, when it shows pets
+// separately). EQ logs don't record hit points, so a recap only lists what happened.
 public static class Breakdowns
 {
     // Ability kinds of damage rows, and of the damage events in recaps.
@@ -36,7 +37,8 @@ public static class Breakdowns
             spelling, owner))];
     }
 
-    // Whose pet a name is (null when it isn't a pet): its leader by its "My leader is" lines, else the owner its name holds.
+    // Whose pet a name is (null when it isn't a pet): its leader by its "My leader is" lines and reports to its owner,
+    // else the owner its name holds.
     internal static Func<string, string?> Owners(Raid raid, RaidSide side)
     {
         var leaders = Leaders(raid, side);
@@ -236,18 +238,25 @@ public static class Breakdowns
     internal static string Capital(string text) =>
         text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
-    // Each pet's leader, by most of its "My leader is" lines; only a player leads a pet (RaidSide).
+    // Each pet's leader, by most of its "My leader is" lines and reports to its owner (Raid.PetOwners); only a player leads
+    // a pet (RaidSide).
     private static Dictionary<string, string> Leaders(Raid raid, RaidSide side)
     {
         var votes = new Dictionary<string, Dictionary<string, int>>(Names);
+        void Vote(string pet, string leader, int count)
+        {
+            if (!votes.TryGetValue(pet, out var leaders)) votes[pet] = leaders = new(Names);
+            leaders[leader] = leaders.GetValueOrDefault(leader) + count;
+        }
         foreach (var row in raid.Result.Events)
         {
             var e = row.Representative;
             if (e.Kind != EventKind.Identity || e.Actor.Length == 0 || !side.Players.Contains(e.Target) ||
                 !e.Text.Contains(" says, 'My leader is ", StringComparison.Ordinal)) continue;
-            if (!votes.TryGetValue(e.Actor, out var leaders)) votes[e.Actor] = leaders = new(Names);
-            leaders[e.Target] = leaders.GetValueOrDefault(e.Target) + 1;
+            Vote(e.Actor, e.Target, 1);
         }
+        foreach (var report in raid.PetOwners)
+            if (side.Players.Contains(report.Owner) && side.Pet(report.Pet)) Vote(report.Pet, report.Owner, report.Reports);
         return votes.ToDictionary(p => p.Key, p => p.Value.MaxBy(v => v.Value).Key, Names);
     }
 
