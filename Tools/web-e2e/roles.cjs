@@ -55,11 +55,11 @@ async function shoot(locator, name, folder) {
   await locator.screenshot({ path: path.join(folder, `${name}.png`) });
 }
 
-// Clicks every "Show all" on the Abilities tab (the lanes, the abilities, what most others used, the heal targets), each
-// drawing the view again, so the tables are whole.
+// Clicks every "Show all" on the Abilities tab (the lanes and the abilities; what most others used and the heal targets,
+// whose buttons are rl-more), each drawing the view again, so the tables are whole.
 async function showAll(page) {
   for (let i = 0; i < 10; i++) {
-    const more = page.locator(`${VIEW} button.more`);
+    const more = page.locator(`${VIEW} button.more, ${VIEW} button.rl-more`);
     if (!await more.count()) return;
     const button = await more.first().elementHandle();
     await button.click();
@@ -517,9 +517,9 @@ async function install() {
   // What Compare should show for these players (as the address names them).
   const compare = (names) => {
     const list = names.map((n) => actors.get(lower(n))).filter((a) => a?.ours);
-    if (list.length < 2) return { state: 'absent', value: null, heal: null };
+    if (list.length < 2) return { state: 'absent', value: null, heal: null, healPlayers: null };
     const shown = list.filter((p) => !owners.has(lower(p.name)));
-    if (shown.length < 2) return { state: 'none', value: null, heal: null };
+    if (shown.length < 2) return { state: 'none', value: null, heal: null, healPlayers: null };
     const values = shown.map((p) => value(lower(p.name)));
     const rows = new Map();
     values.forEach((v, i) => {
@@ -531,12 +531,14 @@ async function install() {
     });
     const order = [...rows.values()].sort((a, b) => b.by.size - a.by.size || b.total - a.total || a.name.localeCompare(b.name));
     const hs = shown.map((p) => healing(lower(p.name)));
+    const healer = hs.some((h) => h.healer);
     return {
       state: 'done',
       value: order.length ? { players: shown.map((p) => p.name), all: values.map((v) => String(v.total)),
         rows: order.map((row) => [row.name, String(row.by.size), ...shown.map((p, i) => `${row.by.get(i)?.damage ?? 0}/${row.by.get(i)?.uses ?? 0}`)]) } : null,
-      heal: hs.some((h) => h.healer) ? strings([['healing', ...hs.map((h) => h.all.amount)], ['tanks', ...hs.map((h) => h.toTanks)],
-        ['overheal', ...hs.map((h) => h.all.overheal)], ['casts', ...hs.map((h) => h.casts)], ['gap', ...hs.map((h) => h.gap?.seconds ?? '')]]) : null
+      heal: healer ? strings([['healing', ...hs.map((h) => h.all.amount)], ['tanks', ...hs.map((h) => h.toTanks)],
+        ['overheal', ...hs.map((h) => h.all.overheal)], ['casts', ...hs.map((h) => h.casts)], ['gap', ...hs.map((h) => h.gap?.seconds ?? '')]]) : null,
+      healPlayers: healer ? shown.map((p) => p.name) : null
     };
   };
 
@@ -623,13 +625,13 @@ function readPlayer() {
   }
   const hb = box.querySelector('.rl-heal-box');
   if (hb) {
-    const stats = hb.querySelector('.ac-stats.rl-heal');
+    const stats = hb.querySelector('.rl-stats.rl-heal');
     const a = stats.dataset;
     const split = hb.querySelector('.rl-split');
     const cures = hb.querySelector('table.rl-cures');
     out.heal = {
       attrs: [a.healing, a.hits, a.overheal, a.known, a.tanks, a.toTanks, a.casts, a.active, a.gap, a.gapFight, a.gapFrom],
-      stats: [...stats.querySelectorAll('.ac-stat')].map((s) => [s.querySelector('.v').textContent, s.querySelector('.s').textContent]),
+      stats: [...stats.querySelectorAll('.rl-stat')].map((s) => [s.querySelector('.v').textContent, s.querySelector('.s').textContent]),
       split: [split.dataset.tanksAmount, split.dataset.restAmount],
       targets: rows(hb.querySelector('table.rl-targets'), (d) => [d.target, d.healing, d.heals, d.overheal, d.known, d.tank]),
       heals: rows(hb.querySelector('table.rl-heals'), (d, tr) => tr.classList.contains('rl-other') ? ['(other)', d.source, d.healing, d.hits, d.overheal, d.known]
@@ -649,18 +651,20 @@ function readPlayer() {
 // What Compare shows of spell value and healing, in install's shapes.
 function readCompare() {
   const box = document.querySelector('[data-view="abilities"] .rl-box.rl-cmp');
-  if (!box) return { state: 'absent', value: null, heal: null };
+  if (!box) return { state: 'absent', value: null, heal: null, healPlayers: null };
   const vt = box.querySelector('table.rl-cmp-value'), ht = box.querySelector('table.rl-cmp-heal');
-  const cells = (tr, show) => [...tr.querySelectorAll('td[data-player]')].map(show);
+  const cells = (tr, show) => [...tr.querySelectorAll('td[data-who]')].map(show);
+  const players = (table) => [...table.tHead.querySelectorAll('th[data-who]')].map((th) => th.dataset.who);
   return {
     state: box.dataset.state,
     value: vt ? {
-      players: [...vt.tHead.querySelectorAll('th[data-player]')].map((th) => th.dataset.player),
-      all: cells(vt.querySelector('tr.ac-cmp-all'), (td) => td.dataset.damage),
+      players: players(vt),
+      all: cells(vt.querySelector('tr.rl-cmp-all'), (td) => td.dataset.damage),
       rows: [...vt.tBodies[0].rows].filter((tr) => tr.dataset.family !== undefined)
         .map((tr) => [tr.dataset.family, tr.dataset.users, ...cells(tr, (td) => `${td.dataset.damage}/${td.dataset.uses}`)])
     } : null,
-    heal: ht ? [...ht.tBodies[0].rows].map((tr) => [tr.dataset.row, ...cells(tr, (td) => td.dataset.value)]) : null
+    heal: ht ? [...ht.tBodies[0].rows].map((tr) => [tr.dataset.row, ...cells(tr, (td) => td.dataset.value)]) : null,
+    healPlayers: ht ? players(ht) : null
   };
 }
 
@@ -1162,13 +1166,16 @@ async function checkSample(context, base, folder) {
     quiet: { label: 'Also used, with no damage to mobs seen: ', items: S([['Summon Fireblade', 1]]) },
     missing: { text: 'No other Magician used anything in the picked time.' } };
   // Compare: spells most of them used first, then by their damage together; each player's damage/uses.
-  const WIZARDS = { state: 'done', heal: null, value: { players: ['Wiza', 'Wizb', 'Wizc'], all: ['137302', '67000', '90000'],
+  const WIZARDS = { state: 'done', heal: null, healPlayers: null, value: { players: ['Wiza', 'Wizb', 'Wizc'], all: ['137302', '67000', '90000'],
     rows: [['Ethereal Skyfire', '3', '89000/11', '42000/6', '72000/8'], ['Chaos Flame', '2', '26000/4', '10000/2', '0/0'],
       ['Cloudburst Strike', '2', '0/0', '15000/3', '7000/1'], ['Mana Vortex', '2', '2000/2', '0/0', '3000/1'], ['Conflagration', '1', '9000/2', '0/0', '0/0'],
       ['Shocking Vortex', '1', '0/0', '0/0', '8000/2'], ['Force of Will', '1', '6000/3', '0/0', '0/0'], ['Arcane Fusion', '1', '1500/1', '0/0', '0/0'],
       ['Sparkling Wisp', '1', '2/2', '0/0', '0/0']] } };
-  const CLERICS = { state: 'done', value: null,
+  const CLERICS = { state: 'done', value: null, healPlayers: ['Clerica', 'Clericb'],
     heal: S([['healing', 84000, 23000], ['tanks', 69000, 23000], ['overheal', 10500, 4000], ['casts', 15, 4], ['gap', 50, 100]]) };
+  // Wiza's damage and Clerica's healing: both tables, each with its own heading row of the two (the rest is install's).
+  const MIXED = { players: ['Wiza', 'Clerica'], all: ['137302', '0'], healPlayers: ['Wiza', 'Clerica'], healing: ['0', '84000'] };
+  const mixed = (shown) => ({ players: shown.value?.players, all: shown.value?.all, healPlayers: shown.healPlayers, healing: shown.heal?.[0]?.slice(1) });
   // Wizc an Enchanter by a raid dump: Wizb is Wiza's only other Wizard, and Wizc has no one of their class.
   const medians = (rows, changes) => rows.map((row) => changes[row[0]] ? [...row.slice(0, 5), ...changes[row[0]].map(String), row[8]] : row);
   const WIZA_DUMP = { ...WIZA,
@@ -1247,7 +1254,7 @@ async function checkSample(context, base, folder) {
       }
       if (name === 'Clerica') await shoot(view.locator('.rl-heal-box'), 'roles-sample-healer', folder);
     }
-    for (const [names, hand] of [[['Wiza', 'Wizb', 'Wizc'], WIZARDS], [['Clerica', 'Clericb'], CLERICS]]) {
+    for (const [names, hand, pick] of [[['Wiza', 'Wizb', 'Wizc'], WIZARDS], [['Clerica', 'Clericb'], CLERICS], [['Wiza', 'Clerica'], MIXED, mixed]]) {
       const label = `whole raid: Compare ${names.join(', ')}`;
       if (!await openCompare(page, names)) {
         problems.push(`${label} didn't settle`);
@@ -1255,9 +1262,10 @@ async function checkSample(context, base, folder) {
       }
       const shown = await page.evaluate(readCompare);
       const want = await page.evaluate((n) => window.__rolesCheck.compare(n), names);
-      for (const d of [diff(label, shown, hand), diff(`${label} (install)`, shown, want)]) if (d) problems.push(d);
+      for (const d of [diff(label, pick ? pick(shown) : shown, hand), diff(`${label} (install)`, shown, want)]) if (d) problems.push(d);
       r.compared++;
       if (names.length === 3) await shoot(view.locator('.rl-box.rl-cmp'), 'roles-sample-compare', folder);
+      if (pick) await shoot(view.locator('.rl-box.rl-cmp'), 'roles-sample-compare-mixed', folder);
     }
 
     // A raid dump's class wins over the spells', and forgetting it brings the guess back.
