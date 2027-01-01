@@ -4,10 +4,12 @@
 //   WebForge/wwwroot/spells/*.js: the catalog the web pages load one piece at a time when a view describes a spell
 //     (wwwroot/spells.js): classes and levels, duration, target, resist, messages and what each effect does;
 //   Core/MezSpells.txt: the mesmerize spells and the landing messages that are theirs, for the Crowd Control tab
-//     (embedded in Core, read by Core/MezSpells.cs).
+//     (embedded in Core, read by Core/MezSpells.cs);
+//   Core/CharmSpells.txt: the charm spells and the landing messages that are theirs, so a charmed mob isn't taken for a
+//     raider's pet (embedded in Core, read by Core/CharmSpells.cs).
 // The data is Daybreak Game Company's; the effect descriptions come from rumstil/eqspellparser's decoder (eqspellparser/).
 //   dotnet run -c Release --project Tools/SpellTable -- ["C:\Users\Public\EverQuest"] [--level 90] [--core Core/SpellTable.bin]
-//     [--catalog WebForge/wwwroot/spells] [--mez Core/MezSpells.txt]
+//     [--catalog WebForge/wwwroot/spells] [--mez Core/MezSpells.txt] [--charm Core/CharmSpells.txt]
 // --level is the server's level cap (Teek, on House of Thule: 90): durations and effects are worked out at it. Raise it
 // and rebuild when the cap rises.
 using System.Globalization;
@@ -22,18 +24,20 @@ var folder = @"C:\Users\Public\EverQuest";
 var core = Path.Combine("Core", "SpellTable.bin");
 var catalog = Path.Combine("WebForge", "wwwroot", "spells");
 var mez = Path.Combine("Core", "MezSpells.txt");
+var charm = Path.Combine("Core", "CharmSpells.txt");
 var level = 90;
 for (var i = 0; i < args.Length; i++)
 {
     if (args[i] == "--core" && i + 1 < args.Length) core = args[++i];
     else if (args[i] == "--catalog" && i + 1 < args.Length) catalog = args[++i];
     else if (args[i] == "--mez" && i + 1 < args.Length) mez = args[++i];
+    else if (args[i] == "--charm" && i + 1 < args.Length) charm = args[++i];
     else if (args[i] == "--level" && i + 1 < args.Length && int.TryParse(args[i + 1], out var cap) && cap is >= 1 and <= Spell.MAX_LEVEL)
         (level, i) = (cap, i + 1);
     else if (!args[i].StartsWith("--", StringComparison.Ordinal)) folder = args[i];
     else
     {
-        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--catalog folder] [--mez file]");
+        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--catalog folder] [--mez file] [--charm file]");
         return 1;
     }
 }
@@ -172,6 +176,38 @@ foreach (var (text, seconds) in mezMessages) mezText.Append(CultureInfo.Invarian
 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(mez))!);
 File.WriteAllText(mez, mezText.ToString(), new UTF8Encoding(false));
 Console.WriteLine($"{mezzes.Count(p => p.Value.Player):N0} mez spells, {mezMessages.Count:N0} mez messages -> {mez}");
+
+// The charm list: spell families with the game's Charm effect (22) in every spell a class casts by that name, or, when no
+// class casts one, in every spell by that name (a mob's, such as a boss mind-controlling a raider): a mob's Commanding
+// Voice charms, the raiders' is a group buff ("'s eyes gleam."). Numbered lines are also listed by the base a landing
+// names them by. And the messages others see that are mostly a charm's, most of the families showing one doing so when
+// they charm (" has been charmed.", a mob's " has lost their mind."), so a landing too many spells share to name one
+// still counts.
+bool Charms(Spell spell) => spell.Slots.Any(slot => slot?.SPA == (int)SpellEffect.Charm);
+bool ClassCasts(Spell spell) => !string.IsNullOrEmpty(spell.ClassesLevels);
+var charms = named.GroupBy(p => p.Family, names)
+    .Where(g => (g.Any(p => ClassCasts(p.Spell)) ? g.Where(p => ClassCasts(p.Spell)) : g).All(p => Charms(p.Spell)))
+    .Select(g => g.Key).ToHashSet(names);
+foreach (var group in charms.GroupBy(Base, names).ToList())
+    if (!familyNames.Contains(group.Key) && group.Count() > 1) charms.Add(group.Key);
+var charmMessages = named.Select(p => (p.Family, p.Spell, Text: SeenByOthers(p.Spell))).Where(p => p.Text is not null)
+    .GroupBy(p => p.Text!, names)
+    .Where(g => g.GroupBy(p => p.Family, names).ToArray() is var families &&
+                families.Count(family => family.All(p => Charms(p.Spell))) * 2 > families.Length)
+    .Select(g => g.Key).OrderBy(text => text, StringComparer.Ordinal).ToList();
+var charmText = new StringBuilder();
+foreach (var line in (string[])[
+    "# The game's charm spells and the landing messages that are theirs, so Forge never takes a charmed mob for a raider's pet",
+    "# (Core/CharmSpells.cs). Daybreak Game Company's data, from a raider's own spells_us.txt and spells_us_str.txt, written by",
+    "# Tools/SpellTable.",
+    "# spell<TAB>family",
+    "# message<TAB>message others see, most of whose spells are a charm"])
+    charmText.Append(line).Append('\n');
+foreach (var name in charms.Order(StringComparer.Ordinal)) charmText.Append(CultureInfo.InvariantCulture, $"spell\t{name}\n");
+foreach (var text in charmMessages) charmText.Append(CultureInfo.InvariantCulture, $"message\t{text}\n");
+Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(charm))!);
+File.WriteAllText(charm, charmText.ToString(), new UTF8Encoding(false));
+Console.WriteLine($"{charms.Count:N0} charm spells, {charmMessages.Count:N0} charm messages -> {charm}");
 return 0;
 
 static bool Placeholder(string family) =>

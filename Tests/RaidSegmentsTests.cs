@@ -116,6 +116,37 @@ public sealed class RaidSegmentsTests
     }
 
     [TestMethod]
+    public void ACharmedMobsClaimsToBeAPetMakeNoMobOfItsNameTheRaids()
+    {
+        // Aria charmed a gnoll: it names her its leader and reports to her what it attacks, and Borin healed it, while other
+        // gnolls fought the raid and one died.
+        UnionEvent[] night = [
+            .. Fight("Aria", "a gnoll", 0, 60),
+            Line(5, "Borin", "A gnoll hits Borin for 80 points of damage."),
+            Line(10, "Aria", "A gnoll hits an orc for 60 points of damage."),
+            Line(30, "Borin", "Borin healed a gnoll for 500 hit points by Remedy."),
+            Line(61, "Aria", "A gnoll was slain by Aria!")];
+        var plain = Build(night);
+        var charmed = new Analysis(Build([.. night, Line(20, "Aria", "A gnoll says, 'My leader is Aria.'")]).Raid with
+        {
+            PetOwners = [new("a gnoll", "Aria", 3)]
+        });
+
+        var side = RaidSide.Of(charmed.Raid);
+        Assert.AreEqual((false, false), (side.Ours("a gnoll"), side.Players.Contains("a gnoll")));
+        var segments = RaidSegments.Build(charmed);
+        Assert.AreEqual(0, segments.Pets.Length);
+        Assert.AreEqual("a gnoll", segments.Fights.Single().Mobs[0].Name);
+        var death = segments.Fights.Single().Deaths.Single();
+        Assert.AreEqual(("a gnoll", 0L, 0L), (segments.Actors[death[1]], death[4], death[5]));
+        // Everyone's totals are as if the gnoll had never spoken.
+        string Json(Analysis view) => System.Text.Json.JsonSerializer.Serialize(RaidSegments.Build(view), SegmentJson.Default.SegmentView) +
+            string.Concat(Breakdowns.Build(view).Select(f => System.Text.Json.JsonSerializer.Serialize(f, ViewJson.Default.BreakdownFight))) +
+            string.Concat(RaidGraphs.Build(view).Select(f => System.Text.Json.JsonSerializer.Serialize(f, GraphJson.Default.GraphFight)));
+        Assert.AreEqual(Json(plain), Json(charmed));
+    }
+
+    [TestMethod]
     public void AWipeEndsTheAttemptOnlyAtTheBossesFoughtInIt()
     {
         var view = Build([
