@@ -10,16 +10,28 @@ public enum WindowFit
 }
 
 // Session: the raider's own, on their clock. Hours: what to add to their clock to read the raid page's.
-public sealed record WindowMatch(LogSession Session, int Hours, WindowFit Fit, TimeSpan Overlap);
+// Pieces: the raider's sessions that make up Session, oldest first. More than one when they logged out or disconnected
+// mid-raid and came back: Session then runs from the first one's start to the last one's end. Known: Hours came from
+// both clocks' time zones rather than from lining the times up.
+public sealed record WindowMatch(LogSession Session, int Hours, WindowFit Fit, TimeSpan Overlap)
+{
+    public IReadOnlyList<LogSession> Pieces { get; init; } = [Session];
+    public bool Known { get; init; }
+}
 
 // Finds which of a raider's sessions is the raid a shared raid page is about. The page's window is on its reference
 // character's clock, and a raider in another time zone logs the same moments whole hours earlier or later, so each
-// session is tried at every whole-hour shift up to MaxHours. A session must overlap the window by at least half of the
-// shorter of the two. The closest wins: the distance between the start times plus between the end times, plus a cost
-// for the shift: HourCost for each hour up to ZoneHours (the spread of US time zones, where nearly every raider is),
-// and FarHourCost for each hour beyond, so a raid that only lines up from a far-off clock doesn't beat tonight's raid
-// joined late or left early. A raider's own clock still wins between two raids that both line up, and a stretch inside
-// the window isn't moved an hour just to line up one end. Ties go to the smaller shift.
+// whole-hour shift up to MaxHours is tried (or only the one known from both time zones). A session must overlap the
+// window by at least half of the shorter of the two. A raider who logged out or disconnected mid-raid has it in
+// several sessions: at each shift, the sessions that overlap that much are pieces of the raid, so a raid before or
+// after it, mostly outside the window, isn't. The game writes no leave line when a player logs out or disconnects, so
+// a piece the raider left (or that ended with the raid disbanding) is a raid of its own, as is one more than
+// SessionFinder.LongBreak before the next. Each raid's pieces count as one stretch, from the first's start to the
+// last's end. The closest shift and stretch win: the distance between the start times plus between the end times, plus
+// a cost for the shift: HourCost for each hour up to ZoneHours (the spread of US time zones, where nearly every raider
+// is), and FarHourCost for each hour beyond, so a raid that only lines up from a far-off clock doesn't beat tonight's
+// raid joined late or left early. A raider's own clock still wins between two raids that both line up, and a stretch
+// inside the window isn't moved an hour just to line up one end. Ties go to the smaller shift.
 // Likely raids come first: plain combat sessions are tried only when no raid fits.
 public static class RaidWindowMatch
 {
@@ -36,13 +48,15 @@ public static class RaidWindowMatch
         return HourCost * Math.Min(size, ZoneHours) + FarHourCost * Math.Max(0, size - ZoneHours);
     }
 
-    // maxHours: the furthest shift tried (0 for a log known to be on the window's own clock).
+    // maxHours: the furthest shift tried (0 for a log known to be on the window's own clock). hours: the shift, when both
+    // clocks' time zones are known; then no other is tried.
     public static WindowMatch? Find(IReadOnlyCollection<LogSession> sessions, DateTime start, DateTime end,
-        int maxHours = MaxHours)
+        int maxHours = MaxHours, int? hours = null)
     {
         if (end < start) throw new ArgumentException("The raid ends before it starts.");
-        return Best(sessions.Where(s => s.LikelyRaid), start, end, maxHours)
-            ?? Best(sessions.Where(s => !s.LikelyRaid), start, end, maxHours);
+        int[] shifts = hours is int known ? [known] : [.. Enumerable.Range(-maxHours, 2 * maxHours + 1)];
+        return Best(sessions.Where(s => s.LikelyRaid), start, end, shifts, hours.HasValue)
+            ?? Best(sessions.Where(s => !s.LikelyRaid), start, end, shifts, hours.HasValue);
     }
 
     // How one stretch of time (from, to on one clock) lines up with a window (start, end on another), by the rule above:
@@ -53,38 +67,81 @@ public static class RaidWindowMatch
         for (var hours = -maxHours; hours <= maxHours; hours++)
         {
             var (a, b) = (from.AddHours(hours), to.AddHours(hours));
-            var overlap = (b < end ? b : end) - (a > start ? a : start);
-            var shorter = TimeSpan.FromTicks(Math.Min((b - a).Ticks, (end - start).Ticks));
-            if (overlap < TimeSpan.Zero || overlap * 2 < shorter) continue;
+            if (Overlap(a, b, start, end) is not { } overlap) continue;
             var startGap = (a - start).Duration();
             var endGap = (b - end).Duration();
             var cost = startGap + endGap + ShiftCost(hours);
             if (best != null && (cost, Math.Abs(hours)).CompareTo((best.Cost, Math.Abs(best.Hours))) >= 0) continue;
-            var fit = (startGap <= Edge, endGap <= Edge) switch
-            {
-                (true, true) => WindowFit.Whole,
-                (true, false) => WindowFit.Start,
-                (false, true) => WindowFit.End,
-                _ => WindowFit.Part
-            };
-            best = new(hours, fit, overlap, cost);
+            best = new(hours, Fit(startGap, endGap), overlap, cost);
         }
         return best;
     }
 
-    private static WindowMatch? Best(IEnumerable<LogSession> sessions, DateTime start, DateTime end, int maxHours)
+    // How long a stretch overlaps the window, when that's at least half of the shorter of the two; else null.
+    private static TimeSpan? Overlap(DateTime from, DateTime to, DateTime start, DateTime end)
     {
+        var overlap = (to < end ? to : end) - (from > start ? from : start);
+        var shorter = TimeSpan.FromTicks(Math.Min((to - from).Ticks, (end - start).Ticks));
+        return overlap < TimeSpan.Zero || overlap * 2 < shorter ? null : overlap;
+    }
+
+    private static WindowFit Fit(TimeSpan startGap, TimeSpan endGap) => (startGap <= Edge, endGap <= Edge) switch
+    {
+        (true, true) => WindowFit.Whole,
+        (true, false) => WindowFit.Start,
+        (false, true) => WindowFit.End,
+        _ => WindowFit.Part
+    };
+
+    private static WindowMatch? Best(IEnumerable<LogSession> sessions, DateTime start, DateTime end, int[] shifts,
+        bool known)
+    {
+        var candidates = sessions.OrderBy(s => s.Start).ToArray();
         WindowMatch? best = null;
         var bestRank = (Cost: TimeSpan.MaxValue, Hours: int.MaxValue);
-        foreach (var session in sessions)
+        foreach (var hours in shifts)
         {
-            if (Line(session.Start, session.End, start, end, maxHours) is not { } line) continue;
-            var rank = (line.Cost, Hours: Math.Abs(line.Hours));
-            if (rank.CompareTo(bestRank) >= 0) continue;
-            (best, bestRank) = (new(session, line.Hours, line.Fit, line.Overlap), rank);
+            var inside = candidates.Where(s => Overlap(s.Start.AddHours(hours), s.End.AddHours(hours), start, end) != null);
+            foreach (var pieces in Raids(inside))
+            {
+                var (from, to) = (pieces[0].Start.AddHours(hours), pieces.Max(p => p.End).AddHours(hours));
+                var startGap = (from - start).Duration();
+                var endGap = (to - end).Duration();
+                var rank = (Cost: startGap + endGap + ShiftCost(hours), Hours: Math.Abs(hours));
+                if (rank.CompareTo(bestRank) >= 0) continue;
+                var overlap = (to < end ? to : end) - (from > start ? from : start);
+                best = new(Whole(pieces), hours, Fit(startGap, endGap), overlap) { Pieces = pieces, Known = known };
+                bestRank = rank;
+            }
         }
         return best;
     }
+
+    // Sessions (oldest first) grouped into raids: the next session continues a raid only when the raid's last piece
+    // ended without the raider leaving and the next began within SessionFinder.LongBreak of it.
+    private static IEnumerable<LogSession[]> Raids(IEnumerable<LogSession> sessions)
+    {
+        List<LogSession> raid = [];
+        foreach (var session in sessions)
+        {
+            if (raid.Count > 0)
+            {
+                var last = raid.MaxBy(p => p.End)!;
+                if (last.Left || session.Start - last.End > SessionFinder.LongBreak)
+                {
+                    yield return [.. raid];
+                    raid = [];
+                }
+            }
+            raid.Add(session);
+        }
+        if (raid.Count > 0) yield return [.. raid];
+    }
+
+    // A raid in pieces as one session: joined as the first piece was, ended as the last one did, each later piece a rejoin.
+    private static LogSession Whole(LogSession[] pieces) => pieces.Length == 1 ? pieces[0]
+        : new(pieces[0].Start, pieces.Max(p => p.End), pieces[0].Joined, pieces[^1].Left,
+            pieces.Sum(p => p.Rejoins) + pieces.Length - 1, pieces.Any(p => p.RaidSignals)) { InvitedAt = pieces[0].InvitedAt };
 }
 
 // Hours: what to add to the first clock to read the second's. Cost: how far apart they still are, plus the shift's cost.

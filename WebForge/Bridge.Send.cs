@@ -112,19 +112,26 @@ public static partial class Bridge
 
     // The log's raids and combat sessions, newest first. The page offers the likely raids, or all of them when none is.
     [JSExport]
-    public static string SendRaids(string id) => Send(SendSessions(id)
-        .Select(s => new RaidSession(Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence)).ToArray());
+    public static string SendRaids(string id) => Send(SendSessions(id).Select(Listed).ToArray());
 
     // Which of the log's sessions is the raid a shared raid page is about: start and end are its window, on its reference
-    // character's clock. "null" when none fits.
+    // character's clock. "null" when none fits. zone: that clock's UTC offset in minutes when the raid page knows it, and
+    // local: this computer's at the raid's start (else NaN). A log written on this computer is on this computer's clock,
+    // so then the difference between the two is the time zones' and no other is tried.
     [JSExport]
-    public static string SendMatch(string id, string start, string end)
+    public static string SendMatch(string id, string start, string end, double zone, double local)
     {
-        if (RaidWindowMatch.Find(SendSessions(id), Parse(start), Parse(end)) is not { } match) return "null";
-        var s = match.Session;
-        return Send(new SendMatched(new(Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence),
-            match.Hours, match.Fit.ToString().ToLowerInvariant(), (int)match.Overlap.TotalMinutes));
+        var difference = zone - local;
+        // UTC offsets run from -12 to +14 hours.
+        int? hours = double.IsFinite(difference) && difference % 60 == 0 && Math.Abs(difference) <= 26 * 60 &&
+            Own(SendIdentified(id)) ? (int)(difference / 60) : null;
+        if (RaidWindowMatch.Find(SendSessions(id), Parse(start), Parse(end), hours: hours) is not { } match) return "null";
+        return Send(new SendMatched(Listed(match.Session), match.Hours, match.Fit.ToString().ToLowerInvariant(),
+            (int)match.Overlap.TotalMinutes, match.Pieces.Count > 1 ? [.. match.Pieces.Select(Listed)] : [], match.Known));
     }
+
+    private static RaidSession Listed(LogSession s) =>
+        new(Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence);
 
     // Reading a big log for its sessions takes a while, so the last one's are kept until that log changes.
     private static (SendLog Log, IReadOnlyList<LogSession> Sessions)? sendSessions;
@@ -273,10 +280,9 @@ public static partial class Bridge
                   $"{main.Source.Character}'s clock), even on a clock set to another time zone.")));
         }
         sendOthers[id] = (part, own);
-        var s = match.Session;
         return Send(new SendOtherLog(new OtherRaider(id, log.Source.Label, log.Source.Character, log.Source.Server,
-            new(Stamp(s.Start), Stamp(s.End), s.Kind, s.LikelyRaid, s.Rejoins, s.Evidence), match.Hours,
-            match.Fit.ToString().ToLowerInvariant(), Part(part), own), null));
+            Listed(match.Session), match.Hours, match.Fit.ToString().ToLowerInvariant(), Part(part), own, match.Pieces.Count),
+            null));
     }
 
     // Another raider's clip (SendOther) as its own zip, named as the clipper names one. The bytes come from SendZip.
@@ -391,10 +397,13 @@ public sealed record SendBoxedLogs(SendPart[] Boxed, LeftOut[] LeftOut);
 // Own: the (chosen character's) log was written on this computer, so its time zone is this computer's.
 public sealed record SendSaved(string Name, int Size, SendPart[] Parts, bool Own);
 // Hours: what to add to the log's clock to read the raid page's. Fit: whole, start, end or part (Forge.WindowFit).
-public sealed record SendMatched(RaidSession Session, int Hours, string Fit, int Overlap);
-// Another raider's log of the chosen raid. Hours: what to add to its clock to read the chosen character's.
+// Parts: the sessions Session is made of when the raider logged out or disconnected during the raid (else none).
+// Known: Hours is the difference between the two clocks' time zones.
+public sealed record SendMatched(RaidSession Session, int Hours, string Fit, int Overlap, RaidSession[] Parts, bool Known);
+// Another raider's log of the chosen raid. Hours: what to add to its clock to read the chosen character's. Parts: how
+// many sessions of the log make up Session (more than one when they logged out or disconnected during the raid).
 public sealed record OtherRaider(string Id, string Label, string Character, string Server, RaidSession Session, int Hours,
-    string Fit, SendPart Part, bool Own);
+    string Fit, SendPart Part, bool Own, int Parts);
 public sealed record SendOtherLog(OtherRaider? Other, LeftOut? LeftOut);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]

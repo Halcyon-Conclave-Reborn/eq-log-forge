@@ -695,9 +695,19 @@
       if (!page) {
         notes.push(NO_WINDOW);
       } else {
-        match = await call('sendMatch', { log: id, start: page.start, end: page.end });
-        if (match && !raids.some((raid) => same(raid, match.session))) {
-          raids = sessions.filter((s) => s.likelyRaid || same(s, match.session));
+        // This computer's UTC offset when the raid began, for a log written on it, whose clock is this computer's.
+        const zone = Number.isInteger(page.utcOffset) ? page.utcOffset : null;
+        const local = zone === null ? null : -new Date(wall(page.start) - zone * 60000).getTimezoneOffset();
+        match = await call('sendMatch', { log: id, start: page.start, end: page.end, zone, local });
+        const picked = match?.parts.length > 1 ? match.parts : match ? [match.session] : [];
+        if (!picked.every((p) => raids.some((raid) => same(raid, p)))) {
+          const listed = raids;
+          raids = sessions.filter((s) => listed.includes(s) || picked.some((p) => same(s, p)));
+        }
+        // Logged out and back in during the raid: its parts as one, listed above the last of them.
+        if (picked.length > 1) {
+          const last = raids.findIndex((raid) => picked.some((p) => same(raid, p)));
+          raids = [...raids.slice(0, last), { ...match.session, parts: picked }, ...raids.slice(last)];
         }
         notes.push(match ? matched(match, page) : `None of your raids lines up with this raid page's ${when(page)}, ` +
           'even allowing for another time zone. Pick the raid you were in.');
@@ -735,27 +745,35 @@
     busy(() => findRaids(state.main.id));
   }
 
-  // Why this raid was picked (Bridge SendMatched: hours to add to the raider's clock to read the page's).
+  // Why this raid was picked (Bridge SendMatched: hours to add to the raider's clock to read the page's; known when that's
+  // the difference between this computer's time zone and the raid page's).
   function matched(match, page) {
     const s = match.session;
     const hours = Math.abs(match.hours);
-    const zone = match.hours === 0 ? '' : ` (your log's times are ${hours} ${hours === 1 ? 'hour' : 'hours'} ` +
-      `${match.hours > 0 ? 'earlier' : 'later'} than ${page.reference ? `${page.reference}'s` : 'the raid page\'s'}, as ` +
-      'from another time zone)';
+    const span = `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+    const theirs = page.reference ? `${page.reference}'s` : 'the raid page\'s';
+    const zone = match.hours === 0 ? ''
+      : match.known ? ` (your computer's time zone is ${span} ${match.hours < 0 ? 'ahead of' : 'behind'} ${theirs}, so ` +
+        `your log's times are ${span} ${match.hours < 0 ? 'later' : 'earlier'})`
+      : ` (your log's times are ${span} ${match.hours > 0 ? 'earlier' : 'later'} than ${theirs}, as from another time zone)`;
     const how = {
       whole: `lines up with this raid page's ${when(page)}${zone}`,
       start: `starts with this raid page's ${when(page)}${zone}, and you left before it ended`,
       end: `ends with this raid page's ${when(page)}${zone}; you joined after it began`
     }[match.fit] ?? `overlaps this raid page's ${when(page)}${zone} for ${length(match.overlap * 60000)}`;
-    return `Picked ${day(s.start)}, ${clock(s.start)} – ${clock(s.end)}: it ${how}. Not the right raid? Pick another.`;
+    const parts = match.parts.map((p) => `${clock(p.start)} – ${clock(p.end)}`);
+    const relogged = parts.length < 2 ? '' : ` You logged out and back in during it, so your log has it in ${parts.length} ` +
+      `parts (${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}): they're sent together as one clip.`;
+    return `Picked ${day(s.start)}, ${clock(s.start)} – ${clock(s.end)}: it ${how}.${relogged} Not the right raid? Pick another.`;
   }
 
   function listRaids(limit) {
     const list = $('send-raids');
     list.replaceChildren();
     for (const raid of state.raids.slice(0, limit)) {
-      const extra = raid.rejoins > 0 ? ` · ${raid.rejoins} ${raid.rejoins === 1 ? 'rejoin' : 'rejoins'}` : '';
-      const button = el('button', { type: 'button' },
+      const extra = raid.parts ? ` · relogged, ${raid.parts.length} parts`
+        : raid.rejoins > 0 ? ` · ${raid.rejoins} ${raid.rejoins === 1 ? 'rejoin' : 'rejoins'}` : '';
+      const button = el('button', { type: 'button', ...(raid.parts ? { 'data-parts': raid.parts.length } : {}) },
         el('span', { class: 'title' }, `${day(raid.start)}  ·  ${clock(raid.start)} – ${clock(raid.end)}`),
         el('span', { class: 'side' }, `${length(wall(raid.end) - wall(raid.start))} · ${raid.kind}${extra}`));
       button.addEventListener('click', () => {
@@ -988,8 +1006,9 @@
       renderLeftOut();
     });
     const s = o.session;
+    const relogged = o.parts > 1 ? `, in ${o.parts} parts (logged out and back in)` : '';
     return el('li', { 'data-id': o.id }, el('label', {}, box, el('span', {}, el('strong', {}, o.character),
-      el('span', { class: 'detail' }, `  ${day(s.start)}, ${clock(s.start)} – ${clock(s.end)} ${offset(o)} · ` +
+      el('span', { class: 'detail' }, `  ${day(s.start)}, ${clock(s.start)} – ${clock(s.end)} ${offset(o)}${relogged} · ` +
         `${count(o.part.kept)} lines · ${o.label}`),
       sent ? el('span', { class: 'tag sent' }, '  Sent') : null)));
   }

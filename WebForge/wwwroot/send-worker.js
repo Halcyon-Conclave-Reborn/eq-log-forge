@@ -30,8 +30,10 @@ export default function sendCommands(engine, { mount, unmount, folders }) {
     sendIdentify: ({ log, character, server }) => JSON.parse(bridge().SendIdentify(log, character, server)),
     sendSuggest: ({ log }) => JSON.parse(bridge().SendSuggest(log)),
     sendRaids: ({ log }) => JSON.parse(bridge().SendRaids(log)),
-    // The session that is a shared raid page's raid (start and end on its reference character's clock), or null.
-    sendMatch: ({ log, start, end }) => JSON.parse(bridge().SendMatch(log, start, end)),
+    // The session that is a shared raid page's raid (start and end on its reference character's clock), or null. zone:
+    // that clock's UTC offset in minutes, if the page knows it; local: this computer's at the raid's start.
+    sendMatch: ({ log, start, end, zone, local }) =>
+      JSON.parse(bridge().SendMatch(log, start, end, zone ?? Number.NaN, local ?? Number.NaN)),
     sendClip: ({ log, start, end }) => JSON.parse(bridge().SendClip(log, start, end)),
     sendScreen: () => JSON.parse(bridge().SendScreen()),
     sendCheck: ({ log }) => JSON.parse(bridge().SendCheck(log)),
