@@ -23,7 +23,8 @@ public sealed record LootAward(string Id, DateTime Time, string Item, int Count,
     public IReadOnlyList<LootRoll> Rolls { get; init; } = [];
     // A /random's range, such as "0-1000".
     public string? Range { get; init; }
-    // The corpse or chest from the looted line; empty when no one was seen looting it.
+    // The corpse or chest from the looted line that joined it; empty when none did, as when its copies were looted too late
+    // (see Settles).
     public string Source { get; init; } = "";
     public DateTime? LootedAt { get; init; }
     public int LootedCount { get; init; }
@@ -315,7 +316,7 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
 
         // A won, handed-out or grabbed item looted too late to complete its award still shows a looted line of its own:
         // each such line, by the same player for the same item, settles that player's oldest copies left waiting before it.
-        // The copies it settles are counted with their award, which takes the line's chest if no looted line named one.
+        // The copies it settles are counted with their award, wherever that is placed below.
         var waiting = drafts.Where(d => d.Claimed && d.Method is not (LootMethod.Looted or LootMethod.Unclaimed) &&
             d.Looted < d.Count).OrderBy(d => d.Time).ToList();
         foreach (var d in waiting) d.Missing = d.Count - d.Looted;
@@ -328,7 +329,7 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
                 var settled = Math.Min(left, d.Missing);
                 d.Missing -= settled;
                 left -= settled;
-                if (d.Source.Length == 0) d.Source = late.Source;
+                if (d.LateSource.Length == 0) d.LateSource = late.Source;
                 if (left == 0) break;
             }
             late.Settles = late.Count - left;
@@ -351,16 +352,35 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
         }
         var located = groups.ToArray();
         GroupDraft? unknown = null;
+        static TimeSpan Gap(GroupDraft g, DateTime time) => time < g.Start ? g.Start - time : time > g.End ? time - g.End : TimeSpan.Zero;
+        GroupDraft? Nearby(DateTime time) => located.Where(g => Gap(g, time) <= Near).MinBy(g => Gap(g, time));
         GroupDraft Place(DateTime time)
         {
-            var near = located.Where(g => time >= g.Start - Near && time <= g.End + Near)
-                .MinBy(g => time < g.Start ? g.Start - time : time > g.End ? time - g.End : TimeSpan.Zero);
-            if (near != null) return near;
+            if (Nearby(time) is { } near) return near;
             if (unknown == null || time - unknown.End > Visit) groups.Add(unknown = new("") { Start = time });
             if (time > unknown.End) unknown.End = time;
             return unknown;
         }
-        foreach (var d in drafts.Where(d => d.Source.Length == 0).OrderBy(d => d.Time)) Place(d.Time).Items.Add(d);
+        // The visit to the chest or corpse named key that a line looted from it at this time would join, by the rules above.
+        GroupDraft Join(string key, DateTime time)
+        {
+            bool Announced(DateTime from, DateTime to) => ours.Any(a => Names.Equals(a.Name, key) && a.Time > from && a.Time <= to);
+            var group = groups.Where(g => Names.Equals(g.Source, key) && Gap(g, time) <= Visit && !Announced(g.End, time) &&
+                !Announced(time, g.Start)).MinBy(g => Gap(g, time));
+            if (group == null) groups.Add(group = new(key) { Start = time, End = time });
+            if (time < group.Start) group.Start = time;
+            if (time > group.End) group.End = time;
+            return group;
+        }
+        // A win or hand-out that no looted line joined goes with the loot looted near it. Only with none near does a late
+        // looted line of its copies place it, at the chest or corpse that line names, so loot handed out at a boss's chest
+        // stays there however much later, and from wherever, the same item is looted.
+        var sourceless = drafts.Where(d => d.Source.Length == 0).OrderBy(d => d.Time).ToArray();
+        var borrowed = sourceless.Where(d => d.LateSource.Length > 0 && Nearby(d.Time) == null).ToArray();
+        foreach (var d in borrowed) Join(d.LateSource.Trim(), d.Time).Items.Add(d);
+        // What those placed was loot there too, for the rest to be near.
+        located = groups.ToArray();
+        foreach (var d in sourceless.Except(borrowed)) Place(d.Time).Items.Add(d);
         foreach (var r in loose) Place(r.Time).Randoms.Add(r);
 
         foreach (var g in groups)
@@ -573,6 +593,8 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
         public List<LootRoll> Rolls { get; set; } = [];
         public string? Range { get; set; }
         public string Source { get; set; } = "";
+        // Where the first late looted line that settled its copies was looted from.
+        public string LateSource { get; set; } = "";
         public DateTime? LootedAt { get; set; }
         public int Looted { get; set; }
         // Copies never looted, once every looted line is placed.

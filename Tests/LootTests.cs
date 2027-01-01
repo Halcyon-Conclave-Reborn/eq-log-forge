@@ -206,11 +206,40 @@ public sealed class LootTests
         Assert.AreEqual(0, view.NotLooted.Count);
         CollectionAssert.AreEqual(new[] { ("Rusty Gate Key", "Eve", 1, LootMethod.Given), ("Sanctum Key", "Dee", 1, LootMethod.Given) },
             LootLedger.Holders([ledger], "key").Select(h => (h.Item, h.Player, h.Count, h.Method)).ToArray());
-        // Eve's hand-out is shown with its chest, not as loot whose source no log saw.
-        CollectionAssert.AreEqual(new[] { ("An ornate chest", 5), ("An ornate chest", 2) },
+        // Dee's win and hand-out stay with Bob's ring, looted near them, and their looted lines make a later visit. Nothing was
+        // looted near Eve's hand-out, so it goes with the chest its late looted line names, not to loot whose source no log saw.
+        CollectionAssert.AreEqual(new[] { ("An ornate chest", 3), ("An ornate chest", 2), ("An ornate chest", 2) },
             ledger.Groups.Select(g => (g.Title, g.Items.Count)).ToArray());
+        CollectionAssert.AreEqual(new[] { ("Eve", LootMethod.Given), ("Eve", LootMethod.Looted) },
+            ledger.Groups[2].Items.Select(i => (i.Player, i.Method)).ToArray());
         CollectionAssert.AreEqual(new[] { ("Greater Tangible Dream Fragment", 1), ("Sanctum Key", 1), ("Rusty Gate Key", 1) },
             ledger.Awards.Where(a => a.Method == LootMethod.Looted && a.Player != "Bob").Select(a => (a.Item, a.Settles)).ToArray());
+    }
+
+    [TestMethod]
+    public void AnAwardLootedLateFromTrashStaysWithTheChestItCameFrom()
+    {
+        var ledger = Build(Zero,
+            (0, "--Bob has looted a Ring from an ornate chest .--"),
+            // Handed out and won at the chest, but no one looted them there.
+            (10, "A Tremulous Key was given to Dee."),
+            (20, "Dee won the need roll on 1 item(s): Greater Tangible Dream Fragment with a roll of 50."),
+            (30, "Eve won the need roll on 1 item(s): Cloak with a roll of 60."),
+            // Forty minutes on, the same items from a trash corpse.
+            (2400, "--Dee has looted a Tremulous Key from a goblin's corpse.--"),
+            (2410, "--Dee has looted a Greater Tangible Dream Fragment from a goblin's corpse.--"),
+            (2420, "--Eve has looted a Cloak from a goblin's corpse.--"));
+
+        var view = ledger.View(null);
+        CollectionAssert.AreEqual(new LootPlayer[]
+        {
+            new("Eve", 1, 0, 0, 0, 0, 1, false),
+            new("Dee", 0, 0, 0, 1, 0, 2, false, Runes: 1, Keys: 1),
+            new("Bob", 0, 0, 0, 0, 1, 1, false)
+        }, view.Players.ToArray());
+        Assert.AreEqual((0, 0), (view.TrashNeeds.Count, view.NotLooted.Count));
+        CollectionAssert.AreEqual(new[] { ("An ornate chest", 4), ("A goblin's corpse", 3) },
+            ledger.Groups.Select(g => (g.Title, g.Items.Count)).ToArray());
     }
 
     [TestMethod]
