@@ -8,6 +8,9 @@
 // they don't overlap, so every figure here is a sum, on the merge page and on a shared raid page alike. The Fights list
 // and the timeline follow the pick through the 'forge:select-segments' event, and a single whole fight (or everything)
 // is also announced as 'forge:select-range'.
+// The bar says what's picked in words, with Previous, Next (or ← and →) and Whole raid, over a strip of the night's
+// fights in order: each boss fight by name, the trash between them as a dot per fight. A click shows just that fight,
+// Ctrl-click adds it; the quick picks and the tick-box list open below the strip.
 (function () {
   'use strict';
 
@@ -34,6 +37,8 @@
     : n >= 1e4 ? `${(n / 1e3).toFixed(1)}K` : count(n);
   const share = (part, whole) => whole > 0 ? `${(part / whole * 100).toFixed(1)}%` : '—';
   const time = (stamp) => stamp.slice(11);
+  const hm = (stamp) => stamp.slice(11, 16);
+  const clock = (from, to) => `${hm(from)}–${hm(to)}`;
   const duration = (s) => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${pad(s % 60)}s`
     : `${Math.floor(s / 3600)}h ${pad(Math.floor(s / 60) % 60)}m`;
   const parse = (stamp) => {
@@ -221,6 +226,10 @@
     stopped: { mark: '–', name: 'Stopped' }
   };
   const names = (list) => list.length <= 2 ? list.join(', ') : `${list[0]}, ${list[1]} + ${list.length - 2} more`;
+  // How a fight ended, as the bar says it ("Al`Kabor — kill"), and a mark's tooltip.
+  const WORDS = { killed: 'kill', wipe: 'wipe', reset: 'reset', stopped: 'not killed' };
+  const ended = (f) => f.outcome === 'killed' ? `${(f.bosses?.length ? f.bosses : [f.label]).join(', ')} died`
+    : f.outcome === 'wipe' ? 'The raid wiped' : f.outcome === 'stopped' ? `${f.label} lived` : f.outcome === 'reset' ? 'Reset' : null;
 
   // The tree: raid instances (everything fought in each, in attempts, then fights, then mobs), bosses fought outside one
   // (their attempts and pulls), and the trash fights, grouped by raid or zone. A level with a single child shows that
@@ -240,11 +249,27 @@
         fight.damage += taken;
         leaves.push({ fight, mob, actor, taken, from: parse(mob.start), to: parse(mob.end) });
       }
-      // Named after its mobs, the most damaged first.
+      // Its mobs, the most damaged first.
       const named = f.mobs.map((m) => m.name).filter(Boolean);
-      fight.label = named.length ? names(named) : f.mobs.some((m) => m.hits.length) ? 'Unnamed damage' : 'No damage (healing only)';
+      fight.quiet = named.length === 0;
+      fight.mobList = named.length ? names(named) : f.mobs.some((m) => m.hits.length) ? 'Unnamed damage' : 'No damage (healing only)';
       return fight;
     });
+    // One name per fight, the same in the bar, the graphs and the deaths: the bosses that died in it, else the boss of an
+    // encounter outside a raid instance, else a boss killed that night that was fought here and lived (a pull of it),
+    // else the most damaged mob. Those are the boss fights; the rest is trash.
+    const slain = new Set(fights.flatMap((f) => f.bosses ?? []).map((b) => b.toLowerCase()));
+    for (const fight of fights) {
+      const encounter = seg.encounters[fight.encounter];
+      const open = encounter && !encounter.instance ? encounter : null;
+      const attempt = open?.attempts[fight.attempt - 1];
+      const pulled = fight.bosses?.length ? [] : [...new Set(fight.mobs.map((m) => m.name).filter((n) => n && slain.has(n.toLowerCase())))];
+      fight.label = fight.bosses?.length ? names(fight.bosses) : open ? open.name : pulled.length ? names(pulled)
+        : fight.quiet ? fight.mobList : fight.mobs.find((m) => m.name).name;
+      fight.boss = !!(fight.bosses?.length || fight.wipe || open || pulled.length);
+      fight.outcome = fight.bosses?.length ? 'killed' : fight.wipe ? 'wipe'
+        : open ? (attempt?.fights.at(-1) === fight.number ? attempt.outcome : null) : pulled.length ? 'stopped' : null;
+    }
     // The names the Summary leaves out unless asked: every mob, and the blank caster of an unnamed tick.
     const mobs = new Set(leaves.map((l) => l.actor).filter((i) => i >= 0));
     if (index.has('')) mobs.add(index.get(''));
@@ -259,11 +284,10 @@
         leaves: [i], start: leaf.mob.start, seconds: leaf.mob.seconds, damage: leaf.taken };
     };
     const fightNode = (fight) => {
-      const named = fight.leaves.some((i) => leaves[i].mob.name);
-      return { kind: 'fight', key: `fight/${fight.number}`, label: fight.label, fight, leaves: fight.leaves,
+      const named = !fight.quiet;
+      return { kind: 'fight', key: `fight/${fight.number}`, label: fight.mobList, number: fight.number, fight, leaves: fight.leaves,
         start: fight.start, seconds: fight.seconds, damage: fight.damage, quiet: !named,
-        mark: fight.bosses ? 'killed' : fight.wipe ? 'wipe' : null,
-        markTitle: fight.bosses ? `${fight.bosses.join(', ')} died` : fight.wipe ? 'The raid wiped' : null,
+        mark: fight.outcome, markTitle: ended(fight),
         sub: fight.died ? `${fight.died}/${fight.players} died` : null,
         title: named ? null : 'Nothing was damaged in this fight; picking it counts its healing',
         children: named ? () => fight.leaves.map(mobNode) : null };
@@ -290,9 +314,11 @@
       const attempts = e.attempts.map((a, n) => attemptNode(at, a, n + 1));
       const single = attempts.length === 1 ? attempts[0] : null;
       const killed = [...new Set(e.attempts.flatMap((a) => a.killed ?? []))];
-      const sub = single ? single.label : `${plural(attempts.length, 'attempt')}` +
-        (killed.length ? ` · ${names(killed)} killed` : e.instance ? '' : ' · not killed');
-      return { kind: 'encounter', key: `encounter/${at}`, label: e.name, encounter: e, attempts, killed,
+      const many = sum(e.attempts, (a) => a.fights.length);
+      // A raid instance's attempts end at each of its boss kills, so it's counted in fights; a boss outside one in attempts.
+      const sub = single ? single.label : e.instance ? plural(many, 'fight') + (killed.length ? ` · ${names(killed)} killed` : '')
+        : `${plural(attempts.length, 'attempt')}` + (killed.length ? ` · ${names(killed)} killed` : ' · not killed');
+      return { kind: 'encounter', key: `encounter/${at}`, label: e.name, encounter: e, attempts, killed, fights: many,
         start: attempts[0].start, sub, mark: single?.mark, markTitle: single?.markTitle, ...span(attempts),
         open: seg.encounters.length <= 3, children: single ? single.children : () => attempts };
     });
@@ -314,23 +340,41 @@
     const root = (key, label, children, sub, title) =>
       ({ kind: 'root', key, label, sub, title, ...span(children), open: true, children: () => children });
     const roots = [
-      instances.length ? root('raids', 'Raids', instances,
-        `${plural(instances.length, 'raid')} · ${plural(attempts(instances), 'attempt')}`,
+      instances.length ? root('raids', 'Raid instances', instances,
+        `${plural(instances.length, 'raid')} · ${plural(sum(instances, (n) => n.fights), 'fight')}`,
         'Raid instances: everything fought in each, in attempts that end at a boss kill, a wipe or a reset') : null,
-      bosses.length ? root('bosses', 'Bosses', groups('bosses', bosses, (n) => n.encounter.raid ?? n.encounter.zone, ['boss', 'bosses']),
+      bosses.length ? root('bosses', 'Bosses outside raids', groups('bosses', bosses, (n) => n.encounter.raid ?? n.encounter.zone, ['boss', 'bosses']),
         `${plural(bosses.length, 'boss', 'bosses')} · ${plural(attempts(bosses), 'attempt')}`,
         'Named mobs fought outside a raid instance, in attempts that end at a kill or a wipe') : null,
-      trash.length ? root('trash', 'Trash', groups('trash', trash, (n) => n.fight.raid ?? n.fight.zone, ['fight']),
+      trash.length ? root('trash', 'Trash outside raids', groups('trash', trash, (n) => n.fight.raid ?? n.fight.zone, ['fight']),
         plural(trash.length, 'fight'), 'Everything else fought outside a raid instance') : null
     ].filter(Boolean);
     const all = leaves.map((_, i) => i);
     const chips = [
-      { key: 'all', label: 'Everything', leaves: all, title: 'Every fight of the night' },
+      { key: 'all', label: 'Whole raid', leaves: all, title: 'Every fight of the night' },
       ...(roots.length > 1 ? roots.map((r) => ({ key: r.key, label: r.label, leaves: r.leaves, title: r.title })) : []),
-      { key: 'kills', label: 'Kills only', leaves: fights.filter((f) => f.bosses).flatMap((f) => f.leaves),
+      { key: 'kills', label: 'Boss kills', leaves: fights.filter((f) => f.bosses).flatMap((f) => f.leaves),
         title: 'Only the fights a boss died in' }
     ];
-    return { leaves, fights, mobs, roots, encounters, chips };
+    // The night in order, for the strip under the bar: each boss fight on its own, the fights between them as trash.
+    const strip = [];
+    for (const fight of fights) {
+      if (fight.boss) strip.push({ kind: 'boss', fight, leaves: fight.leaves });
+      else if (strip.at(-1)?.kind === 'trash') strip.at(-1).fights.push(fight);
+      else strip.push({ kind: 'trash', fights: [fight] });
+    }
+    strip.forEach((item, i) => {
+      if (item.kind !== 'trash') return;
+      const before = strip[i - 1]?.fight.label, after = strip[i + 1]?.fight.label;
+      item.key = `trash/${item.fights[0].number}`;
+      item.leaves = item.fights.flatMap((f) => f.leaves);
+      item.name = before && after ? (before === after ? `Trash between two ${before} fights` : `Trash between ${before} and ${after}`)
+        : after ? `Trash before ${after}` : before ? `Trash after ${before}` : 'Trash';
+    });
+    // What Previous and Next step through: the boss fights and every fight a named mob was hurt in.
+    const worth = fights.filter((f) => f.leaves.length && (f.boss || !f.quiet));
+    const steps = worth.length ? worth : fights.filter((f) => f.leaves.length);
+    return { leaves, fights, mobs, roots, encounters, chips, all, strip, steps };
   }
 
   // ---------- The picker ----------
@@ -338,43 +382,117 @@
   function render() {
     drawn = [];
     const chip = (c, ...content) => el('button', { type: 'button', class: 'seg-chip', 'data-chip': c.key, title: c.title,
-      disabled: c.leaves.length === 0, onclick: () => only(c.leaves) }, ...content);
-    parts.tree = el('ul', { class: 'seg-tree', id: 'seg-tree', 'aria-label': 'Raids, bosses and trash' }, drawChildren(model.roots, 0));
-    parts.picked = el('span', { class: 'seg-picked', 'aria-live': 'polite' });
-    parts.toggle = el('button', { type: 'button', class: 'seg-tree-toggle', 'aria-controls': 'seg-tree',
+      disabled: c.leaves.length === 0, onclick: () => choose(c.leaves) }, ...content);
+    parts.tree = el('ul', { class: 'seg-tree', id: 'seg-tree', 'aria-label': 'Fights by raid, boss and trash' }, drawChildren(model.roots, 0));
+    parts.picked = el('div', { class: 'seg-picked', 'aria-live': 'polite' });
+    parts.prev = el('button', { type: 'button', class: 'nav-prev', onclick: () => step(-1) }, '‹ Previous');
+    parts.next = el('button', { type: 'button', class: 'nav-next', onclick: () => step(1) }, 'Next ›');
+    parts.whole = el('button', { type: 'button', class: 'nav-whole', title: 'Show every fight of the night',
+      onclick: () => choose(model.all) }, 'Whole raid');
+    parts.toggle = el('button', { type: 'button', class: 'seg-tree-toggle', 'aria-controls': 'seg-choose',
       onclick: () => expand(!treeShown()) });
-    // As on Warcraft Logs: the fights picked, in a line (what, how it ended, how long), and a button to choose others.
-    root.replaceChildren(
-      el('div', { class: 'seg-head' },
-        el('h3', {}, 'Fights'),
-        parts.picked,
-        parts.toggle,
-        el('p', { class: 'hint seg-hint' }, 'Tick raids, attempts, fights or single mobs. Every tab follows. ' +
-          'Attempts are a best guess: pick whatever fights you like.')),
+    parts.groups = new Map();
+    parts.strip = el('div', { class: 'nav-strip', role: 'group', 'aria-label': 'The fights in order' }, model.strip.map(stripItem));
+    // As on Warcraft Logs: what's picked in words, the way to the fights either side and back to the whole raid, the night's
+    // fights in order to click, and the quick picks and the whole list when asked for.
+    parts.panel = el('div', { class: 'nav-panel', id: 'seg-choose' },
+      el('p', { class: 'hint seg-hint' }, 'Click a fight in the strip to show just it, or Ctrl-click to add it. Here, tick raids, ' +
+        'attempts, fights or single mobs, or press Only. Every tab follows. Attempts are a best guess: pick whatever fights you like.'),
       el('div', { class: 'seg-chips', role: 'group', 'aria-label': 'Quick picks' },
         model.chips.map((c) => chip(c, c.label)),
-        model.encounters.length ? el('span', { class: 'seg-caption' }, 'Every attempt of') : null,
+        model.encounters.length ? el('span', { class: 'seg-caption' }, 'By raid or boss') : null,
         model.encounters.map((e) => chip({ key: e.key, leaves: e.leaves,
-          title: `All ${plural(e.attempts.length, 'attempt')} of ${e.label}: ` +
-            (e.killed.length ? `${names(e.killed)} killed` : 'nothing killed') },
-        mark(e.killed.length ? 'killed' : e.attempts.at(-1).mark), e.label, el('span', { class: 'n' }, `×${e.attempts.length}`)))),
+          title: `All ${plural(e.fights, 'fight')} of ${e.label}: ` + (e.killed.length ? `${names(e.killed)} killed` : 'nothing killed') },
+        mark(e.killed.length ? 'killed' : e.attempts.at(-1).mark), e.label, el('span', { class: 'n' }, plural(e.fights, 'fight'))))),
       parts.tree);
+    root.replaceChildren(
+      el('div', { class: 'seg-head' },
+        el('h3', {}, 'Showing'),
+        parts.picked,
+        el('div', { class: 'nav-buttons' }, parts.prev, parts.next, parts.whole, parts.toggle)),
+      parts.strip,
+      parts.panel);
     expand(view.tree);
     update(false);
   }
 
-  // The tree is folded to the chips until the reader opens it ("Choose fights"). When the picker pins at the top of the
-  // page (tabs.js adds 'pinned' to the report) it folds again, and opened there it hangs over the page.
+  // A boss fight is a button with its name, how it ended and how long it took; the trash between two is a button for the
+  // lot and a dot per fight, as wide as the fight was long.
+  function stripItem(item) {
+    const click = (leaves) => (event) => {
+      if ((event.ctrlKey || event.metaKey || event.shiftKey) && latest && !latest.all && !latest.none) also(leaves);
+      else choose(leaves);
+    };
+    if (item.kind === 'boss') {
+      const f = item.fight;
+      return el('button', { type: 'button', class: `nav-boss ${f.outcome ?? 'fought'}`, 'data-fight': f.number, 'aria-pressed': 'false',
+        title: tip(f), disabled: f.leaves.length === 0, onclick: click(f.leaves) },
+      f.outcome ? mark(f.outcome, ended(f)) : null,
+      el('span', { class: 'nav-boss-name' }, f.label),
+      el('span', { class: 'nav-boss-time' }, duration(f.seconds)));
+    }
+    const lot = el('button', { type: 'button', class: 'nav-trash-pick', 'aria-pressed': 'false', onclick: click(item.leaves),
+      title: `${item.name}: ${plural(item.fights.length, 'fight')} (${item.fights.length === 1 ? 'fight' : 'fights'} ` +
+        `${runs(item.fights.map((f) => f.number))})\nClick to show them, or Ctrl-click to add them to the pick` }, 'Trash');
+    parts.groups.set(item, lot);
+    return el('span', { class: 'nav-trash', 'data-group': item.key }, lot, item.fights.map((f) => {
+      const pip = el('button', { type: 'button', class: `nav-dot${f.quiet ? ' quiet' : ''}`, 'data-fight': f.number,
+        'aria-pressed': 'false', 'aria-label': `Fight ${f.number}: ${f.label}`, title: tip(f), disabled: f.leaves.length === 0,
+        onclick: click(f.leaves) });
+      pip.style.setProperty('--w', `${Math.round(Math.max(6, Math.min(24, 3 + Math.sqrt(f.seconds) * 0.75)))}px`);
+      return pip;
+    }));
+  }
+
+  // A fight's tooltip: its name and how it ended, its mobs, length, time, players and place.
+  function tip(f) {
+    return [`Fight ${f.number}: ${f.label}${f.outcome ? ` — ${WORDS[f.outcome]}` : ''}`,
+      f.mobList !== f.label ? `Mobs: ${f.mobList}` : null,
+      [duration(f.seconds), clock(f.start, f.end), f.players ? plural(f.players, 'player') + (f.died ? `, ${count(f.died)} died` : '') : null,
+        f.raid ?? f.zone].filter(Boolean).join(' · '),
+      'Click to show just this fight, or Ctrl-click to add it to the pick'].filter(Boolean).join('\n');
+  }
+
+  // Fight numbers in short: '2, 16, 27' or '7–20'.
+  function runs(numbers) {
+    const list = [];
+    for (const n of numbers) {
+      const last = list.at(-1);
+      if (last && n === last[1] + 1) last[1] = n;
+      else list.push([n, n]);
+    }
+    const text = list.map(([a, b]) => a === b ? `${a}` : `${a}–${b}`);
+    return text.length <= 6 ? text.join(', ') : `${text.slice(0, 5).join(', ')} + ${text.length - 5} more`;
+  }
+
+  // The list is folded until the reader opens it ("Fight list"). Folded, the bar sticks to the top of the page; when the
+  // picker pins there (tabs.js adds 'pinned' to the report) the list folds again, and opened there it hangs over the page,
+  // taking its place in the page again if the page scrolls back up until the picker unpins.
   const pinned = () => !!root?.closest('.pinned');
   const treeShown = () => view.tree === true;
   function expand(on) {
     view.tree = on === true;
-    if (!root || !parts.tree) return;
+    if (!root || !parts.panel) return;
     const shown = treeShown();
     root.classList.toggle('tree-open', shown);
     root.classList.toggle('tree-closed', !shown);
     parts.toggle.setAttribute('aria-expanded', shown ? 'true' : 'false');
-    parts.toggle.textContent = shown ? 'Hide the fights ▴' : 'Choose fights ▾';
+    parts.toggle.textContent = shown ? 'Hide the list ▴' : 'Fight list ▾';
+    // Opened while the bar sticks to the top unpinned, the list opens where the bar belongs, up the page: scroll up to it.
+    if (shown && !pinned()) {
+      const top = (root.closest('.report-top') ?? root).getBoundingClientRect().top;
+      if (top < 0) window.scrollBy(0, top);
+    }
+    reveal();
+  }
+
+  // The first picked fight in sight in the strip, when the strip scrolls sideways (pinned).
+  function reveal() {
+    const strip = parts.strip;
+    const item = strip?.querySelector('[aria-pressed="true"], [aria-pressed="mixed"]');
+    if (!item || strip.scrollWidth <= strip.clientWidth) return;
+    const box = strip.getBoundingClientRect(), at = item.getBoundingClientRect();
+    if (at.left < box.left || at.right > box.right) strip.scrollLeft += at.left - box.left - Math.min(box.width / 3, 160);
   }
 
   function mark(outcome, title) {
@@ -418,13 +536,14 @@
       el('label', { class: 'seg-label', title: node.title },
         box,
         node.mark ? mark(node.mark, node.markTitle) : null,
-        node.kind === 'attempt' ? el('span', { class: 'seg-num' }, `#${node.number}`) : null,
+        node.kind === 'attempt' ? el('span', { class: 'seg-num' }, `#${node.number}`)
+          : node.kind === 'fight' ? el('span', { class: 'seg-num' }, `Fight ${node.number}`) : null,
         el('span', { class: 'seg-name', title: node.label }, node.label),
         node.sub ? el('span', { class: 'seg-sub' }, node.sub) : null),
       el('span', { class: 'seg-meta' }, meta),
       el('span', { class: 'seg-dmg', title: `${count(node.damage)} damage to the mobs` }, node.damage ? compact(node.damage) : '—'),
       node.leaves.length ? el('button', { type: 'button', class: 'seg-only', title: `Count only ${node.label}`,
-        onclick: () => only(node.leaves) }, 'Only') : el('span'),
+        onclick: () => choose(node.leaves) }, 'Only') : el('span'),
       node.kind === 'root' ? null : bar('seg-share', node.damage / top));
     row.style.setProperty('--depth', depth);
     li.append(row);
@@ -446,6 +565,56 @@
     update(true);
   }
 
+  // A pick from the strip, a quick pick, Only, Previous or Next shows just it, and the list folds out of the way. Folded
+  // in the page, the list takes its length with it: back up to the top of the report, where the pick shows, if it's gone.
+  function choose(leaves) {
+    only(leaves);
+    if (!treeShown()) return;
+    const inPage = !pinned();
+    expand(false);
+    const top = root.closest('.report')?.getBoundingClientRect().top ?? 0;
+    if (inPage && top < 0) window.scrollBy(0, top);
+  }
+
+  // Ctrl-click: the fight joins the pick, or leaves it when it was in it whole.
+  function also(leaves) {
+    const on = leaves.every((i) => picked[i]);
+    for (const i of leaves) picked[i] = on ? 0 : 1;
+    update(true);
+  }
+
+  // The fight either side of the pick, for Previous and Next: from the whole raid (or nothing), the first or the last.
+  function neighbour(offset) {
+    const steps = model?.steps ?? [];
+    if (!latest || latest.all || latest.none) return (offset > 0 ? steps[0] : steps.at(-1)) ?? null;
+    const first = latest.fights[0].number, last = latest.fights.at(-1).number;
+    return (offset > 0 ? steps.find((f) => f.number > last) : steps.findLast((f) => f.number < first)) ?? null;
+  }
+
+  function step(offset) {
+    const f = neighbour(offset);
+    if (f) choose(f.leaves);
+  }
+
+  // ← and → step through the fights while the bar is in sight, unless they're doing something else: typing, a dialog,
+  // the report's tabs or a control of their own.
+  const OWN_KEYS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role=tablist], [role=tab], ' +
+    '[role=slider], [role=listbox], [role=menu], [role=menubar], [role=radiogroup], [role=grid], [role=tree], [role=spinbutton], ' +
+    '[role=combobox], [role=textbox]';
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (!model || !root || root.hidden || !root.offsetParent || !parts.strip) return;
+    if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (document.querySelector('dialog[open]')) return;
+    if (event.target instanceof Element && event.target.closest(OWN_KEYS)) return;
+    const box = root.getBoundingClientRect();
+    if (box.bottom < 0 || box.top > window.innerHeight) return;
+    const f = neighbour(event.key === 'ArrowRight' ? 1 : -1);
+    if (!f) return;
+    event.preventDefault();
+    choose(f.leaves);
+  });
+
   function update(announce, range = true) {
     for (const { node, box, row } of drawn) {
       let on = 0;
@@ -466,42 +635,79 @@
     const t = latest;
     const pressed = root.querySelector('.seg-chip[aria-pressed="true"]')?.dataset.chip;
     const chosen = pressed && pressed !== 'all' ? [...model.chips, ...model.encounters].find((c) => c.key === pressed) : null;
-    parts.picked.replaceChildren(...pickedLine(t, chosen));
+    parts.picked.replaceChildren(...describe(t, chosen, total));
+    drawNav(t);
     drawReport();
     if (announce) tell(range);
     // The Deaths tab (deaths.js) lists the pick's deaths, the first pick included.
     document.dispatchEvent(new CustomEvent('forge:segments-pick'));
   }
 
-  // The pick in a line, as Warcraft Logs names its fight ("Boss · Kill (7:31) 21:09"): one fight with how it ended, an
-  // encounter with its attempts, a quick pick or any other pick with its fights and time.
-  function pickedLine(t, chosen) {
-    const detail = (...text) => el('span', { class: 'seg-picked-detail' }, text.filter(Boolean).join(' · '));
-    if (t.none) return [el('b', {}, 'Nothing picked')];
-    const kills = model.fights.filter((f) => f.bosses).length;
+  // What's picked, in words, as Warcraft Logs names its fight: one fight as "Al`Kabor — kill · 4m 32s · 18 players" over
+  // "Fight 16 of 30 · Plane of Mischief · 17:01–17:05 · 2 died"; the whole raid, part of a fight, a stretch of trash, a
+  // quick pick or any other fights with their numbers, boss kills and time.
+  function describe(t, chosen, total) {
+    const all = model.fights.length;
+    const line = ({ outcome = null, markTitle, name, facts = [], sub, tip: tipText = null }) => [
+      outcome ? mark(outcome, markTitle) : null,
+      el('div', { class: 'nav-text', title: tipText },
+        el('div', { class: 'nav-title' }, el('b', { class: 'nav-name' }, name), facts),
+        el('div', { class: 'nav-sub' }, sub.filter(Boolean).join(' · ')))].filter(Boolean);
+    if (t.none) return line({ name: 'Nothing picked', sub: ['Pick a fight below, or Whole raid to see everything'] });
+    const kills = (list) => list.filter((f) => f.bosses?.length).length;
     if (t.all) {
-      return [el('b', {}, 'Everything'),
-        detail(plural(model.fights.length, 'fight'), kills ? plural(kills, 'boss kill') : null, duration(t.seconds))];
+      const k = kills(model.fights), w = model.fights.filter((f) => f.wipe).length;
+      return line({ name: 'Whole raid', sub: [plural(all, 'fight'), k ? plural(k, 'boss kill') : null, w ? plural(w, 'wipe') : null,
+        `${duration(t.seconds)} of fighting`, clock(model.fights[0].start, model.fights.at(-1).end)] });
     }
     if (t.fights.length === 1) {
       const f = t.fights[0];
-      const whole = f.leaves.every((i) => picked[i]);
-      const outcome = f.bosses ? 'killed' : f.wipe ? 'wipe' : null;
-      return [outcome ? mark(outcome, f.bosses ? `${f.bosses.join(', ')} died` : 'The raid wiped') : null,
-        el('span', { class: 'seg-num' }, `#${f.number}`), el('b', {}, f.label),
-        detail(`${f.bosses ? 'Kill' : f.wipe ? 'Wipe' : whole ? 'Fight' : 'Part of the fight'} (${duration(whole ? f.seconds : t.seconds)})`,
-          time(f.start))].filter(Boolean);
+      const on = f.leaves.filter((i) => picked[i]);
+      if (on.length === f.leaves.length) {
+        return line({ outcome: f.outcome, markTitle: ended(f), name: f.label,
+          facts: [f.outcome ? ' — ' : null, f.outcome ? el('span', { class: `nav-word ${f.outcome}` }, WORDS[f.outcome]) : null,
+            ` · ${duration(f.seconds)}`, f.players ? ` · ${plural(f.players, 'player')}` : null],
+          sub: [`Fight ${f.number} of ${all}`, f.raid ?? f.zone, clock(f.start, f.end), f.died ? `${count(f.died)} died` : null],
+          tip: f.mobList !== f.label ? `Mobs: ${f.mobList}` : null });
+      }
+      return line({ name: names(on.map((i) => model.leaves[i].mob.name ?? 'Other damage')), facts: [` · ${duration(t.seconds)}`],
+        sub: [`${count(on.length)} of ${plural(f.leaves.length, 'mob')} in fight ${f.number} of ${all}: ${f.label}`, f.raid ?? f.zone,
+          clock(t.ranges[0].start, t.ranges.at(-1).end)] });
     }
-    if (chosen?.kind === 'encounter') {
-      const outcome = chosen.killed.length ? 'killed' : chosen.attempts.at(-1)?.mark;
-      const instance = !!chosen.encounter.instance;
-      const killed = chosen.killed.length ? instance ? `${plural(chosen.killed.length, 'boss', 'bosses')} killed` : 'killed'
-        : instance ? null : 'not killed';
-      return [outcome ? mark(outcome) : null, el('b', {}, chosen.label),
-        detail(plural(chosen.attempts.length, 'attempt'), killed, duration(t.seconds))].filter(Boolean);
+    const numbers = t.fights.map((f) => f.number);
+    const k = kills(t.fights);
+    const sub = [`fights ${runs(numbers)}`, k ? plural(k, 'boss kill') : null, `${duration(t.seconds)} of fighting`,
+      clock(t.ranges[0].start, t.ranges.at(-1).end)];
+    const tipText = t.fights.slice(0, 12).map((f) => `Fight ${f.number}: ${f.label}`).join('\n') +
+      (t.fights.length > 12 ? `\n… and ${t.fights.length - 12} more` : '');
+    const stretch = model.strip.find((s) => s.kind === 'trash' && s.leaves.length === total && s.leaves.every((i) => picked[i]));
+    if (stretch) return line({ name: stretch.name, sub, tip: tipText });
+    if (chosen) {
+      const outcome = chosen.kind === 'encounter' ? (chosen.killed.length ? 'killed' : chosen.attempts.at(-1).mark) : null;
+      return line({ outcome, name: chosen.label, sub, tip: tipText });
     }
-    return [el('b', {}, chosen ? chosen.label : 'Your pick'),
-      detail(`${count(t.fights.length)} of ${plural(model.fights.length, 'fight')}`, duration(t.seconds))];
+    return line({ name: `${plural(t.fights.length, 'fight')}: ${names([...new Set(t.fights.map((f) => f.label))])}`, sub, tip: tipText });
+  }
+
+  // The strip and the buttons follow the pick: the fights in it pressed (dashed when only some of its mobs are), Previous
+  // and Next naming the fight they go to, Whole raid off when that's what's shown.
+  function drawNav(t) {
+    const before = neighbour(-1), after = neighbour(1);
+    const say = (f, word, key) => f ? `${word}: fight ${f.number}, ${f.label} (or press ${key})` : `No ${word.toLowerCase()} fight`;
+    parts.prev.disabled = !before;
+    parts.prev.title = say(before, 'Previous', '←');
+    parts.next.disabled = !after;
+    parts.next.title = say(after, 'Next', '→');
+    parts.whole.disabled = t.all;
+    for (const item of parts.strip.querySelectorAll('[data-fight]')) {
+      const f = model.fights[item.dataset.fight - 1];
+      const on = f.leaves.filter((i) => picked[i]).length;
+      item.setAttribute('aria-pressed', t.all || on === 0 ? 'false' : on === f.leaves.length ? 'true' : 'mixed');
+    }
+    for (const [group, button] of parts.groups) {
+      button.setAttribute('aria-pressed', !t.all && group.leaves.length > 0 && group.leaves.every((i) => picked[i]) ? 'true' : 'false');
+    }
+    reveal();
   }
 
   // The pick's sums. A fight counts whole when all its mobs are picked, else from each picked mob's first damage to its
@@ -585,7 +791,7 @@
       });
       return el('label', { class: 'seg-check' }, box, 'Show mobs too');
     };
-    const empty = () => el('p', { class: 'seg-empty' }, 'Nothing picked. Tick a raid, an attempt, a fight or a mob, or click Everything.');
+    const empty = () => el('p', { class: 'seg-empty' }, 'Nothing picked. Tick a raid, an attempt, a fight or a mob, or click Whole raid.');
     if (summaryRoot) {
       summaryRoot.hidden = false;
       summaryRoot.replaceChildren(
@@ -776,7 +982,8 @@
 
   window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { segments: {
     show, clear, current, whole, breakdown, picks, data: () => seg, get, set, ready: () => ready, stats, pairs, mobs: mobNames, mobActors,
-    // expand(true/false) opens or folds the fight tree; expand() after the picker pins or unpins (tabs.js) folds it.
-    expand: (on) => expand(on === undefined ? false : on)
+    // expand(true/false) opens or folds the fight list; expand() after the picker pins or unpins (tabs.js) folds it as it
+    // pins and leaves it be as it unpins (the quick picks are in the list, so opened just before, it stays open).
+    expand: (on) => expand(on !== undefined ? on : pinned() ? false : view.tree)
   } });
 })();

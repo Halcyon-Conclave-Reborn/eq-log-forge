@@ -18,8 +18,10 @@
 //   card lists the same bosses with no suggested name; clicking a boss whose span covers several stored fights picks
 //   one (its kill, else its last pull) and Fights shows it without an error; the segment picker's sums must add up from
 //   the stored segments.json, everything picked to the whole raid's (segments.cjs), and every pick's player breakdowns,
-//   from the stored breakdown-N.json (which must equal the engine's), to the picker's rows (breakdown.cjs); the stored
-//   events-N.json must equal the engine's, and the Events tab's rows the stored master log's lines (events.cjs);
+//   from the stored breakdown-N.json (which must equal the engine's), to the picker's rows (breakdown.cjs); the fight
+//   bar says what's picked in words, and its strip, Previous and Next, ← and → and Whole raid pick what they say
+//   (navigation.cjs); the stored events-N.json must equal the engine's, and the Events tab's rows the stored master
+//   log's lines (events.cjs);
 //   the Abilities and Buffs & Debuffs tabs, from the stored actions-N.json (which must equal the engine's, its spells
 //   begun the stored master log's cast lines), must add up (actions.cjs);
 // - each part is read in its tab of the report; every tab opens, the Damage Done, Healing and Damage Taken tables match
@@ -70,6 +72,7 @@ const { cases } = config.webForge;
 const sendConfig = config.send;
 const { clipper, unzip, raidLine } = require('./clipper.cjs');
 const { checkSegments } = require('./segments.cjs');
+const { checkNavigation } = require('./navigation.cjs');
 const { checkEvents } = require('./events.cjs');
 const { checkTabs, checkAddress, checkDeathBadge } = require('./tabs.cjs');
 const { showView } = require('./views.cjs');
@@ -566,6 +569,10 @@ function native(reference, start, end, clips, folder) {
     const segments = await checkSegments(page, folder);
     r.page.segments = segments.r;
     for (const p of segments.problems) problem(`raid.html's segments: ${p}`);
+    // The fight bar: what's picked in words, the strip, Previous and Next, the arrow keys and Whole raid.
+    const navigation = await checkNavigation(page, folder);
+    r.page.navigation = navigation.r;
+    for (const p of navigation.problems) problem(`raid.html's navigation: ${p}`);
     // The Events tab, from the stored events-N.json.
     if (master) {
       const events = await checkEvents(page, folder, master, { race: `${base}raid.html#${id}` });
