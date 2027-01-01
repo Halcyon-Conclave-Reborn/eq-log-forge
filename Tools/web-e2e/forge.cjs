@@ -156,6 +156,9 @@ function native(c, start, end, folder) {
     const start = await page.inputValue('#start');
     const end = await page.inputValue('#end');
     r.window = `${start} – ${end}`;
+    for (const [box, label] of [['#start', 'From'], ['#end', 'To']]) {
+      if (!(await page.locator(box).isVisible())) problems.push(`${c.name}: the ${label} box is hidden`);
+    }
 
     if (c.cancel) {
       // Cancel part-way through a merge, then again while the engine restarts: the page must end up with the same files

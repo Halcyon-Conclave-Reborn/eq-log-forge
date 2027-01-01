@@ -1390,13 +1390,14 @@ button.ac-back { padding: 4px 12px; font-size: 0.85rem; }
 }
 .raids-start span { color: var(--muted); font-size: 0.85rem; max-width: 19rem; }
 
-/* The start card shows only while it holds the steps or a handed-over clip (raid-start.js shows and hides those). */
-#start:not(:has(> #send-view:not([hidden]), > #start-handoff:not([hidden]))) { display: none; }
-#start { border-color: rgba(232, 184, 90, 0.45); }
+/* The start card shows only while it holds the steps or a handed-over clip (raid-start.js shows and hides those).
+   section#start, not #start: the merge page's From box is input#start. */
+section#start:not(:has(> #send-view:not([hidden]), > #start-handoff:not([hidden]))) { display: none; }
+section#start { border-color: rgba(232, 184, 90, 0.45); }
 .start-head { display: flex; align-items: baseline; gap: 12px; }
 .start-head h2 { margin-bottom: 8px; }
 #start-close { margin-left: auto; padding: 0; }
-#start:has(> #send-view[hidden]) #start-close { display: none; }
+section#start:has(> #send-view[hidden]) #start-close { display: none; }
 
 .list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 4px; }
 .list-head h2 { margin: 0; }
