@@ -29,6 +29,7 @@
   <script src="abilities.js" defer></script>
   <script src="roles.js" defer></script>
   <script src="buffs.js" defer></script>
+  <script src="cc.js" defer></script>
   <script src="send.js" defer></script>
 </head>
 <body>
@@ -156,6 +157,7 @@
     <section class="card meter" id="healing-view" data-view="healing" hidden></section>
     <section class="card meter" id="damageTaken-view" data-view="damageTaken" hidden></section>
     <section class="card deaths" id="deaths-view" data-view="deaths" hidden></section>
+    <section class="card cc" id="cc-view" data-view="cc" hidden></section>
     <section class="card ac-card" id="abilities-view" data-view="abilities" hidden></section>
     <section class="card ac-card" id="buffs-view" data-view="buffs" hidden></section>
     <section class="card graphs" id="graphs-view" data-views="damageDone healing damageTaken" hidden></section>
@@ -168,8 +170,8 @@
           share, then writes each event once, in the form EverQuest uses, so EQLogParser reads it like any log.</li>
         <li>When two logs record what looks like the same hit a second apart, it's counted once. The summary says how
           far that doubt could move the top numbers.</li>
-        <li>Only combat, spell casts and landings, the game's messages about abilities, interrupts, taunts and being
-          knocked out, deaths, zone changes, who-owns-which-pet, what mobs say and loot lines (rolls, hand-outs and
+        <li>Only combat, spell casts and landings, the game's messages about abilities, interrupts, taunts, mez breaks and
+          being knocked out, deaths, zone changes, who-owns-which-pet, what mobs say and loot lines (rolls, hand-outs and
           looted items) go in the master log. Players' chat never does.</li>
         <li>After a merge, the coverage timeline shows when each log was recording and what it missed, and Fights shows
           each stretch of combat and what each log saw and missed. The Windows version of Forge adds zoom and an audit.</li>

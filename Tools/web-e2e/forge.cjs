@@ -14,9 +14,11 @@
 // in the same order, killed: null for "Not killed"); clicking the first must pick its fight on the timeline and in Fights
 // (encounters.png), and the copied summary note must name each expected kill. The segment picker's sums must add up
 // (segments.cjs; segments.png, segments-kills.png), and so must every pick's player breakdowns, which must also match each
-// fight's detail in Fights (breakdown.cjs; breakdown-*.png). Each view is read in its tab of the report, every tab must
-// open, the Damage Done, Healing and Damage Taken tables must match the Summary, and Back/Forward must step through the
-// tabs and open rows (tabs.cjs; tab-*.png, meter-*.png). Choosing a boss must also pick its fights in the fight picker.
+// fight's detail in Fights (breakdown.cjs; breakdown-*.png). The fight bar must say what's picked in words, and its strip
+// of fights, Previous and Next, ← and → and Whole raid must pick what they say (navigation.cjs; nav.png, nav-pinned.png).
+// Each view is read in its tab of the report, every tab must open, the Damage Done, Healing and Damage Taken tables must
+// match the Summary, and Back/Forward must step through the tabs and open rows (tabs.cjs; tab-*.png, meter-*.png).
+// Choosing a boss must also pick its fights in the fight picker.
 // The Deaths tab's timelines must match the downloaded master log (deaths.cjs; deaths.png, deaths-detail.png). The Events
 // tab's rows must be the downloaded master log's lines fight by fight, and its filters and clicks must work (events.cjs;
 // events-1280.png, events-1920.png). Healing's Overheal and Overheal % must be what the breakdowns and the master log
@@ -24,6 +26,9 @@
 // The Abilities and Buffs & Debuffs tabs must add up to each fight's actions, whose spells begun must be the downloaded
 // master log's cast lines, and draw a constructed fight with effects as worked out by hand (actions.cjs; abilities*.png,
 // buffs*.png).
+// The Crowd Control tab's mez breaks and landings must be the downloaded master log's, and its filters and Events links
+// must work; a raider's own case, local-data/mez.json beside CONFIG, must show exactly its logs' (cc.cjs; cc.png,
+// mez/cc-1280.png, mez/cc-1920.png).
 // The Abilities tab's spell value, "used by most others of their class" and healing, and the Class column and class row of
 // the Damage Done, Healing and Damage Taken tables, must be what each fight's roles data, actions and breakdowns give,
 // worked out again on their own, and draw a constructed raid as worked out by hand (roles.cjs; roles-*.png, meter-class*.png).
@@ -34,6 +39,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { checkSegments } = require('./segments.cjs');
+const { checkNavigation } = require('./navigation.cjs');
 const { checkEvents } = require('./events.cjs');
 const { checkTabs, checkDeathBadge } = require('./tabs.cjs');
 const { showView } = require('./views.cjs');
@@ -41,6 +47,7 @@ const { checkDeaths } = require('./deaths.cjs');
 const { checkOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
 const actions = require('./actions.cjs');
+const cc = require('./cc.cjs');
 const roles = require('./roles.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
@@ -156,6 +163,9 @@ function native(c, start, end, folder) {
     const start = await page.inputValue('#start');
     const end = await page.inputValue('#end');
     r.window = `${start} – ${end}`;
+    for (const [box, label] of [['#start', 'From'], ['#end', 'To']]) {
+      if (!(await page.locator(box).isVisible())) problems.push(`${c.name}: the ${label} box is hidden`);
+    }
 
     if (c.cancel) {
       // Cancel part-way through a merge, then again while the engine restarts: the page must end up with the same files
@@ -365,6 +375,9 @@ function native(c, start, end, folder) {
     const segments = await checkSegments(page, folder);
     r.segments = segments.r;
     problems.push(...segments.problems.map((p) => `${c.name}: segments: ${p}`));
+    const navigation = await checkNavigation(page, folder);
+    r.navigation = navigation.r;
+    problems.push(...navigation.problems.map((p) => `${c.name}: navigation: ${p}`));
     const graphs = await checkGraphs(page, folder);
     r.graphs = graphs.r;
     problems.push(...graphs.problems.map((p) => `${c.name}: graphs: ${p}`));
@@ -425,6 +438,11 @@ function native(c, start, end, folder) {
     r.events = events.r;
     problems.push(...events.problems.map((p) => `${c.name}: events: ${p}`));
 
+    // The Crowd Control tab, every mez break and landing against the master log (cc.cjs; cc.png).
+    const crowd = await cc.checkCc(page, folder, web);
+    r.cc = crowd.r;
+    problems.push(...crowd.problems.map((p) => `${c.name}: cc: ${p}`));
+
     // Overheal in the Healing table and breakdown, against the master log (overheal.cjs).
     const overheal = await checkOverheal(page, folder, web);
     r.overheal = overheal.r;
@@ -439,6 +457,10 @@ function native(c, start, end, folder) {
     results[c.name] = r;
     await context.close();
   }
+  // A raider's own mez case (cc.cjs), when local-data/mez.json is there.
+  const mez = await cc.checkPrivate(browser, base, configPath, path.join(out, 'mez'));
+  results.mez = mez.r;
+  problems.push(...mez.problems.map((p) => `mez: ${p}`));
   await browser.close();
   server.close();
   console.log(JSON.stringify({ results, problems }, null, 2));

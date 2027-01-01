@@ -223,6 +223,8 @@ public sealed class ServerTests
         foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Graph)) Assert.IsTrue(files.Remove(name), name);
         Assert.IsTrue(manifest.Actions);
         foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Actions)) Assert.IsTrue(files.Remove(name), name);
+        Assert.IsTrue(manifest.Cc);
+        foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Cc)) Assert.IsTrue(files.Remove(name), name);
         Assert.IsTrue(manifest.Roles);
         foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Roles)) Assert.IsTrue(files.Remove(name), name);
         CollectionAssert.AreEqual(new[] { manifest.FileName }, files.ToArray());

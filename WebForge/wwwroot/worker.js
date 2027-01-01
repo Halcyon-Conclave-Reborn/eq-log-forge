@@ -84,6 +84,8 @@ const commands = {
   graphs: ({ number }) => JSON.parse(bridge.Graphs(number)),
   // One fight's casts, abilities, interrupts and spell effects, for the Abilities and Buffs & Debuffs tabs (abilities.js, buffs.js).
   actions: ({ number }) => JSON.parse(bridge.Actions(number)),
+  // One fight's mez breaks and mez landings, for the Crowd Control tab (cc.js).
+  cc: ({ number }) => JSON.parse(bridge.CrowdControl(number)),
   // One fight's cast times and healing by target, for the role views on the Abilities tab (roles.js).
   roles: ({ number }) => JSON.parse(bridge.Roles(number)),
   // The Loot view (loot.js).

@@ -131,7 +131,9 @@ public sealed class RaidEncountersTests
             Task("Borin", 800, "You have been removed from the shared task 'The Spirit Fades'."));
 
         var found = RaidEncounters.Find(view);
-        CollectionAssert.AreEqual(new[] { null, "The Spirit Fades", null }, found.Select(e => e.Raid).ToArray());
+        // The named ones fought outside the raid are trash.
+        CollectionAssert.AreEqual(new[] { null, "The Spirit Fades", null }, RaidEncounters.Fights(view).Select(f => f.Raid).ToArray());
+        CollectionAssert.AreEqual(new[] { "Xibobtik The Spirit Fades" }, found.Select(e => $"{e.Name} {e.Raid}").ToArray());
         Assert.AreEqual("Thu Dec 17 · The Spirit Fades", RaidEncounters.Title(Start, found));
     }
 
@@ -151,7 +153,8 @@ public sealed class RaidEncountersTests
 
         CollectionAssert.AreEqual(new[] { null, null, "Guardian of the House" }, RaidEncounters.Fights(view).Select(f => f.Raid).ToArray());
         var found = RaidEncounters.Find(view);
-        CollectionAssert.AreEqual(new[] { "Fearsniffer ", "Lilth Guardian of the House" }, found.Select(e => $"{e.Name} {e.Raid}").ToArray());
+        // The named one killed outside is trash like the rest.
+        CollectionAssert.AreEqual(new[] { "Lilth Guardian of the House" }, found.Select(e => $"{e.Name} {e.Raid}").ToArray());
         CollectionAssert.AreEqual(new[] { 2 }, RaidEncounters.Instances(view).Single().Attempts.Single().Fights.ToArray());
         Assert.AreEqual("Thu Dec 17 · Guardian of the House", RaidEncounters.Title(Start, found));
     }
@@ -234,7 +237,8 @@ public sealed class RaidEncountersTests
             Line(600, "Aria", "Vyskudra was slain by Aria!"),
             // Named after someone who isn't a player and not called a pet: a boss's part. After a player: a pet.
             .. Fight("Aria", "Vexmora`s Broken Echo", 800, 1000), Line(1000, "Aria", "Vexmora`s Broken Echo was slain by Aria!"),
-            .. Fight("Borin", "Corvin`s Flame", 1200, 1400), Line(1400, "Borin", "Corvin`s Flame was slain by Borin!")]);
+            .. Fight("Borin", "Corvin`s Flame", 1200, 1400), Line(1400, "Borin", "Corvin`s Flame was slain by Borin!")],
+            Zone("Aria", 0, "House of Thule - Second Floor"), Zone("Borin", 0, "House of Thule - Second Floor"));
 
         CollectionAssert.AreEqual(new[] { "Vyskudra", "Vexmora`s Broken Echo" }, RaidEncounters.Find(view).Select(e => e.Name).ToArray());
         var side = RaidSide.Of(view.Raid);
@@ -256,15 +260,17 @@ public sealed class RaidEncountersTests
     }
 
     [TestMethod]
-    public void TitleFitsTheServersLimitAndFallsBackWhenNothingWasKilled()
+    public void TitleNamesTheRaidsFoughtElseTheZonesWithinTheServersLimit()
     {
-        RaidEncounter Boss(string name, bool killed) => new(name, null, Start, Start, 1, killed ? Start : null, 1);
+        RaidEncounter Boss(string name, bool killed, string raid) =>
+            new(name, null, Start, Start, 1, killed ? Start : null, 1) { Raid = raid };
         Assert.AreEqual("Raid on Thu Dec 17", RaidEncounters.Title(Start, []));
-        Assert.AreEqual("Thu Dec 17 · Vyskudra", RaidEncounters.Title(Start, [Boss("Vyskudra", false)]));
-        // A raid the raid wiped on names the night over a named mob killed on the way in.
+        // No raid's boss fought: where the raid fought names the night, not a named mob it killed there.
+        Assert.AreEqual("Thu Dec 17 · The Grounds, Darklight Caverns",
+            RaidEncounters.Title(Start, [], ["The Grounds", "Darklight Caverns"]));
         Assert.AreEqual("Thu Dec 17 · Terror in the Dark",
-            RaidEncounters.Title(Start, [Boss("Fearsniffer", true), Boss("Terror in the Dark", false) with { Raid = "Terror in the Dark" }]));
-        var many = Enumerable.Range(1, 9).Select(i => Boss($"The Nightmare Clock {i}", true)).ToArray();
+            RaidEncounters.Title(Start, [Boss("Terror in the Dark", false, "Terror in the Dark")], ["The Grounds"]));
+        var many = Enumerable.Range(1, 9).Select(i => Boss($"Boss {i}", true, $"The Nightmare Clock {i}")).ToArray();
         var title = RaidEncounters.Title(Start, many);
         Assert.IsTrue(title.Length <= RaidEncounters.MaxTitle, title);
         StringAssert.StartsWith(title, "Thu Dec 17 · The Nightmare Clock 1, The Nightmare Clock 2");
