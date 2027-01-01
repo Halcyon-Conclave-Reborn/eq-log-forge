@@ -857,15 +857,11 @@ async function checkOld(browser, url, stored, folder) {
 // The facts file's "extra" cases, each merged on the merge page (base) over its window and checked like a case, its
 // master log downloaded for countLog. Screenshots go in OUT/tanking-<name>/.
 async function checkExtra(browser, base, out, configPath) {
-  // The From and To boxes are set as typing sets them, so a box the page happens to hide can't stop the check.
-  const setWindow = (page, start, end) => page.evaluate(([from, to]) => {
-    for (const [id, value] of [['start', from], ['end', to]]) {
-      if (!value) continue;
-      const box = document.getElementById(id);
-      box.value = value;
-      box.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-  }, [start, end]);
+  // The From and To boxes, typed in as a raider would.
+  const setWindow = async (page, start, end) => {
+    if (start) await page.fill('#start', start);
+    if (end) await page.fill('#end', end);
+  };
   const problems = [];
   const r = {};
   for (const c of factsFile(configPath)?.extra ?? []) {
