@@ -1,11 +1,13 @@
 // Reads a raider's own EverQuest spell files (spells_us.txt, spells_us_str.txt and, if present, dbstr_us.txt) and writes
 //   Core/SpellTable.bin: the spell messages Forge reads logs with, and each spell family's duration, cast time and
 //     whether it helps (embedded in Core, so every merge has it);
+//   Core/SupportSpells.bin: the group spells, the procs and extra damage they give and the mass buffs, for the Support
+//     tab and group finding (SupportSpells.cs; embedded in Core too);
 //   WebForge/wwwroot/spells/*.js: the catalog the web pages load one piece at a time when a view describes a spell
 //     (wwwroot/spells.js): classes and levels, duration, target, resist, messages and what each effect does.
 // The data is Daybreak Game Company's; the effect descriptions come from rumstil/eqspellparser's decoder (eqspellparser/).
 //   dotnet run -c Release --project Tools/SpellTable -- ["C:\Users\Public\EverQuest"] [--level 90] [--core Core/SpellTable.bin]
-//     [--catalog WebForge/wwwroot/spells]
+//     [--support Core/SupportSpells.bin] [--catalog WebForge/wwwroot/spells]
 // --level is the server's level cap (Teek, on House of Thule: 90): durations and effects are worked out at it. Raise it
 // and rebuild when the cap rises.
 using System.Text;
@@ -17,18 +19,20 @@ using Forge;
 
 var folder = @"C:\Users\Public\EverQuest";
 var core = Path.Combine("Core", "SpellTable.bin");
+var support = Path.Combine("Core", "SupportSpells.bin");
 var catalog = Path.Combine("WebForge", "wwwroot", "spells");
 var level = 90;
 for (var i = 0; i < args.Length; i++)
 {
     if (args[i] == "--core" && i + 1 < args.Length) core = args[++i];
+    else if (args[i] == "--support" && i + 1 < args.Length) support = args[++i];
     else if (args[i] == "--catalog" && i + 1 < args.Length) catalog = args[++i];
     else if (args[i] == "--level" && i + 1 < args.Length && int.TryParse(args[i + 1], out var cap) && cap is >= 1 and <= Spell.MAX_LEVEL)
         (level, i) = (cap, i + 1);
     else if (!args[i].StartsWith("--", StringComparison.Ordinal)) folder = args[i];
     else
     {
-        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--catalog folder]");
+        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--support file] [--catalog folder]");
         return 1;
     }
 }
@@ -83,15 +87,22 @@ var chosen = spells.Where(s => !string.IsNullOrWhiteSpace(s.Name))
         .ThenByDescending(s => Messages(s) != default).ThenByDescending(s => s.ID).First())
     .ToList();
 var entries = new Dictionary<string, object>(names);
+var supportSpells = new List<SupportSource>();
 foreach (var spell in chosen)
 {
     var (self, other, gone) = Messages(spell);
+    string[] effects = [.. spell.Slots.Where(s => s?.Desc != null).Select(s => Describe(s.Desc))];
     entries[spell.Name.Trim()] = new Entry(spell.ID, spell.Name.Trim(),
         string.IsNullOrEmpty(spell.ClassesLevels) ? null : spell.ClassesLevels,
         Seconds(spell), spell.Beneficial, Spell.FormatEnum(spell.Target),
-        spell.Beneficial ? null : Spell.FormatEnum(spell.ResistType), self, other, gone,
-        [.. spell.Slots.Where(s => s?.Desc != null).Select(s => Describe(s.Desc))]);
+        spell.Beneficial ? null : Spell.FormatEnum(spell.ResistType), self, other, gone, effects);
+    if (SupportSource.From(spell.Name.Trim(), Spell.FormatEnum(spell.Target), spell.Beneficial, Seconds(spell), effects) is { } helps)
+        supportSpells.Add(helps);
 }
+var supportBytes = SupportSpells.Build(supportSpells);
+Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(support))!);
+File.WriteAllBytes(support, supportBytes);
+Console.WriteLine($"{supportSpells.Count:N0} group and mass buff spells -> {support} ({supportBytes.Length:N0} bytes)");
 // The names a view may ask for that no spell has: a family without its rank, and the base Forge names numbered lines
 // by ("Abundant Healing" for "Abundant Healing I" .. "L").
 foreach (var spell in chosen.OrderByDescending(s => s.ID))

@@ -72,7 +72,13 @@ public static partial class EqParser
     private static readonly Regex Death = Rule($@"(?:(?<actor>You) have slain {Target}!|{Target} (?:was|has been|have been) slain by {Actor}?!|{Target}(?: has| have)? died\.)");
     private static readonly Regex DivineHeal = Rule($@"(?<actor>The gods) have healed {Target} for {Amount} points of damage\.");
     private static readonly Regex Cast = Rule($@"{Actor} begins? (?:(?<mode>casting|singing) {Spell}\.|to (?<mode>cast a spell|sing a song)\. <{Spell}>)");
-    private static readonly Regex Raid = Rule(@"(?<actor>[a-z]{1,24}) (?<raid>(?:has |have )?joined the (?:raid|group)|(?:has|have) left the (?:raid|group)|is now the leader of your raid)\.");
+    // Group changes are seen only by that group's members (and whoever moved). A mercenary takes a group slot too; its name
+    // ("a hired Pyrilen") can't be a player's, so typed text can't pass for one.
+    private static readonly Regex Raid = Rule(@"(?:(?<actor>[a-z]{1,24}) (?<raid>(?:has |have )?joined the (?:raid|group)|(?:has|have) left the (?:raid|group)|is now the leader of your raid|(?:is|are) now the leader of your group)|" +
+        @"(?<actor>you) (?<raid>have been removed from the group)|(?<actor>a hired [a-z]{1,24}) (?<raid>has (?:joined|left) the group))\.");
+    // The game's note that /outputfile raid saved the raid's roster ("RaidRoster_teek-20260830-160329.txt", named for the
+    // dumper's clock), which pins that dump to the raid's clock. Only this file name passes, never other /outputfile notes.
+    private static readonly Regex RaidDump = Rule(@"Outputfile Complete: (?<target>RaidRoster_[a-z0-9]{1,32}-[0-9]{8}-[0-9]{6}\.txt)");
     private static readonly Regex Frame = Rule($@"Targeted \((?<frame>NPC|Player)\):? +{Target}");
     // Instanced zones can hold a colon: "The Well: Terror in the Dark".
     private static readonly Regex Zone = Rule(@"You have entered (?<target>[a-z][a-z0-9 '`,:-]{0,95}?)\.");
@@ -260,9 +266,10 @@ public static partial class EqParser
             var status = Field("raid").ToLowerInvariant() switch
             {
                 "has left the raid" or "have left the raid" => "has left the raid",
-                "has left the group" or "have left the group" => "has left the group",
+                "has left the group" or "have left the group" or "have been removed from the group" => "has left the group",
                 "joined the group" or "has joined the group" or "have joined the group" => "has joined the group",
                 "is now the leader of your raid" => "is now the leader of your raid",
+                "is now the leader of your group" or "are now the leader of your group" => "is now the leader of your group",
                 _ => "joined the raid"
             };
             return Emit(EventKind.Identity, status, $"{actor} {status}.");
@@ -274,6 +281,11 @@ public static partial class EqParser
         }
         if (rule == PetLeader)
             return Emit(EventKind.Identity, "pet leader", $"{actor} says, 'My leader is {target}.'");
+        if (rule == RaidDump)
+        {
+            actor = character;
+            return Emit(EventKind.Identity, "raid dump", $"Outputfile Complete: {target}");
+        }
         if (target.Equals("a safe area", StringComparison.OrdinalIgnoreCase) ||
             target.StartsWith("an area where ", StringComparison.OrdinalIgnoreCase)) return null;
         actor = character;
@@ -324,7 +336,8 @@ public static partial class EqParser
         Has(action, " begin") ? Cast :
         Has(action, " raid.") || Has(action, " group.") ? Raid :
         Has(action, "Targeted (") ? Frame :
-        Has(action, "You have entered ") ? Zone : null;
+        Has(action, "You have entered ") ? Zone :
+        Has(action, "Outputfile Complete: RaidRoster_") ? RaidDump : null;
 
     // Passive ticks have no healer; "over time" is not the name of a recipient.
     private static bool Passive(ReadOnlySpan<char> action) =>

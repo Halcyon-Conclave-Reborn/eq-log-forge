@@ -201,7 +201,8 @@
           <li>Spell casts</li>
           <li>Spell messages, exactly the game's text: a spell landing on someone (“Orlen is sanctified.”), on you, or
             wearing off</li>
-          <li>Zoning, plus your raid join and leave messages</li>
+          <li>Zoning, plus your raid and group join, leave and leader messages, and the game's note that you saved a raid
+            dump (“Outputfile Complete: RaidRoster_…”)</li>
           <li>Your shared tasks being assigned, timed, ended or left (later expansions' raids are shared tasks)</li>
           <li>A raid event resetting (such as “As Miragul loses interest in you, the scene before you fades.”)</li>
           <li>Loot: rolls and who won them, items looted or handed out, <code>/random</code> results, and the chest and

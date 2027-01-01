@@ -39,7 +39,9 @@ public sealed class ClipPart
 }
 
 // Copies one raid from character logs into a small archive for sharing. This is an allowlist: a line is kept
-// only when Forge recognizes it as combat, a cast, an observer status, a zone change, a raid notice, a pet naming
+// only when Forge recognizes it as combat, a cast, an observer status, a zone change, a raid or group notice (who
+// joined or left your raid or group, mercenaries included, and who leads it), the game's note that you saved a raid
+// roster ("Outputfile Complete: RaidRoster_teek-20261227-190014.txt", no other /outputfile note), a pet naming
 // its owner ("Fennix says, 'My leader is Orlen.'", exactly that sentence, which EQLogParser uses to assign the pet),
 // a loot line: rolls and their results, looted items, hand-outs, /random results, master looter changes and
 // "has been defeated by a group of hardy adventurers" announcements, your own shared task being assigned, timed,

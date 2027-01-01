@@ -27,6 +27,8 @@ public class EqParserTests
     [DataRow("You begin casting Light.", "Aria begins to cast a spell. <Light>")]
     [DataRow("You begin singing Wind.", "Aria begins singing Wind.")]
     [DataRow("You have joined the raid.", "Aria joined the raid.")]
+    [DataRow("You have been removed from the group.", "Aria has left the group.")]
+    [DataRow("A hired Pyrilen has joined the group.", "a hired Pyrilen has joined the group.")]
     [DataRow("Zuvoltik says, 'My leader is Sylvara.'", "Zuvoltik says 'My leader is Sylvara'")]
     [DataRow("Orlen`s warder says, 'My leader is Orlen.'", "orlen`s warder says, 'my leader is ORLEN.'")]
     [DataRow("--You have looted a Gem of Ages from an ornate chest .--", "--Aria has looted a Gem of Ages from an ornate chest .--")]
@@ -150,6 +152,26 @@ public class EqParserTests
         Assert.AreEqual("Targeted (Player): Ben", EqParser.Parse(default, 3, "Aria", "Targeted (Player)  Ben")?.Text);
         Assert.IsFalse(EqParser.Parse(default, 4, "Aria", "Targeted (NPC): a bat")!.Exportable);
         Assert.IsTrue(EqParser.Parse(default, 5, "Aria", "Aria has joined the group.")!.Exportable);
+    }
+
+    [TestMethod]
+    public void GroupLeadersAndRaidDumpNotesAreKeptButOtherNotesAreNot()
+    {
+        var leader = EqParser.Parse(default, 1, "Aria", "You are now the leader of your group.")!;
+        Assert.AreEqual((EventKind.Identity, "Aria", "Aria is now the leader of your group."), (leader.Kind, leader.Actor, leader.Text));
+        Assert.AreEqual(leader.Signature, EqParser.Parse(default, 2, "Cal", "Aria is now the leader of your group.")?.Signature);
+
+        var dump = EqParser.Parse(default, 3, "Aria", "Outputfile Complete: RaidRoster_teek-20261227-190014.txt")!;
+        Assert.AreEqual((EventKind.Identity, "Aria", "RaidRoster_teek-20261227-190014.txt", "Outputfile Complete: RaidRoster_teek-20261227-190014.txt"),
+            (dump.Kind, dump.Actor, dump.Target, dump.Text));
+        Assert.IsTrue(dump.Exportable);
+
+        Assert.IsNull(EqParser.Parse(default, 4, "Aria", "Outputfile Complete: Aria_teek-Inventory.txt"));
+        Assert.IsNull(EqParser.Parse(default, 5, "Aria", "Outputfile Complete: RaidRoster_teek-2026127-190014.txt"));
+        Assert.IsNull(EqParser.Parse(default, 6, "Aria", "Outputfile Complete: RaidRoster_teek-20261227-190014.txt secret"));
+        Assert.IsNull(EqParser.Parse(default, 7, "Aria", "Bob tells the group, 'Outputfile Complete: RaidRoster_teek-20261227-190014.txt'"));
+        // Only a mercenary's or a player's one-word name joins; anyone else's words could be typed.
+        Assert.IsNull(EqParser.Parse(default, 8, "Aria", "Candlefolk Mender has joined the group."));
     }
 
     [TestMethod]
