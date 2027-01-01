@@ -225,6 +225,8 @@ public sealed class ServerTests
         foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Actions)) Assert.IsTrue(files.Remove(name), name);
         Assert.IsTrue(manifest.Cc);
         foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Cc)) Assert.IsTrue(files.Remove(name), name);
+        Assert.IsTrue(manifest.Tanking);
+        foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Tanking)) Assert.IsTrue(files.Remove(name), name);
         CollectionAssert.AreEqual(new[] { manifest.FileName }, files.ToArray());
         Assert.IsTrue(manifest.Fights >= 1);
         Assert.IsFalse(File.ReadAllText(Path.Combine(output, Builder.Note)).Contains('\r'));
