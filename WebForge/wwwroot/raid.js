@@ -519,15 +519,17 @@
   async function deleteRaid() {
     $('edit-error').hidden = true;
     $('delete-yes').disabled = true;
+    // A reload due while the server deletes (one follows every edit) would find the raid gone.
+    clearTimeout(state.poll);
     try {
       await api('DELETE', `raids/${encodeURIComponent(id)}`, undefined, token());
-      clearTimeout(state.poll);
       store.forgetEditToken(id);
       location.href = 'raids.html';
     } catch (e) {
       $('edit-error').hidden = false;
       $('edit-error').textContent = e.message;
       $('delete-yes').disabled = false;
+      state.poll = setTimeout(load, 1000);
     }
   }
 
