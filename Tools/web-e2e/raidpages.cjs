@@ -66,9 +66,12 @@
 // On raids.html the empty-page form must start folded (under "No log yet?"), the "Start a raid page from my log" button
 // must show without scrolling with its steps hidden until it is pressed (and again after Close), and clicking a row of
 // the raid list must open its raid.
+// Last, two made-up listed raids are sent their logs: their stored loot must keep the spell rune and key lists and the
+// items never looted, raid.html's Loot tab must show them as worked out by hand (and say so for a raid merged before),
+// and loot.html must add both up per person and per item, with its filters (loot.cjs; loot/loot-*.png).
 // Screenshots: raids.png, raid.png, encounters.png, segments.png, segments-kills.png, breakdown-*.png, events-*.png, graphs-*.png,
 // tab-*.png, meter-*.png, overheal-*.png, tanking*.png, roles-*.png, address-fresh.png, pets-*.png, add-my-log/*.png,
-// start-from-log/*.png.
+// start-from-log/*.png, loot/*.png.
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -95,6 +98,7 @@ const actions = require('./actions.cjs');
 const { checkCc } = require('./cc.cjs');
 const tanking = require('./tanking.cjs');
 const roles = require('./roles.cjs');
+const loot = require('./loot.cjs');
 const root = path.join(__dirname, '..', '..');
 const cli = path.join(root, 'Cli', 'bin', 'Release', 'net10.0', 'Forge.Cli.dll');
 const dotnet = path.join(os.homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
@@ -157,7 +161,7 @@ function localSite(target) {
   const [, apiUrl] = config.match(/api:\s*'([^']+)'/);
   const [, storageUrl] = config.match(/storage:\s*'([^']+)'/);
   fs.writeFileSync(path.join(target, 'raid-config.js'), config.replace(apiUrl, API).replace(storageUrl, STORAGE));
-  for (const page of ['raids.html', 'raid.html']) {
+  for (const page of ['raids.html', 'raid.html', 'loot.html']) {
     const file = path.join(target, page);
     const html = fs.readFileSync(file, 'utf8');
     const local = html.replace(new URL(apiUrl).origin, new URL(API).origin).replace(new URL(storageUrl).origin, new URL(STORAGE).origin);
@@ -1388,6 +1392,11 @@ function native(reference, start, end, clips, folder) {
     }
     await eastern.close();
   }
+
+  // Spell runes, keys, items never looted and loot.html, on two raids of their own (loot.cjs).
+  const lootCheck = await loot.checkRaids({ browser, base, api: API, code: CODE, folder: path.join(out, 'loot') });
+  results.loot = lootCheck.r;
+  problems.push(...lootCheck.problems.map((p) => `loot: ${p}`));
   await browser.close();
   server.close();
   console.log(JSON.stringify({ results, problems }, null, 2));

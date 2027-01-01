@@ -37,6 +37,9 @@
 // The Abilities tab's spell value, "used by most others of their class" and healing, and the Class column and class row of
 // the Damage Done, Healing and Damage Taken tables, must be what each fight's roles data, actions and breakdowns give,
 // worked out again on their own, and draw a constructed raid as worked out by hand (roles.cjs; roles-*.png, meter-class*.png).
+// A made-up raid's Loot view must list its spell runes on their own, out of the need count, with its keys and the items
+// never looted, as worked out by hand; no case's Loot view may show a stray null, undefined or NaN; a case named in the
+// private Tools/local-data/loot.json must flag the items never looted that it lists (loot.cjs; loot-sample-*.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -56,6 +59,7 @@ const actions = require('./actions.cjs');
 const cc = require('./cc.cjs');
 const tanking = require('./tanking.cjs');
 const roles = require('./roles.cjs');
+const loot = require('./loot.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -420,6 +424,11 @@ function native(c, start, end, folder) {
       r.roles.sample = sample.r;
       problems.push(...sample.problems.map((p) => `roles: sample: ${p}`));
     }
+
+    // Spell runes, keys and items never looted (loot.cjs): a made-up raid once, and the case's own if loot.json names it.
+    const lootCheck = await loot.checkForge(page, folder, c.name);
+    r.lootKinds = lootCheck.r;
+    problems.push(...lootCheck.problems.map((p) => `${c.name}: loot: ${p}`));
 
     await showView(page, 'logs');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);

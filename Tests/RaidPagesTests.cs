@@ -26,7 +26,7 @@ public sealed partial class RaidPagesTests
         var origins = ConfigOrigin().Matches(File.ReadAllText(Path.Combine(root, "raid-config.js")))
             .Select(m => m.Groups[2].Value).Order().ToArray();
         Assert.AreEqual(2, origins.Length);
-        foreach (var page in new[] { "raids.html", "raid.html" })
+        foreach (var page in new[] { "raids.html", "raid.html", "loot.html" })
         {
             var allowed = ConnectSrc().Match(File.ReadAllText(Path.Combine(root, page))).Groups[1].Value
                 .Split(' ', StringSplitOptions.RemoveEmptyEntries).Order().ToArray();

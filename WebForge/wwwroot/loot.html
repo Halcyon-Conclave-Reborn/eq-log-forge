@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Like the other shared raid pages, this page talks to the raid server and its storage, and nowhere else.
+       These origins match raid-config.js. -->
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src https://eqlogforge-raids.azurewebsites.net https://eqlogforgeraids.blob.core.windows.net; form-action 'none'; base-uri 'none'">
+  <meta name="description" content="Spell runes, keys, needs used and loot never picked up, added up across the shared raids.">
+  <title>Loot across raids · EQ Log Forge</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="raid-config.js" defer></script>
+  <script src="raid-common.js" defer></script>
+  <script src="loot-raids.js" defer></script>
+</head>
+<body class="raids-page loot-page">
+  <header class="hero raids-hero">
+    <a href="index.html"><img src="favicon.svg" alt="EQ Log Forge" class="logo" width="56" height="56"></a>
+    <div class="raids-intro">
+      <h1>Loot across raids</h1>
+      <p>Who got which spell runes and keys, how many needs each raider used, and what was handed out or won but never
+        looted, added up over the <a href="raids.html">shared raids</a>.</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" id="lr-pick">
+      <h2>Which raids</h2>
+      <form id="lr-filters" class="lr-filters">
+        <label class="field">From <input type="date" id="lr-from"></label>
+        <label class="field">To <input type="date" id="lr-to"></label>
+        <label class="field">Item <input type="text" id="lr-item" maxlength="80" spellcheck="false" autocomplete="off"
+          placeholder="Any spell rune or key"></label>
+        <label class="field">Person <input type="text" id="lr-person" maxlength="200" spellcheck="false" autocomplete="off"
+          placeholder="Anyone"></label>
+        <div class="actions">
+          <button type="submit" class="primary" id="lr-show">Show</button>
+          <button type="button" class="link" id="lr-clear">Clear the item and person</button>
+        </div>
+      </form>
+      <p class="hint" id="lr-help">Raids are picked by the day they started. An item or person can be part of a name,
+        and * matches any text, so "*Key" finds every key; several people can be typed with commas between them.</p>
+      <p class="hint" id="lr-status" role="status" data-state="loading">Loading the raids…</p>
+    </section>
+
+    <div id="lr-results"></div>
+  </main>
+
+  <footer><a href="raids.html">Shared raids</a> · <a href="index.html">Merge logs in your browser</a> · This page only
+    reads the raids' stored loot.</footer>
+</body>
+</html>
