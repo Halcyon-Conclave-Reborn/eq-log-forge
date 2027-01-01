@@ -66,7 +66,7 @@ public sealed class LootTests
         {
             new("Cal", 2, 0, 1, 0, 0, 3, true),
             new("Dee", 0, 1, 0, 0, 0, 2, false),
-            new("Eve", 0, 0, 0, 1, 0, 1, false)
+            new("Eve", 0, 0, 0, 1, 0, 1, false, Keys: 1)
         }, view.Players.ToArray());
 
         // Everything shows trash and ignored items, marks the ignored ones and still leaves them out of the counts.
@@ -107,7 +107,10 @@ public sealed class LootTests
         CollectionAssert.AreEqual(new LootPlayer[]
         {
             new("Cal", 1, 0, 0, 0, 0, 1, false, 1),
-            new("Dee", 0, 0, 0, 0, 0, 0, false, 1)
+            // Dee looted one of her two spider legs.
+            new("Dee", 0, 0, 0, 0, 0, 0, false, 1, NotLooted: 1),
+            // Never seen looting her win, which is hidden with its group.
+            new("Eve", 0, 0, 0, 0, 0, 0, false, 0, NotLooted: 1)
         }, view.Players.ToArray());
 
         // Showing everything adds trash items but never trash need wins to the limit.
@@ -116,9 +119,67 @@ public sealed class LootTests
         CollectionAssert.AreEqual(new LootPlayer[]
         {
             new("Cal", 1, 0, 0, 0, 0, 2, false, 1),
-            new("Dee", 0, 1, 0, 0, 0, 3, false, 1),
-            new("Eve", 0, 0, 0, 0, 0, 1, false, 0)
+            new("Dee", 0, 1, 0, 0, 0, 3, false, 1, NotLooted: 1),
+            new("Eve", 0, 0, 0, 0, 0, 1, false, 0, NotLooted: 1)
         }, all.Players.ToArray());
+    }
+
+    [TestMethod]
+    public void SpellRunesDontCountTowardTheNeedLimitAndKeysAreCounted()
+    {
+        var ledger = Build(Zero,
+            (0, "Cal won the need roll on 1 item(s): Ring with a roll of 900."),
+            (1, "--Cal has looted a Ring from an ornate chest .--"),
+            (10, "Cal won the need roll on 1 item(s): Greater Tangible Dream Fragment with a roll of 80."),
+            (11, "--Cal has looted a Greater Tangible Dream Fragment from an ornate chest .--"),
+            (20, "Cal won the need roll on 2 item(s): Minor Tangible Dream Fragment with a roll of 70."),
+            (21, "--Cal has looted 2 Minor Tangible Dream Fragment from an ornate chest .--"),
+            // Nebulous Dream Fragments are ordinary loot.
+            (30, "Dee won the need roll on 1 item(s): Greater Nebulous Dream Fragment with a roll of 60."),
+            (31, "--Dee has looted a Greater Nebulous Dream Fragment from an ornate chest .--"),
+            (40, "A Sanctum Key was given to Dee."), (41, "--Dee has looted a Sanctum Key from an ornate chest .--"),
+            (50, "Eve grabbed a Moss Key from an ornate chest ."), (51, "--Eve has looted a Moss Key from an ornate chest .--"));
+
+        CollectionAssert.AreEqual(new LootPlayer[]
+        {
+            new("Cal", 1, 0, 0, 0, 0, 4, false, Runes: 3),
+            new("Dee", 1, 0, 0, 1, 0, 2, false, Keys: 1),
+            new("Eve", 0, 0, 0, 1, 0, 1, false, Keys: 1)
+        }, ledger.View(new(1)).Players.ToArray());
+        // The lists decide: with no spell runes, Cal's runes are needs like any other.
+        var plain = ledger.View(new(1), new LootKinds([], ["Sanctum Key"], ""));
+        Assert.AreEqual(new LootPlayer("Cal", 3, 0, 0, 0, 0, 4, true), plain.Players[0]);
+        Assert.AreEqual((1, 0), (plain.Players.Single(p => p.Player == "Dee").Keys, plain.Players.Single(p => p.Player == "Eve").Keys));
+    }
+
+    [TestMethod]
+    public void ItemsHandedOutOrWonButNeverLootedAreListed()
+    {
+        var ledger = Build(Zero,
+            (0, "A Sanctum Key was given to Bob."), (2, "--Bob has looted a Sanctum Key from an ornate chest .--"),
+            // Two handed out, one looted.
+            (10, "A Greater Tangible Dream Fragment was given to Cal."), (11, "A Greater Tangible Dream Fragment was given to Cal."),
+            (12, "--Cal has looted a Greater Tangible Dream Fragment from an ornate chest .--"),
+            // Looted twenty minutes after winning it: late, but looted.
+            (20, "Dee won the need roll on 1 item(s): Ring with a roll of 50."),
+            (1220, "--Dee has looted a Ring from an ornate chest .--"),
+            // A key looted before this one was grabbed doesn't settle it.
+            (30, "--Eve has looted a Rusty Gate Key from an ornate chest .--"),
+            (60, "Eve grabbed a Rusty Gate Key from an ornate chest ."),
+            (70, "Fay won the greed roll on 2 item(s): Silk with a roll of 40."),
+            (71, "--Fay has looted a Silk from an ornate chest .--"));
+
+        var ring = ledger.Awards.Single(a => a.Item == "Ring" && a.Method == LootMethod.Need);
+        Assert.AreEqual((0, 0), (ring.LootedCount, ring.NeverLooted));
+        var view = ledger.View(null);
+        CollectionAssert.AreEqual(new[]
+        {
+            ("Cal", "Greater Tangible Dream Fragment", 1, LootMethod.Given, "An ornate chest"),
+            ("Eve", "Rusty Gate Key", 1, LootMethod.Grabbed, "An ornate chest"),
+            ("Fay", "Silk", 1, LootMethod.Greed, "An ornate chest")
+        }, view.NotLooted.Select(n => (n.Player, n.Item, n.Count, n.Method, n.Source)).ToArray());
+        CollectionAssert.AreEqual(new[] { ("Bob", 0), ("Cal", 1), ("Dee", 0), ("Eve", 1), ("Fay", 1) },
+            view.Players.Select(p => (p.Player, p.NotLooted)).OrderBy(p => p.Player).ToArray());
     }
 
     [TestMethod]
@@ -154,6 +215,23 @@ public sealed class LootTests
             ledger.Groups.Select(g => (g.Title, g.Boss)).ToArray());
         CollectionAssert.AreEqual(new[] { ("Fang", "Bob", LootMethod.Looted), ("Silk", "Cal", LootMethod.Given) },
             ledger.Groups[0].Items.Select(i => (i.Item, i.Player, i.Method)).ToArray());
+    }
+
+    [TestMethod]
+    public void AChestIsNamedAfterARaidBossBeforeNamedTrash()
+    {
+        // Princess Pinchy is named trash: hit harder than Lord Nagafen, a raid boss RaidNames knows, and her corpse's loot
+        // is trash loot.
+        var ledger = Build(Zero,
+            (0, "Aria slashes Lord Nagafen for 900000 points of damage."), (10, "Lord Nagafen was slain by Aria!"),
+            (20, "Aria slashes Princess Pinchy for 5000000 points of damage."), (30, "Princess Pinchy was slain by Aria!"),
+            (40, "--Bob has looted a Claw from Princess Pinchy's corpse.--"),
+            (100, Defeated("An ornate chest", "Bob")), (120, "--Bob has looted a Fang from an ornate chest .--"));
+        CollectionAssert.AreEqual(new[]
+        {
+            ("Princess Pinchy's corpse", LootPlace.Corpse, (string?)null),
+            ("Lord Nagafen · An ornate chest", LootPlace.Chest, "Lord Nagafen")
+        }, ledger.Groups.Select(g => (g.Title, g.Place, g.Boss)).ToArray());
     }
 
     [TestMethod]

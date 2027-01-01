@@ -1,0 +1,720 @@
+// End-to-end check of spell runes, keys, items never looted and loot.html. Spell runes (the Tangible Dream Fragments)
+// are listed on their own and left out of the need count; the check also covers who got which key, items handed out,
+// won or grabbed but never looted, and loot.html, the loot across the shared raids. It writes two made-up raids' logs
+// in the real logs' line shapes. Every number expected below was worked out by hand from those lines, not by the code
+// under test.
+// - checkForge(page, folder, caseName), from forge.cjs after each case:
+//   - The first time only, raid A's log is merged on the merge page in a browser context of its own. Its Loot view
+//     must be exactly as worked out: the chest's items without the spell runes, the Spell runes group, Keys, the
+//     never-looted notice and the per-player table. A need limit must leave spell runes out (loot-sample-1280.png,
+//     loot-sample-1920.png).
+//   - For each case that Tools/local-data/loot.json (private, not in git) names, the case's own never-looted list must
+//     include the items the file says and leave out the ones it says.
+// - checkRaids({ browser, base, api, code, folder }), from raidpages.cjs with its local backend:
+//   - Two listed raid pages are started through the API, and each is sent its log zipped.
+//   - Once merged, the stored loot.json must carry the spell rune and key lists and the items never looted, and
+//     manifest.json who was there.
+//   - raid.html's Loot tab must show raid A as the merge page did. As a raid merged before all this was kept (its
+//     loot.json without it), the tab must say so and count spell runes as needs (loot-raid-*.png).
+//   - loot.html must add up both raids exactly: its cards, per person, per item (who has it and who doesn't), the
+//     never-looted list and the raids read. Its first month, item and person filters, typing an item and "any date"
+//     must work.
+//   - loot.html must say so, and show what it can, when raid A was merged before all this, then when raid B was also
+//     merged before loot was kept (loot-across-*.png).
+//   - Both raids are deleted afterwards.
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { showView } = require('./views.cjs');
+
+const ME = 'Quillfeather';
+const RUNES = ['Minor Tangible Dream Fragment', 'Lesser Tangible Dream Fragment', 'Median Tangible Dream Fragment',
+  'Greater Tangible Dream Fragment', 'Glowing Tangible Dream Fragment'];
+const KEYS = ['Rusty Gate Key', 'Sanctum Key', 'Tremulous Key'];
+const PRIVATE = process.env.FORGE_E2E_LOOT ?? path.join(__dirname, '..', 'local-data', 'loot.json');
+// The raid server counts its limits per address (Server/Limiter.cs): this check's calls count as an address of their
+// own, so the raid pages it starts don't use up those of the checks before it.
+const ADDRESS = '10.77.0.1';
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad = (n) => String(n).padStart(2, '0');
+const lines = (text) => text.trim().split('\n').map((line) => [line.slice(0, 8), line.slice(9).trim()]);
+
+// Raid A: Quillfeather's log (the reference). Brindlewick, Tosspot and Fernwhistle join; Brindlewick kills Gorvath the
+// Drowned and the ornate chest is opened. Tosspot grabs the Rusty Gate Key and is handed the Glowing Tangible Dream
+// Fragment, but no one sees him loot either. The spell runes are a Minor handed out, 2 Lesser won with one need roll, a
+// Greater won with need, and the Glowing. The Minor Nebulous Dream Fragment is ordinary loot.
+const A = {
+  name: 'a', title: 'Loot check A (test)', day: '2031-03-04', start: '2031-03-04 19:55', end: '2031-03-04 20:30',
+  lines: lines(`
+19:58:00 You have entered The Drowned Hall.
+19:58:05 You have joined the raid.
+19:58:10 Brindlewick joined the raid.
+19:58:12 Tosspot joined the raid.
+19:58:14 Fernwhistle joined the raid.
+20:00:00 Brindlewick slashes Gorvath the Drowned for 1204 points of damage.
+20:00:01 Tosspot pierces Gorvath the Drowned for 988 points of damage.
+20:00:02 You crush Gorvath the Drowned for 650 points of damage.
+20:00:30 Brindlewick slashes Gorvath the Drowned for 1311 points of damage.
+20:01:00 Tosspot pierces Gorvath the Drowned for 1020 points of damage.
+20:01:30 You crush Gorvath the Drowned for 702 points of damage.
+20:02:00 Gorvath the Drowned has been slain by Brindlewick!
+20:03:00 Tosspot pierces an ornate chest for 304 points of damage.
+20:03:20 An ornate chest has been defeated by a group of hardy adventurers! Please join us in congratulating Tosspot along with everyone else who participated in this achievement!
+20:04:00 Tosspot grabbed a Rusty Gate Key from an ornate chest .
+20:04:30 A Minor Tangible Dream Fragment was given to you.
+20:04:32 --You have looted a Minor Tangible Dream Fragment from an ornate chest .--
+20:05:00 Brindlewick rolled a 412 on Lesser Tangible Dream Fragment.
+20:05:00 Quillfeather rolled a 871 on Lesser Tangible Dream Fragment.
+20:05:00 Quillfeather won the need roll on 2 item(s): Lesser Tangible Dream Fragment with a roll of 871.
+20:05:02 --You have looted 2 Lesser Tangible Dream Fragment from an ornate chest .--
+20:05:40 Quillfeather rolled a 655 on Minor Nebulous Dream Fragment.
+20:05:40 Quillfeather won the need roll on 1 item(s): Minor Nebulous Dream Fragment with a roll of 655.
+20:05:42 --You have looted a Minor Nebulous Dream Fragment from an ornate chest .--
+20:06:10 Brindlewick rolled a 990 on Greater Tangible Dream Fragment.
+20:06:10 Tosspot rolled a 120 on Greater Tangible Dream Fragment.
+20:06:10 Brindlewick won the need roll on 1 item(s): Greater Tangible Dream Fragment with a roll of 990.
+20:06:12 --Brindlewick has looted a Greater Tangible Dream Fragment from an ornate chest .--
+20:06:40 Brindlewick rolled a 777 on Cloak of the Drowned Tide.
+20:06:40 Brindlewick won the need roll on 1 item(s): Cloak of the Drowned Tide with a roll of 777.
+20:06:42 --Brindlewick has looted a Cloak of the Drowned Tide from an ornate chest .--
+20:06:50 Quillfeather rolled a 500 on Drowned Tide Bracer.
+20:06:50 Quillfeather won the need roll on 1 item(s): Drowned Tide Bracer with a roll of 500.
+20:06:52 --You have looted a Drowned Tide Bracer from an ornate chest .--
+20:07:00 A Sanctum Key was given to you.
+20:07:02 --You have looted a Sanctum Key from an ornate chest .--
+20:07:30 A Glowing Tangible Dream Fragment was given to Tosspot.
+20:08:00 Tosspot rolled a 333 on Barnacle Encrusted Shield.
+20:08:00 Tosspot won the greed roll on 1 item(s): Barnacle Encrusted Shield with a roll of 333.
+20:08:02 --Tosspot has looted a Barnacle Encrusted Shield from an ornate chest .--
+20:12:00 You have entered The Drowned Hall.`)
+};
+
+// Raid B, two days later: Marrowdeep instead of Fernwhistle, and Tosspot kills Vessaran the Tidecaller. Brindlewick is
+// handed a Lesser Tangible Dream Fragment he is never seen looting.
+const B = {
+  name: 'b', title: 'Loot check B (test)', day: '2031-03-06', start: '2031-03-06 19:55', end: '2031-03-06 20:30',
+  lines: lines(`
+19:58:00 You have entered The Drowned Hall.
+19:58:05 You have joined the raid.
+19:58:10 Brindlewick joined the raid.
+19:58:12 Tosspot joined the raid.
+19:58:14 Marrowdeep joined the raid.
+20:00:00 Tosspot pierces Vessaran the Tidecaller for 1130 points of damage.
+20:00:01 Brindlewick slashes Vessaran the Tidecaller for 1247 points of damage.
+20:00:02 You crush Vessaran the Tidecaller for 615 points of damage.
+20:01:00 Tosspot pierces Vessaran the Tidecaller for 1092 points of damage.
+20:02:00 Vessaran the Tidecaller has been slain by Tosspot!
+20:03:00 Brindlewick slashes an ornate chest for 512 points of damage.
+20:03:20 An ornate chest has been defeated by a group of hardy adventurers! Please join us in congratulating Brindlewick along with everyone else who participated in this achievement!
+20:04:00 Quillfeather rolled a 802 on Median Tangible Dream Fragment.
+20:04:00 Quillfeather won the need roll on 1 item(s): Median Tangible Dream Fragment with a roll of 802.
+20:04:02 --You have looted a Median Tangible Dream Fragment from an ornate chest .--
+20:04:30 A Tremulous Key was given to Tosspot.
+20:04:32 --Tosspot has looted a Tremulous Key from an ornate chest .--
+20:05:00 A Lesser Tangible Dream Fragment was given to Brindlewick.
+20:05:30 Brindlewick rolled a 640 on Drowned Tide Bracer.
+20:05:30 Brindlewick won the need roll on 1 item(s): Drowned Tide Bracer with a roll of 640.
+20:05:32 --Brindlewick has looted a Drowned Tide Bracer from an ornate chest .--
+20:12:00 You have entered The Drowned Hall.`)
+};
+
+// ---------- What the Loot view must show for raid A ----------
+
+const FROM_A = 'Gorvath the Drowned · An ornate chest';
+const FROM_B = 'Vessaran the Tidecaller · An ornate chest';
+// Rows read as their cells joined by |, then {tags}, (the "from" line) and [the row's class] when there are any.
+const VIEW_A = {
+  cards: { Chests: '1', Items: '11', 'Need / greed wins': '5 / 1', 'Handed out': '4', 'Spell runes': '5', 'Never looted': '2' },
+  old: '',
+  groups: [`chest|${FROM_A}|20:04–20:08 · 6 items · 5 spell runes`],
+  rows: [
+    'Rusty Gate Key|Tosspot|Grabbed||never looted {key} [unlooted]',
+    'Minor Nebulous Dream Fragment|Quillfeather|Need|655|looted 20:05',
+    'Cloak of the Drowned Tide|Brindlewick|Need|777|looted 20:06',
+    'Drowned Tide Bracer|Quillfeather|Need|500|looted 20:06',
+    'Sanctum Key|Quillfeather|Handed out||looted 20:07 {key}',
+    'Barnacle Encrusted Shield|Tosspot|Greed|333|looted 20:08'
+  ],
+  runes: {
+    title: 'Spell runes (don\'t count toward needs)', side: '5 runes · 3 raiders',
+    head: 'Player|Minor|Lesser|Median|Greater|Glowing|Total',
+    people: ['Quillfeather|1|2|0|0|0|3', 'Brindlewick|0|0|0|1|0|1', 'Tosspot|0|0|0|0|1|1'],
+    list: [
+      `Minor Tangible Dream Fragment|Quillfeather|Handed out||looted 20:04 (from ${FROM_A})`,
+      `Lesser Tangible Dream Fragment ×2|Quillfeather|Need|871|looted 20:05 (from ${FROM_A})`,
+      `Greater Tangible Dream Fragment|Brindlewick|Need|990|looted 20:06 (from ${FROM_A})`,
+      `Glowing Tangible Dream Fragment|Tosspot|Handed out||never looted (from ${FROM_A}) [unlooted]`
+    ]
+  },
+  keys: {
+    side: '2 keys',
+    rows: [`Rusty Gate Key|Tosspot|Grabbed|20:04|${FROM_A}|never looted [unlooted]`,
+      `Sanctum Key|Quillfeather|Handed out|20:07|${FROM_A}|looted 20:07`]
+  },
+  never: {
+    text: '2 items handed out or won but never looted (Tosspot 2). No log saw them loot these afterwards in this raid, so ' +
+      'check they really have them.',
+    rows: [`20:04:00|Tosspot|Rusty Gate Key|Grabbed|${FROM_A}`, `20:07:30|Tosspot|Glowing Tangible Dream Fragment|Handed out|${FROM_A}`]
+  },
+  players: {
+    hint: '',
+    head: 'Player|Need|Greed|/random|Handed out|Looted|Items|Spell runes|Keys|Never looted',
+    rows: ['Quillfeather|2|0|0|2|0|6|3|1|0', 'Brindlewick|1|0|0|0|0|2|1|0|0', 'Tosspot|0|1|0|2|0|3|1|1|2']
+  }
+};
+// With a need limit of 1: Quillfeather's two need wins are over it, Brindlewick's Greater Tangible Dream Fragment
+// doesn't count.
+const LIMITED_A = {
+  ...VIEW_A,
+  players: {
+    ...VIEW_A.players,
+    hint: '1 player won more than 1 need roll on chest and boss loot, spell runes left out.',
+    rows: ['Quillfeather|2|0|0|2|0|6|3|1|0 {over the limit} [over]', ...VIEW_A.players.rows.slice(1)]
+  }
+};
+// Raid A merged before spell runes, keys and items never looted were picked out (its loot.json without kinds,
+// notLooted and neverLooted), still with the need limit of 1: every item in the chest's list, spell runes counted as
+// needs, no Spell runes, Keys or never-looted list, and a note saying so.
+const OLD_A = {
+  cards: { Chests: '1', Items: '11', 'Need / greed wins': '5 / 1', 'Handed out': '4' },
+  old: 'This raid was merged before spell runes, keys and items never looted were picked out, so here spell runes still ' +
+    'count toward needs. Whoever has the raid\'s edit link can press Merge again to bring it up to date.',
+  groups: [`chest|${FROM_A}|20:04–20:08 · 11 items`],
+  rows: [
+    'Rusty Gate Key|Tosspot|Grabbed||not looted yet',
+    'Minor Tangible Dream Fragment|Quillfeather|Handed out||looted 20:04',
+    'Lesser Tangible Dream Fragment ×2|Quillfeather|Need|871|looted 20:05',
+    'Minor Nebulous Dream Fragment|Quillfeather|Need|655|looted 20:05',
+    'Greater Tangible Dream Fragment|Brindlewick|Need|990|looted 20:06',
+    'Cloak of the Drowned Tide|Brindlewick|Need|777|looted 20:06',
+    'Drowned Tide Bracer|Quillfeather|Need|500|looted 20:06',
+    'Sanctum Key|Quillfeather|Handed out||looted 20:07',
+    'Glowing Tangible Dream Fragment|Tosspot|Handed out||not looted yet',
+    'Barnacle Encrusted Shield|Tosspot|Greed|333|looted 20:08'
+  ],
+  runes: null,
+  keys: null,
+  never: null,
+  players: {
+    hint: '2 players won more than 1 need roll on chest and boss loot.',
+    head: 'Player|Need|Greed|/random|Handed out|Looted|Items',
+    rows: ['Quillfeather|3|0|0|2|0|6 {over the limit} [over]', 'Brindlewick|2|0|0|0|0|2 {over the limit} [over]',
+      'Tosspot|0|1|0|2|0|3']
+  }
+};
+
+// The stored files (Server/Builder.cs): loot.json with the lists it was made with and the items never looted, and
+// manifest.json's roster.
+const STORED = {
+  a: {
+    notLooted: [`2031-03-04 20:04:00|Tosspot|Rusty Gate Key|1|Grabbed|${FROM_A}`,
+      `2031-03-04 20:07:30|Tosspot|Glowing Tangible Dream Fragment|1|Given|${FROM_A}`],
+    roster: ['Brindlewick', 'Fernwhistle', 'Quillfeather', 'Tosspot']
+  },
+  b: {
+    notLooted: [`2031-03-06 20:05:00|Brindlewick|Lesser Tangible Dream Fragment|1|Given|${FROM_B}`],
+    roster: ['Brindlewick', 'Marrowdeep', 'Quillfeather', 'Tosspot']
+  }
+};
+
+// ---------- What loot.html must show for both ----------
+
+const RANGE = '#from=2031-01-01&to=2031-12-31';
+const NEEDS = 'Needs used: need rolls won on chest and boss loot, spell runes left out. Spell runes and keys count each copy.';
+const ITEM_SEARCH = ' The item search doesn\'t change this table.';
+const NOTHING_NEVER = 'Nothing: everything handed out or won here was looted.';
+const OLD_NOTE = 'Merged before spell runes, keys and items never looted were picked out. Merge it again to bring it up to date.';
+const NEVER_B = `Mar 6, 2031 20:05|${B.title}|Brindlewick|Lesser Tangible Dream Fragment|Handed out|${FROM_B}`;
+const NEVER_RUSTY = `Mar 4, 2031 20:04|${A.title}|Tosspot|Rusty Gate Key|Grabbed|${FROM_A}`;
+const NEVER_GLOWING = `Mar 4, 2031 20:07|${A.title}|Tosspot|Glowing Tangible Dream Fragment|Handed out|${FROM_A}`;
+// People: person|raids|needs used|spell runes by kind|keys|never looted. Items: item|who has it (name:copies, then
+// :never looted)|who of the people seen doesn't.
+const ACROSS = {
+  status: 'ready|2 shared raids started from Jan 1, 2031 to Dec 31, 2031.',
+  boxes: '2031-01-01|2031-12-31||',
+  cards: { 'Raids read': '2', 'Raiders seen': '5', 'Spell runes': '7', Keys: '3', 'Never looted': '3' },
+  old: '',
+  hint: `${NEEDS} 2 other raiders were in these raids with none of these.`,
+  people: ['Brindlewick|2|2|0,1,0,1,0||1', 'Quillfeather|2|2|1,2,1,0,0|Sanctum Key:1|0',
+    'Tosspot|2|0|0,0,0,0,1|Rusty Gate Key:1,Tremulous Key:1|2'],
+  items: [
+    'Minor Tangible Dream Fragment|Quillfeather:1|Brindlewick,Fernwhistle,Marrowdeep,Tosspot',
+    'Lesser Tangible Dream Fragment|Brindlewick:1:1,Quillfeather:2|Fernwhistle,Marrowdeep,Tosspot',
+    'Median Tangible Dream Fragment|Quillfeather:1|Brindlewick,Fernwhistle,Marrowdeep,Tosspot',
+    'Greater Tangible Dream Fragment|Brindlewick:1|Fernwhistle,Marrowdeep,Quillfeather,Tosspot',
+    'Glowing Tangible Dream Fragment|Tosspot:1:1|Brindlewick,Fernwhistle,Marrowdeep,Quillfeather',
+    'Rusty Gate Key|Tosspot:1:1|Brindlewick,Fernwhistle,Marrowdeep,Quillfeather',
+    'Sanctum Key|Quillfeather:1|Brindlewick,Fernwhistle,Marrowdeep,Tosspot',
+    'Tremulous Key|Tosspot:1|Brindlewick,Fernwhistle,Marrowdeep,Quillfeather'
+  ],
+  noItems: '',
+  never: [NEVER_B, NEVER_RUSTY, NEVER_GLOWING],
+  noNever: '',
+  raids: [`${B.title}|ok|4|Read`, `${A.title}|ok|11|Read`]
+};
+const ACROSS_VIEWS = [
+  // No address: the month up to the newest raid.
+  ['first', '', { ...ACROSS, status: 'ready|2 shared raids started from Feb 4, 2031 on.', boxes: '2031-02-04|||' }],
+  ['range', RANGE, ACROSS],
+  ['bracer', `${RANGE}&item=Bracer`, {
+    ...ACROSS, boxes: '2031-01-01|2031-12-31|Bracer|', hint: ACROSS.hint + ITEM_SEARCH,
+    items: ['Drowned Tide Bracer|Brindlewick:1,Quillfeather:1|Fernwhistle,Marrowdeep,Tosspot'], never: [], noNever: NOTHING_NEVER
+  }],
+  ['tosspot', `${RANGE}&person=Tosspot`, {
+    ...ACROSS, boxes: '2031-01-01|2031-12-31||Tosspot', hint: NEEDS, people: [ACROSS.people[2]],
+    items: ['Minor Tangible Dream Fragment||Tosspot', 'Lesser Tangible Dream Fragment||Tosspot',
+      'Median Tangible Dream Fragment||Tosspot', 'Greater Tangible Dream Fragment||Tosspot',
+      'Glowing Tangible Dream Fragment|Tosspot:1:1|', 'Rusty Gate Key|Tosspot:1:1|', 'Sanctum Key||Tosspot', 'Tremulous Key|Tosspot:1|'],
+    never: [NEVER_RUSTY, NEVER_GLOWING]
+  }]
+];
+// "Key" typed in the item box, from the range.
+const TYPED = {
+  ...ACROSS, boxes: '2031-01-01|2031-12-31|Key|', hint: ACROSS.hint + ITEM_SEARCH, items: ACROSS.items.slice(5), never: [NEVER_RUSTY]
+};
+// Raid A merged before spell runes, keys and items never looted were picked out: its runes and keys are found with raid
+// B's lists, but nothing in it is known to be never looted.
+const ACROSS_OLD = {
+  ...ACROSS,
+  cards: { ...ACROSS.cards, 'Never looted': '1' },
+  old: '1 of these 2 raids was merged before spell runes, keys and items never looted were picked out: their spell runes ' +
+    'and keys are found with the newer raids\' lists, but no one knows what in them was never looted. Whoever has a ' +
+    'raid\'s edit link can press Merge again on its page to bring it up to date.',
+  people: [ACROSS.people[0], ACROSS.people[1], 'Tosspot|2|0|0,0,0,0,1|Rusty Gate Key:1,Tremulous Key:1|0'],
+  items: ACROSS.items.map((x) => x.replace('Tosspot:1:1', 'Tosspot:1')),
+  never: [NEVER_B],
+  raids: [ACROSS.raids[0], `${A.title}|old|11|${OLD_NOTE}`]
+};
+// And raid B merged before loot was kept (no loot.json): no raid knows the lists, so only needs are shown, with spell
+// runes counted.
+const ACROSS_NOLOOT = {
+  ...ACROSS,
+  cards: { 'Raids read': '1', 'Raiders seen': '5', 'Spell runes': '0', Keys: '0', 'Never looted': '0' },
+  old: 'This raid was merged before spell runes, keys and items never looted were picked out, so only its needs are ' +
+    'shown, and those still count spell runes. Whoever has a raid\'s edit link can press Merge again on its page to ' +
+    'bring it up to date.',
+  hint: `${NEEDS} 3 other raiders were in these raids with none of these.`,
+  people: ['Brindlewick|2|2|||0', 'Quillfeather|2|3|||0'],
+  items: [],
+  noItems: 'No spell runes or keys went to anyone in these raids.',
+  never: [],
+  noNever: NOTHING_NEVER,
+  raids: [`${B.title}|noloot|—|Merged before loot was kept. Merge it again to see its loot.`, `${A.title}|old|11|${OLD_NOTE}`]
+};
+
+// ---------- Helpers ----------
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function compare(seen, expected, what) {
+  const problems = [];
+  for (const [key, want] of Object.entries(expected)) {
+    if (!same(seen[key], want)) problems.push(`${what}: ${key} is ${JSON.stringify(seen[key])}, not ${JSON.stringify(want)}`);
+  }
+  if (seen.junk?.length) problems.push(`${what}: the page shows ${seen.junk.join(', ')} as text`);
+  return problems;
+}
+
+// A log as EverQuest writes it, last written a moment after its last line on this computer's clock.
+function writeLog(file, raid) {
+  const [y, m, d] = raid.day.split('-').map(Number);
+  const weekday = DAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, raid.lines.map(([time, text]) => `[${weekday} ${MONTHS[m - 1]} ${pad(d)} ${time} ${y}] ${text}\r\n`)
+    .join(''), 'latin1');
+  const [h, mi, s] = raid.lines.at(-1)[0].split(':').map(Number);
+  const written = new Date(new Date(y, m - 1, d, h, mi, s).getTime() + 437);
+  fs.utimesSync(file, written, written);
+}
+
+// Errors in a page are problems, except those expected (such as a 404 the check makes on purpose).
+function watch(page, problems, what, expected = null) {
+  page.on('pageerror', (e) => problems.push(`${what}: page error ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !/favicon/.test(m.text()) && !(expected && expected.test(m.text()))) {
+      problems.push(`${what}: ${m.text()}`);
+    }
+  });
+}
+
+// Runs in the page: the Loot view as rows of text.
+function readLoot() {
+  const text = (node) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const cell = (td) => {
+    const copy = td.cloneNode(true);
+    for (const part of copy.querySelectorAll('details, .tag, .from')) part.remove();
+    return text(copy);
+  };
+  const row = (tr) => {
+    const tags = [...tr.querySelectorAll('.tag')].map(text).join(',');
+    const from = text(tr.querySelector('.from'));
+    return [...tr.cells].map(cell).join('|') + (tags ? ` {${tags}}` : '') + (from ? ` (${from})` : '') +
+      (tr.className ? ` [${tr.className}]` : '');
+  };
+  const rows = (selector) => [...document.querySelectorAll(selector)].map(row);
+  const head = (selector) => [...(document.querySelector(selector)?.cells ?? [])].map(text).join('|');
+  const body = document.getElementById('loot-body');
+  const runes = document.getElementById('loot-runes');
+  const keys = document.getElementById('loot-keys');
+  const never = document.getElementById('loot-not-looted');
+  const perPlayer = [...body.querySelectorAll('h3')].find((h) => text(h) === 'Per player');
+  const hint = perPlayer?.nextElementSibling?.matches('p.hint') ? text(perPlayer.nextElementSibling) : '';
+  return {
+    cards: Object.fromEntries([...body.querySelectorAll('.cards .metric')].map((m) =>
+      [text(m.querySelector('.label')), text(m.querySelector('.value'))])),
+    old: text(document.getElementById('loot-old')),
+    groups: [...body.querySelectorAll('.loot-group')].map((g) =>
+      `${g.classList.contains('chest') ? 'chest' : g.className}|${text(g.querySelector('.loot-head .title'))}|` +
+      text(g.querySelector('.loot-head .side'))),
+    rows: rows('#loot-body .loot-group tbody tr'),
+    runes: runes && {
+      title: text(runes.querySelector('.loot-kind-head .title')), side: text(runes.querySelector('.loot-kind-head .side')),
+      head: head('#loot-runes .loot-rune-people thead tr'), people: rows('#loot-runes .loot-rune-people tbody tr'),
+      list: rows('#loot-runes .loot-kind-list tbody tr')
+    },
+    keys: keys && { side: text(keys.querySelector('.loot-kind-head .side')), rows: rows('#loot-keys tbody tr') },
+    never: never && { text: text(never.firstElementChild), rows: rows('#loot-not-looted tbody tr') },
+    players: { hint, head: head('#loot-body .loot-players thead tr'), rows: rows('#loot-body .loot-players tbody tr') },
+    // Words a missing value turns into when it's drawn, read text node by text node and title by title.
+    junk: ((root) => {
+      const found = [];
+      const words = (s) => found.push(...(s.match(/\b(?:null|undefined|NaN)\b/g) ?? []));
+      for (const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); walk.nextNode();) words(walk.currentNode.data);
+      for (const node of root.querySelectorAll('[title]')) words(node.title);
+      return found;
+    })(body)
+  };
+}
+
+const lootShown = (page) => page.waitForFunction(() => {
+  const intro = document.getElementById('loot-intro');
+  return intro && intro.textContent !== 'Reading the loot…' || document.querySelector('#loot .notice.error');
+}, null, { timeout: 60000 });
+
+// The Loot view with the need limit set to n (what the reader types in its box).
+async function setLimit(page, n) {
+  await page.locator('#loot-limit').fill(String(n));
+  await page.locator('#loot-limit').dispatchEvent('change');
+  await page.waitForFunction((n) => {
+    const head = [...document.querySelectorAll('#loot-body h3')].find((h) => h.textContent === 'Per player');
+    const hint = head?.nextElementSibling?.matches('p.hint') ? head.nextElementSibling.textContent : '';
+    return n > 0 ? hint.includes(`than ${n} need roll`) : !hint;
+  }, n, { timeout: 60000 });
+}
+
+// The Loot view as one picture, taken from the top of the page so the pinned tabs don't cover it.
+async function shootLoot(page, file) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const box = await page.locator('#loot').boundingBox();
+  await page.screenshot({ path: file, fullPage: true, clip: box });
+}
+
+// The Loot view at both widths, with its lists opened.
+async function lootShots(page, folder, name) {
+  await page.evaluate(() => {
+    for (const d of document.querySelectorAll('#loot-not-looted details, #loot-runes details.loot-kind-list')) d.open = true;
+  });
+  for (const width of [1280, 1920]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await shootLoot(page, path.join(folder, `${name}-${width}.png`));
+  }
+}
+
+// ---------- The merge page ----------
+
+let sampled = false;
+
+async function sample(browser, url, folder) {
+  const problems = [];
+  const r = {};
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  try {
+    const page = await context.newPage();
+    watch(page, problems, 'merge page');
+    const log = path.join(folder, 'loot-sample', `eqlog_${ME}_test.txt`);
+    writeLog(log, A);
+    const idle = () => page.waitForFunction(() => !document.body.classList.contains('busy'), null, { timeout: 600000 });
+    await page.goto(url);
+    await page.waitForSelector('#engine', { state: 'hidden', timeout: 120000 });
+    await page.setInputFiles('#pick-files', [log]);
+    await idle();
+    await page.selectOption('#reference', ME);
+    await idle();
+    // The raid the page suggests: from the raid join to the log's last line, which holds all of raid A's loot.
+    r.window = `${await page.inputValue('#start')} – ${await page.inputValue('#end')}`;
+    await page.click('#build');
+    await page.waitForSelector('#report', { state: 'visible', timeout: 600000 });
+    await idle();
+    await showView(page, 'loot');
+    await lootShown(page);
+    r.view = await page.evaluate(readLoot);
+    problems.push(...compare(r.view, VIEW_A, 'raid A'));
+    await setLimit(page, 1);
+    const limited = await page.evaluate(readLoot);
+    r.limited = limited.players;
+    problems.push(...compare({ players: r.limited, junk: limited.junk }, { players: LIMITED_A.players }, 'raid A with a need limit of 1'));
+    await lootShots(page, folder, 'loot-sample');
+  } catch (e) {
+    problems.push(e.message.split('\n')[0]);
+  } finally {
+    await context.close();
+  }
+  return { r, problems };
+}
+
+// The case's own Loot view against Tools/local-data/loot.json's "forge" entry for it, if any:
+// { "neverLooted": ["hh:mm:ss|Player|Item|How", ...], "looted": [...] }. Each row of the never-looted list is read as its
+// first four cells; those named in neverLooted must be there, those in looted must not.
+async function ownCase(page, caseName) {
+  if (!fs.existsSync(PRIVATE)) return null;
+  const want = JSON.parse(fs.readFileSync(PRIVATE, 'utf8').replace(/^\uFEFF/, '')).forge?.[caseName];
+  if (!want) return null;
+  const problems = [];
+  await showView(page, 'loot');
+  await lootShown(page);
+  const rows = await page.locator('#loot-not-looted tbody tr').evaluateAll((trs) => trs.map((tr) =>
+    [...tr.cells].slice(0, 4).map((td) => td.textContent.replace(/\s+/g, ' ').trim()).join('|')));
+  for (const row of want.neverLooted ?? []) if (!rows.includes(row)) problems.push(`the never-looted list leaves out ${row}`);
+  for (const row of want.looted ?? []) if (rows.includes(row)) problems.push(`the never-looted list has ${row}, which was looted`);
+  return { r: { neverLooted: rows.length }, problems };
+}
+
+async function checkForge(page, folder, caseName) {
+  const problems = [];
+  const r = {};
+  if (!sampled) {
+    sampled = true;
+    const done = await sample(page.context().browser(), new URL('index.html', page.url()).href, folder);
+    r.sample = done.r;
+    problems.push(...done.problems);
+  }
+  // Every case's own Loot view, whatever it holds, must not draw a missing value as text.
+  await showView(page, 'loot');
+  await lootShown(page);
+  problems.push(...compare({ junk: (await page.evaluate(readLoot)).junk }, {}, 'its Loot view'));
+  const own = await ownCase(page, caseName);
+  if (own) {
+    r.own = own.r;
+    problems.push(...own.problems);
+  }
+  return { r, problems };
+}
+
+// ---------- The raid pages ----------
+
+// Runs in the page: loot.html as rows of text.
+function readAcross() {
+  const text = (node) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const status = document.getElementById('lr-status');
+  return {
+    status: `${status.dataset.state}|${text(status)}`,
+    boxes: ['lr-from', 'lr-to', 'lr-item', 'lr-person'].map((id) => document.getElementById(id).value).join('|'),
+    cards: Object.fromEntries([...document.querySelectorAll('#lr-cards .metric')].map((m) =>
+      [text(m.querySelector('.label')), text(m.querySelector('.value'))])),
+    old: text(document.getElementById('lr-old')),
+    hint: text(document.querySelector('#lr-people p.hint')),
+    people: [...document.querySelectorAll('#lr-people-table tbody tr')].map((tr) =>
+      ['person', 'raids', 'needs', 'runes', 'keys', 'never'].map((k) => tr.dataset[k]).join('|')),
+    items: [...document.querySelectorAll('#lr-items .lr-item')].map((x) => `${x.dataset.item}|${x.dataset.has}|${x.dataset.missing}`),
+    noItems: text(document.querySelector('#lr-items .notice')),
+    never: [...document.querySelectorAll('#lr-never-table tbody tr')].map((tr) => [...tr.cells].map(text).join('|')),
+    noNever: text(document.querySelector('#lr-never .notice')),
+    raids: [...document.querySelectorAll('#lr-raids-table tbody tr')].map((tr) =>
+      `${text(tr.cells[0])}|${tr.dataset.state}|${text(tr.cells[2])}|${text(tr.cells[3])}`),
+    ids: Object.fromEntries([...document.querySelectorAll('#lr-raids-table tbody tr')].map((tr) => [tr.dataset.raid, tr.dataset.state])),
+    // Words a missing value turns into when it's drawn, read text node by text node and title by title.
+    junk: [status, document.getElementById('lr-results')].flatMap((root) => {
+      const found = [];
+      const words = (s) => found.push(...(s.match(/\b(?:null|undefined|NaN)\b/g) ?? []));
+      for (const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); walk.nextNode();) words(walk.currentNode.data);
+      for (const node of root.querySelectorAll('[title]')) words(node.title);
+      return found;
+    })
+  };
+}
+
+// loot.html once it has shown what the address says.
+async function across(page, hash) {
+  if (hash !== null) await page.evaluate((h) => { location.hash = h; }, hash);
+  await page.waitForFunction(() => document.getElementById('lr-results').dataset.hash === location.hash &&
+    ['ready', 'partial', 'error'].includes(document.getElementById('lr-status').dataset.state), null, { timeout: 120000 });
+  const seen = await page.evaluate(readAcross);
+  seen.hash = await page.evaluate(() => location.hash);
+  return seen;
+}
+
+async function checkRaids({ browser, base, api, code, folder }) {
+  const problems = [];
+  const r = {};
+  fs.mkdirSync(folder, { recursive: true });
+  const call = async (method, route, body, headers = {}) => {
+    const response = await fetch(`${api}/${route}`, { method,
+      headers: { 'X-Forwarded-For': ADDRESS, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      body: body ? JSON.stringify(body) : undefined });
+    const text = await response.text();
+    if (!response.ok) throw new Error(`${method} ${route}: ${response.status} ${text}`);
+    return text ? JSON.parse(text) : null;
+  };
+  const made = [];
+  try {
+    // Start both raid pages and send each its log, zipped as the page would.
+    for (const raid of [A, B]) {
+      const log = path.join(folder, raid.name, `eqlog_${ME}_test.txt`);
+      writeLog(log, raid);
+      const zip = path.join(folder, raid.name, `eqlog_${ME}_test.zip`);
+      fs.rmSync(zip, { force: true });
+      execFileSync('pwsh', ['-NoProfile', '-Command', `Compress-Archive -LiteralPath '${log}' -DestinationPath '${zip}'`]);
+      const created = await call('POST', 'raids', { title: raid.title, listed: true, reference: ME, start: raid.start, end: raid.end },
+        { 'X-Create-Code': code });
+      made.push({ raid, id: created.id, token: created.editToken });
+      const bytes = fs.readFileSync(zip);
+      const [y, m, d] = raid.day.split('-').map(Number);
+      const ticket = await call('POST', `raids/${created.id}/uploads`, { name: ME, fileName: path.basename(zip), size: bytes.length,
+        utcOffset: -new Date(y, m - 1, d, 20).getTimezoneOffset() });
+      const put = await fetch(ticket.url, { method: 'PUT', headers: { 'x-ms-blob-type': 'BlockBlob' }, body: bytes });
+      if (!put.ok) throw new Error(`sending raid ${raid.name.toUpperCase()}'s zip: ${put.status}`);
+      await call('POST', `raids/${created.id}/uploads/${ticket.id}/confirm`, {});
+    }
+    // Both merged, and what they stored.
+    const until = Date.now() + 900000;
+    for (const m of made) {
+      for (;;) {
+        const view = await call('GET', `raids/${m.id}`);
+        const done = view.uploads.every((u) => u.state === 'ready' || u.state === 'rejected');
+        if (view.status === 'ready' && done && view.results?.base) {
+          m.base = view.results.base;
+          for (const u of view.uploads.filter((x) => x.state === 'rejected')) problems.push(`raid ${m.raid.name.toUpperCase()}'s log was rejected: ${u.message}`);
+          break;
+        }
+        if (view.status === 'failed' || Date.now() > until) throw new Error(`raid ${m.raid.name.toUpperCase()} didn't merge: ${view.status} ${view.message ?? ''}`);
+        await wait(2000);
+      }
+      const loot = await (await fetch(`${m.base}loot.json`)).json();
+      const manifest = await (await fetch(`${m.base}manifest.json`)).json();
+      const stored = {
+        kinds: loot.kinds,
+        notLooted: (loot.notLooted ?? []).map((n) => [n.time, n.player, n.item, n.count, n.method, n.source].join('|')),
+        roster: manifest.roster
+      };
+      r[`stored${m.raid.name.toUpperCase()}`] = stored;
+      problems.push(...compare(stored, { kinds: { spellRunes: RUNES, keys: KEYS, keySuffix: ' Key' }, ...STORED[m.raid.name] },
+        `raid ${m.raid.name.toUpperCase()}'s stored files`));
+    }
+    const [a, b] = made;
+
+    // raid.html: raid A's Loot tab, then with the need limit, then as a raid merged before.
+    {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+      const page = await context.newPage();
+      watch(page, problems, 'raid.html');
+      await page.goto(`${base}raid.html#${a.id}`);
+      await page.waitForSelector('#report', { state: 'visible', timeout: 120000 });
+      await showView(page, 'loot');
+      await lootShown(page);
+      r.raidPage = await page.evaluate(readLoot);
+      problems.push(...compare(r.raidPage, VIEW_A, 'raid.html, raid A'));
+      await setLimit(page, 1);
+      const limited = await page.evaluate(readLoot);
+      r.raidPageLimited = limited.players;
+      problems.push(...compare({ players: r.raidPageLimited, junk: limited.junk }, { players: LIMITED_A.players },
+        'raid.html, raid A with a need limit of 1'));
+      await lootShots(page, folder, 'loot-raid');
+
+      const old = await context.newPage();
+      watch(old, problems, 'raid.html, raid A merged before');
+      await old.route((url) => url.href === `${a.base}loot.json`, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        delete json.kinds;
+        delete json.notLooted;
+        for (const group of json.groups) for (const award of group.items) delete award.neverLooted;
+        await route.fulfill({ response, json });
+      });
+      await old.goto(`${base}raid.html#${a.id}`);
+      await old.waitForSelector('#report', { state: 'visible', timeout: 120000 });
+      await showView(old, 'loot');
+      await lootShown(old);
+      r.raidPageOld = await old.evaluate(readLoot);
+      problems.push(...compare(r.raidPageOld, OLD_A, 'raid.html, raid A merged before'));
+      await shootLoot(old, path.join(folder, 'loot-raid-old.png'));
+      await context.close();
+    }
+
+    // loot.html, in a browser that hasn't set a need limit or ignored items.
+    {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+      const page = await context.newPage();
+      watch(page, problems, 'loot.html');
+      await page.goto(`${base}loot.html`);
+      r.across = {};
+      for (const [name, hash, want] of ACROSS_VIEWS) {
+        const seen = await across(page, name === 'first' ? null : hash);
+        r.across[name] = seen;
+        if (name !== 'first' && seen.hash !== hash) problems.push(`loot.html (${name}): the address is ${seen.hash}, not ${hash}`);
+        problems.push(...compare(seen, want, `loot.html (${name})`));
+        if (name === 'range') {
+          for (const width of [1280, 1920]) {
+            await page.setViewportSize({ width, height: 1000 });
+            await page.screenshot({ path: path.join(folder, `loot-across-${width}.png`), fullPage: true });
+          }
+          await page.setViewportSize({ width: 1280, height: 1000 });
+        }
+      }
+      // Typing an item: the address follows (replaced, not added to the history), and so does what is shown.
+      await across(page, RANGE);
+      const typed = `${RANGE}&item=Key`;
+      await page.fill('#lr-item', 'Key');
+      await page.waitForFunction((h) => location.hash === h, typed, { timeout: 30000 })
+        .catch(() => problems.push('loot.html: typing Key in the item box didn\'t change the address'));
+      r.across.typed = await across(page, null);
+      problems.push(...compare(r.across.typed, TYPED, 'loot.html (typed Key)'));
+      // Any date: every listed raid is read, the other checks' too; none may fail.
+      r.across.all = await across(page, '#from=');
+      for (const m of made) {
+        if (r.across.all.ids[m.id] !== 'ok') problems.push(`loot.html (any date): raid ${m.raid.name.toUpperCase()} is ${r.across.all.ids[m.id] ?? 'not read'}`);
+      }
+      const failed = Object.entries(r.across.all.ids).filter(([, state]) => state === 'failed');
+      if (failed.length) problems.push(`loot.html (any date): ${failed.length} raids couldn't be read`);
+      if (!r.across.all.status.startsWith('ready|')) problems.push(`loot.html (any date) says ${r.across.all.status}`);
+      problems.push(...compare(r.across.all, {}, 'loot.html (any date)'));
+      await context.close();
+    }
+
+    // loot.html with raid A merged before spell runes, keys and never-looted items were kept, then raid B before loot was.
+    for (const [name, want, noLoot] of [['old', ACROSS_OLD, false], ['noloot', ACROSS_NOLOOT, true]]) {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+      const page = await context.newPage();
+      watch(page, problems, `loot.html (${name})`, noLoot ? /status of 404/ : null);
+      await page.route((url) => url.href === `${a.base}loot.json`, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        delete json.kinds;
+        delete json.notLooted;
+        for (const group of json.groups) for (const award of group.items) delete award.neverLooted;
+        await route.fulfill({ response, json });
+      });
+      if (noLoot) {
+        await page.route((url) => url.href === `${b.base}loot.json`, (route) =>
+          route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' }));
+      }
+      await page.goto(`${base}loot.html${RANGE}`);
+      const seen = await across(page, null);
+      r.across[name] = seen;
+      problems.push(...compare(seen, want, `loot.html (${name})`));
+      await page.screenshot({ path: path.join(folder, `loot-across-${name}.png`), fullPage: true });
+      await context.close();
+    }
+  } catch (e) {
+    problems.push(e.message.split('\n')[0]);
+  } finally {
+    for (const m of made) {
+      await call('DELETE', `raids/${m.id}`, null, { 'X-Edit-Token': m.token })
+        .catch((e) => problems.push(`deleting raid ${m.raid.name.toUpperCase()}: ${e.message}`));
+    }
+  }
+  return { r, problems };
+}
+
+module.exports = { checkForge, checkRaids };

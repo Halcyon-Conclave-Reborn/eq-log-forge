@@ -24,6 +24,9 @@
 // The Abilities and Buffs & Debuffs tabs must add up to each fight's actions, whose spells begun must be the downloaded
 // master log's cast lines, and draw a constructed fight with effects as worked out by hand (actions.cjs; abilities*.png,
 // buffs*.png).
+// A made-up raid's Loot view must list its spell runes on their own, out of the need count, with its keys and the items
+// never looted, as worked out by hand; no case's Loot view may show a stray null, undefined or NaN; a case named in the
+// private Tools/local-data/loot.json must flag the items never looted that it lists (loot.cjs; loot-sample-*.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -38,6 +41,7 @@ const { checkDeaths } = require('./deaths.cjs');
 const { checkOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
 const actions = require('./actions.cjs');
+const loot = require('./loot.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -375,6 +379,10 @@ function native(c, start, end, folder) {
     r.actions = { bytes: actionData.bytes, largest: actionData.largest, views: actionViews.r };
     problems.push(...[...actionData.problems, ...actionViews.problems].map((p) => `${c.name}: actions: ${p}`));
     if (!Object.keys(results).length) problems.push(...(await actions.checkSample(context, page.url(), folder)).map((p) => `actions: ${p}`));
+    // Spell runes, keys and items never looted (loot.cjs): a made-up raid once, and the case's own if loot.json names it.
+    const lootCheck = await loot.checkForge(page, folder, c.name);
+    r.lootKinds = lootCheck.r;
+    problems.push(...lootCheck.problems.map((p) => `${c.name}: loot: ${p}`));
 
     await showView(page, 'logs');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
