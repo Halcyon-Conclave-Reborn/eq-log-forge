@@ -201,11 +201,94 @@ public sealed class SessionFinderTests
         // The same log in two files, cut at the relog.
         var rows = Relogged(60);
         var cut = Array.FindIndex(rows, r => r.Item2 == Welcome);
+        var whole = SessionFinder.Find(WriteFrom(Evening, "eqlog_Aria_teek.txt", rows)).ToArray();
         var first = WriteFrom(Evening, "eqlog_Aria_teek_part1.txt", rows[..cut]);
         var second = WriteFrom(Evening, "eqlog_Aria_teek_part2.txt", rows[cut..]);
-        CollectionAssert.AreEqual(SessionFinder.Find(WriteFrom(Evening, "eqlog_Aria_teek.txt", rows)).ToArray(),
-            SessionFinder.Find([first, second]).ToArray());
+        CollectionAssert.AreEqual(whole, SessionFinder.Find([first, second]).ToArray());
         Assert.AreEqual(1, SessionFinder.Find([second, first]).Count);
+        // Cut just after logging in, as a tool that moves the log away when the game starts does: the login is in the
+        // first file, the rejoin in the second.
+        CollectionAssert.AreEqual(whole, SessionFinder.Find([WriteFrom(Evening, "eqlog_Aria_teek_part3.txt", rows[..(cut + 1)]),
+            WriteFrom(Evening, "eqlog_Aria_teek_part4.txt", rows[(cut + 1)..])]).ToArray());
+    }
+
+    // Logging back in at `at` as the game writes it, with the zone entered `zoned` seconds later.
+    private static (int, string)[] LogIn(int at, string zone, int zoned = 0) =>
+    [
+        (at - 5, "You are not currently assigned to an adventure."), (at - 2, "Outputfile Complete: UIErrors.txt"),
+        (at - 2, "Autojoining channels..."), (at - 1, "Channels: 1=raiders(12)"), (at, Welcome),
+        (at + zoned, $"You have entered {zone}.")
+    ];
+
+    // Invited into the raid by `inviter` at `invited` and joining at `joined`, as the game writes it.
+    private static (int, string)[] Reinvited(int invited, int joined, string inviter) =>
+    [
+        (invited, $"{inviter} invites you to join a raid.  Would you like to join?  If you have a mercenary, it will automatically be suspended."),
+        (joined - 1, $"You notify {inviter} that you agree to join the raid."), (joined, $"{inviter} is now the leader of your raid."),
+        (joined, Join), (joined + 7, "The raid leader has locked the raid.  You may not invite new members until the raid is unlocked again.")
+    ];
+
+    [TestMethod]
+    public void ZoningInAfterLoggingBackInKeepsTheRelog()
+    {
+        // Back three minutes after the last fight, and invited back ten and a half minutes later, after a fight.
+        var from = Evening.Date.AddHours(19);
+        var log = WriteFrom(from, "eqlog_Aria_teek.txt", [(0, Invite), (5, Join), (10, Hit),
+            (1800, "Carl tells the raid, 'Pulling.'"), (3600, Hit), .. LogIn(3780, "Plane of Knowledge", 2),
+            .. Reinvited(4410, 4420, "Bob"), (4450, Hit), (7200, Hit)]);
+        var raid = SessionFinder.Find(log).Single();
+        Assert.AreEqual((from.AddSeconds(5), from.AddSeconds(7200), 1), (raid.Start, raid.End, raid.Rejoins));
+    }
+
+    [TestMethod]
+    public void AnInviteAfterLoggingBackInCountsOnlyForTheRaidAfterIt()
+    {
+        // A raid with Bob and Carl until 20:00, then back at 20:06 and invited by Dee, whom that raid never named.
+        var from = Evening.Date.AddHours(19);
+        var log = WriteFrom(from, "eqlog_Aria_teek.txt", [(0, Invite), (5, Join), (60, "Carl joined the raid."),
+            (3600, Hit), .. LogIn(3960, "Plane of Knowledge"), .. Reinvited(4080, 4260, "Dee"), (4300, Hit), (7200, Hit)]);
+        Assert.AreEqual(2, SessionFinder.Find(log).Count);
+    }
+
+    // Dropping out at 19:21:46 and back a minute later, as the game writes it, with a raid member's ward healing Aria
+    // while she is out of the raid. own: her log says she left the raid.
+    private static (int, string)[] Reconnected(bool own) =>
+    [
+        (0, Invite), (2, Join), (10, Hit), (1800, "Carl tells the raid, 'Pulling.'"), (1846, Hit),
+        .. (own ? [(1847, "Aria has left the raid.")] : Array.Empty<(int, string)>()), .. LogIn(1880, "At World's End", 1),
+        .. Enumerable.Range(0, 4).Select(i => (1894 + 7 * i, "Bob`s ward healed you for 0 (260) hit points by Exquisite Restoration VIII.")),
+        .. Reinvited(1918, 1924, "Bob"), (1954, Hit), (5000, Hit), (9000, Hit)
+    ];
+
+    [TestMethod]
+    public void ReconnectingWhileHealedOutOfTheRaidIsOneSession()
+    {
+        foreach (var own in new[] { false, true })
+        {
+            var rows = Reconnected(own);
+            var whole = SessionFinder.Find(WriteFrom(Evening, $"eqlog_Aria_teek_{own}.txt", rows));
+            var raid = whole.Single();
+            Assert.AreEqual((Evening.AddSeconds(2), Evening.AddSeconds(9000), 1, false),
+                (raid.Start, raid.End, raid.Rejoins, raid.Left), $"own leave line: {own}");
+            // The same log in two files, cut just after logging in.
+            var cut = Array.FindIndex(rows, r => r.Item2 == Welcome) + 1;
+            var parts = SessionFinder.Find([WriteFrom(Evening, $"eqlog_Aria_teek_{own}_a.txt", rows[..cut]),
+                WriteFrom(Evening, $"eqlog_Aria_teek_{own}_b.txt", rows[cut..])]);
+            CollectionAssert.AreEqual(whole.ToArray(), parts.ToArray(), $"own leave line: {own}");
+        }
+    }
+
+    [TestMethod]
+    public void AClockSetBackAFewSecondsKeepsTheSession()
+    {
+        var log = WriteFrom(Evening, "eqlog_Aria_teek.txt", (0, Invite), (2, Join), (10, Hit), (1846, Hit), (1837, Hit),
+            (1840, Hit), (3600, Hit));
+        var raid = SessionFinder.Find(log).Single();
+        Assert.AreEqual((Evening.AddSeconds(2), Evening.AddSeconds(3600)), (raid.Start, raid.End));
+        // An hour back is another stretch of the log, not a correction.
+        log = WriteFrom(Evening, "eqlog_Aria_teek_hour.txt", (0, Invite), (2, Join), (10, Hit), (4000, Hit), (400, Hit),
+            (500, Hit));
+        Assert.AreEqual(2, SessionFinder.Find(log).Count);
     }
 
     [TestMethod]
@@ -215,10 +298,10 @@ public sealed class SessionFinderTests
         Assert.AreEqual(2, SessionFinder.Find(WriteFrom(Evening, "eqlog_Aria_teek_other.txt", Relogged(20, "Dee"))).Count);
         // Back more than two hours later.
         Assert.AreEqual(2, SessionFinder.Find(WriteFrom(Evening, "eqlog_Aria_teek_late.txt", Relogged(125))).Count);
-        // Logged in a quarter of an hour before joining: not a relog straight back into the raid.
+        // Logged in twenty minutes before joining: not a relog straight back into the raid.
         var rows = Relogged(60);
         var login = Array.FindIndex(rows, r => r.Item2 == Welcome);
-        rows[login] = (rows[login].Item1 - 900, Welcome);
+        rows[login] = (rows[login].Item1 - 1200, Welcome);
         Assert.AreEqual(2, SessionFinder.Find(WriteFrom(Evening, "eqlog_Aria_teek_idle.txt", rows)).Count);
         // The next day: a raid left at 23:30, and one joined at 00:10.
         var sessions = SessionFinder.Find(WriteFrom(Evening.Date.AddHours(23), "eqlog_Aria_teek_night.txt", Relogged(40)));

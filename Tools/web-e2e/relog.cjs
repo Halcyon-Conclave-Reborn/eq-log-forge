@@ -10,7 +10,7 @@
 // half an hour before they joined the raid, on a clock 3 hours ahead (a computer 3 time zones east), with 20 minutes
 // cut out 10 minutes into their fighting. EverQuest writes no leave line when a player logs out, so the cut ends with
 // them logging back in and accepting the same raid leader's invitation again: half a minute after logging in ("relog"),
-// or 14 minutes after, which reads as two separate raid sessions ("late"). Then:
+// or 18 minutes after, which reads as two separate raid sessions ("late"). Then:
 // 1. Add my log on a new raid page with the reference's log and the late one, chosen as files: the raider is listed among
 //    other raiders' logs, 3 hours ahead and in 2 parts, and the clip sent for them holds both. The raid's time zone is
 //    this computer's.
@@ -163,7 +163,7 @@ function sentStamps(zip, character, file) {
     ...(zoned ? [{ at: login + 2000, text: zoned.text }] : []),
     { at: cut.end - 10000, text: invite.text }, { at: cut.end - 7000, text: JOIN }].sort((a, b) => a.at - b.at);
   const relogLines = relogged(cut.end - 40000);
-  const lateLines = relogged(cut.start + 6 * MINUTE);
+  const lateLines = relogged(cut.start + 2 * MINUTE);
   // This computer's UTC offset at the raid, and the raider's 3 hours east (a fixed zone, Etc/GMT's signs reversed).
   const here = -new Date(year, MONTHS.indexOf(month), date, hour, minute).getTimezoneOffset();
   const east = here + HOURS * 60;
@@ -384,7 +384,7 @@ function sentStamps(zip, character, file) {
     await page.close();
   }
 
-  // 3. Add my log, back 14 minutes after logging in: two sessions, picked as one.
+  // 3. Add my log, back 18 minutes after logging in: two sessions, picked as one.
   {
     const r = {};
     const problem = (text) => problems.push(`3 (in 2 parts): ${text}`);

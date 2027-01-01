@@ -22,9 +22,13 @@ public static partial class SessionFinder
     // soon after logging in.
     private sealed record Trace(LogSession Session, HashSet<string> Names, bool Relog);
     private static readonly TimeSpan RejoinGap = TimeSpan.FromMinutes(10);
+    // How long after logging back in a raid join still reads as being invited back: the raid may finish a fight first.
+    private static readonly TimeSpan Reinvite = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan IdleGap = TimeSpan.FromMinutes(45);
     internal static readonly TimeSpan LongBreak = TimeSpan.FromHours(2);
     private static readonly TimeSpan LootTail = TimeSpan.FromMinutes(5);
+    // A clock set back by at most this much (the computer correcting its time) doesn't end a session.
+    private static readonly TimeSpan ClockStep = TimeSpan.FromMinutes(5);
     private const string Welcome = "Welcome to EverQuest!";
 
     [GeneratedRegex(@"^(?<who>[A-Za-z]+) (?<verb>joined|has joined|has left|was removed from|has been removed from) the raid[.!]$",
@@ -44,7 +48,8 @@ public static partial class SessionFinder
         Relogs(Scan(source, token)).Select(t => t.Session).OrderByDescending(s => s.Start).ToArray();
 
     // Keep only the current interval and completed suggestions, never the whole multi-day event stream.
-    private static List<Trace> Scan(LogSource source, CancellationToken token)
+    // logins: collects when the log shows logging in, for a relog whose login and rejoin are in different files.
+    private static List<Trace> Scan(LogSource source, CancellationToken token, List<DateTime>? logins = null)
     {
         List<Trace> sessions = [];
         DateTime? start = null, invite = null, acceptedInvite = null, context = null, login = null;
@@ -72,9 +77,10 @@ public static partial class SessionFinder
             names = NoNames();
         }
 
+        // Once the player has logged back in, names wait for what comes next instead of joining the session before.
         void Saw(DateTime time, string who)
         {
-            if (start.HasValue && time >= last && time - last <= RejoinGap) names.Add(who);
+            if (start.HasValue && time >= last && time - last <= RejoinGap && !(login > last)) names.Add(who);
             seen.RemoveAll(s => time - s.Time > RejoinGap);
             seen.Add((time, who));
         }
@@ -92,7 +98,11 @@ public static partial class SessionFinder
             var text = action.TrimEnd();
             if (text is Welcome)
             {
+                // Names seen so far belong to the session open before logging in, never to one that starts after it.
+                if (start.HasValue && time >= last && time - last <= (joined ? LongBreak : IdleGap)) Claim(time, fresh: false);
+                seen.Clear();
                 login = time;
+                logins?.Add(time);
                 return;
             }
             var signal = Membership(text, source.Character, out var who);
@@ -100,7 +110,7 @@ public static partial class SessionFinder
             if (signal == Signal.None)
             {
                 // Chests are rolled and looted after the last fight; the raid lasts until they are done.
-                if (start.HasValue && time >= last && time - last <= LootTail && EqParser.MaybeLoot(action) &&
+                if (start.HasValue && time >= last && time - last <= LootTail && !(login > last) && EqParser.MaybeLoot(action) &&
                     EqParser.Parse(time, line, source.Character, action.ToString()) is
                         { Loot.Action: not (LootAction.Defeated or LootAction.Random or LootAction.MasterLooter or LootAction.MasterLooterEnd) })
                 {
@@ -111,12 +121,13 @@ public static partial class SessionFinder
                     EqParser.Parse(time, line, source.Character, action.ToString()) is not { IsCombat: true }) return;
                 signal = Signal.Combat;
             }
-            if (start.HasValue && (time < last || time - start.Value >= TimeSpan.FromDays(1) ||
+            if (start.HasValue && (last - time > ClockStep || time - start.Value >= TimeSpan.FromDays(1) ||
                 time - last > (joined ? LongBreak : IdleGap))) Finish();
 
             if (signal == Signal.Context)
             {
-                if (start.HasValue && time - last <= TimeSpan.FromMinutes(5)) last = time;
+                // Zoning in after logging back in doesn't extend the session before, so a join after it is still a relog.
+                if (start.HasValue && time - last <= TimeSpan.FromMinutes(5) && !(login > last)) last = time;
                 else context = time;
                 return;
             }
@@ -153,7 +164,7 @@ public static partial class SessionFinder
                     var invitation = invite;
                     // Logging out or disconnecting writes no leave line, so a raid may still be open here.
                     var relogged = login is DateTime loggedIn && loggedIn > last && loggedIn <= time &&
-                        time - loggedIn <= RejoinGap;
+                        time - loggedIn <= Reinvite;
                     Finish();
                     start = time;
                     joined = true;
@@ -232,19 +243,41 @@ public static partial class SessionFinder
 
     // Several files from one character (copies, or a raid split in two) describe one clock. Overlapping sessions are
     // the same stretch of play. A short gap is bridged only between different files, where it is a cut between parts
-    // (no join or leave on either side) or a leave and rejoin; a file's own join or leave boundaries are kept. Relogs
-    // are joined last, as for one file.
+    // (no join or leave on either side) or a leave and rejoin; a file's own join or leave boundaries are kept. As in one
+    // file, a rejoin soon after a leave takes in the combat seen while out of the raid, and a login in one file makes a
+    // join in the next a relog. Relogs are joined last, as for one file.
     public static IReadOnlyList<LogSession> Find(IReadOnlyCollection<LogSource> parts, CancellationToken token = default)
     {
         if (parts.Count == 1) return Find(parts.First(), token);
-        var found = parts.SelectMany((part, index) => Scan(part, token).Select(trace => (Trace: trace, Part: index)))
-            .OrderBy(s => s.Trace.Session.Start).ThenByDescending(s => s.Trace.Session.End);
+        List<DateTime> logins = [];
+        var found = parts.SelectMany((part, index) => Scan(part, token, logins).Select(trace => (Trace: trace, Part: index)))
+            .OrderBy(s => s.Trace.Session.Start).ThenByDescending(s => s.Trace.Session.End).ToArray();
         List<Trace> merged = [];
         HashSet<int> ending = [];
         foreach (var (trace, part) in found)
         {
             var session = trace.Session;
             var prior = merged.Count > 0 ? merged[^1].Session : null;
+            // Combat seen after a leave (heals landing while out of the raid) starts a session of its own, in the file
+            // that has it, so a rejoin soon after the leave re-opens the left session across those pieces.
+            var outside = merged.Count;
+            while (outside > 0 && merged[outside - 1].Session is { Joined: false, Left: false }) outside--;
+            if (session.Joined && outside > 0 && outside < merged.Count && merged[outside - 1] is { Session.Left: true } gone &&
+                session.Start >= gone.Session.End && session.Start - gone.Session.End <= RejoinGap &&
+                session.Start - gone.Session.Start < TimeSpan.FromDays(1))
+            {
+                var stretch = merged[(outside - 1)..];
+                var end = stretch.Max(t => t.Session.End);
+                merged.RemoveRange(outside - 1, stretch.Count);
+                merged.Add(new Trace(new LogSession(gone.Session.Start, session.End > end ? session.End : end,
+                    gone.Session.Joined, session.End >= end && session.Left, gone.Session.Rejoins + session.Rejoins + 1,
+                    session.RaidSignals || stretch.Any(t => t.Session.RaidSignals))
+                { InvitedAt = gone.Session.InvitedAt ?? session.InvitedAt },
+                    stretch.Aggregate(trace.Names, (all, t) => Union(all, t.Names)), gone.Relog));
+                if (session.End > end) ending = [part];
+                else if (session.End == end) ending.Add(part);
+                continue;
+            }
             // When the group so far ends with a session from this same file, that file's own split stands. The
             // exception is a join soon after a joined stretch: one file would count it as a rejoin, but a second part
             // that never saw the first join starts a new session there.
@@ -255,7 +288,10 @@ public static partial class SessionFinder
                 (prior!.Joined && !prior.Left && session.Joined));
             if (!overlaps && !bridges)
             {
-                merged.Add(trace);
+                // The game was restarted in a file before this one: a join soon after it is a relog there too.
+                var relogged = !trace.Relog && session.Joined && prior != null &&
+                    logins.Any(at => at > prior.End && at <= session.Start && session.Start - at <= Reinvite);
+                merged.Add(relogged ? trace with { Relog = true } : trace);
                 ending = [part];
                 continue;
             }
