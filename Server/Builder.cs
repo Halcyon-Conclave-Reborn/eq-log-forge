@@ -10,8 +10,9 @@ public sealed record BuildSettings(string? Reference, DateTime? Start, DateTime?
 
 // The results of one rebuild, as files for the page. The view files hold exactly the JSON WebForge's Bridge returns for
 // the same merge, so raid.html draws them with the merge page's own timeline.js, fights.js, loot.js and encounters.js.
-// Title is the raid page name the bosses fought suggest and Fought what it lists (RaidEncounterView); the creator's own
-// title is never changed. Roster is who was on the raid (RaidRoster), so a raider starting a page for it is pointed here.
+// Title is the raid page name the raids fought suggest (else the zones) and Fought the raids it lists (RaidEncounterView);
+// the creator's own title is never changed. Roster is who was on the raid (RaidRoster), so a raider starting a page for it
+// is pointed here.
 public sealed record Manifest(string Reference, string Start, string End, bool ChosenWindow, int Aligned, bool Exportable,
     string? FileName, int[] Timelines, int Fights, string Title, string Fought, string[] Roster)
 {
@@ -92,8 +93,8 @@ public static class Builder
 
         var result = RaidViews.Describe(view);
         Write(Describe, JsonSerializer.Serialize(result, ViewJson.Default.RaidResult));
-        var found = RaidEncounters.Find(view);
-        var encounters = RaidViews.Encounters(raid.Start, found);
+        var (found, zones) = RaidEncounters.Fought(view);
+        var encounters = RaidViews.Encounters(raid.Start, found, zones);
         Write(Encounters, JsonSerializer.Serialize(encounters, ViewJson.Default.RaidEncounterView));
         if (result.Exportable)
         {

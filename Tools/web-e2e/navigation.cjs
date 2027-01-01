@@ -1,12 +1,19 @@
 // The fight bar of a raid report (segments.js), on a merge (forge.cjs) and on a shared raid page (raidpages.cjs):
 // - the strip under the bar has every fight once, in order; every kill and wipe is a boss button marked so, a kill named
-//   after the bosses that died;
+//   after the bosses that died, and the only other boss buttons are a raid's pulls and the pulls of a boss killed that
+//   night: a named mob outside the game's raids is trash, with no encounter of its own in the picker or the Encounters card;
 // - with everything picked the bar says exactly "Whole raid" over "N fights · K boss kills · W wipes · T of fighting ·
 //   hh:mm–hh:mm" (boss kills and wipes when there are any);
 // - a click on the first kill picks just it (the address's pick is its number), announces it, presses it in the strip,
 //   and the bar says exactly "<bosses> — kill · T · P players" over "Fight n of N · <raid> · hh:mm–hh:mm · D died";
 // - Next and Previous, and → and ←, step through the fights worth stepping to (the boss fights and the fights a named mob
 //   was hurt in): from the whole raid to the first or the last, and off at the ends; the arrows leave the tabs alone;
+// - the arrows step from the bar (after a click on its line) and nowhere else: after a click in a table (Compare logs) or on
+//   a heading they leave the pick alone and the key to the page, which scrolls with them; pinned, so do they after a click
+//   in the strip when it's a row wider than the screen (made so in a narrower window if need be), which they scroll;
+// - the focus stays in sight: Enter on Next up to the last fight, on Previous down to the first and on Whole raid leaves it
+//   on the button, off (aria-disabled) rather than disabled, and Enter again does nothing; Enter on Only or a quick pick in
+//   the Fight list folds the list and leaves it on Fight list;
 // - Ctrl-click adds a second kill, and the bar names the two (or the quick pick they make up, such as Boss kills);
 // - the first stretch of two trash fights or more is named after the boss fights either side and picks just its fights;
 // - set() (the pick in a shared link) says what a click says;
@@ -83,10 +90,9 @@ async function walk(page, folder, problems, r) {
   const steps = (worth.length ? worth : seg.fights.filter((f) => f.mobs.length)).map((f) => f.number);
   // The quick picks, in the order the bar has them, which name a pick they make up exactly.
   const inside = (list) => list.flatMap((e) => e.attempts.flatMap((a) => a.fights)).map(byNumber);
-  const instances = seg.encounters.filter((e) => e.instance), outside = seg.encounters.filter((e) => !e.instance);
   const trash = seg.fights.filter((f) => f.encounter < 0);
-  const roots = [instances.length ? ['Raid instances', inside(instances)] : null, outside.length ? ['Bosses outside raids', inside(outside)] : null,
-    trash.length ? ['Trash outside raids', trash] : null].filter(Boolean);
+  const roots = [seg.encounters.length ? ['Raids', inside(seg.encounters)] : null, trash.length ? ['Trash outside raids', trash] : null]
+    .filter(Boolean);
   const key = (fights) => fights.filter((f) => f.mobs.length).map((f) => f.number).sort((a, b) => a - b).join();
   const chips = [...(roots.length > 1 ? roots : []), ['Boss kills', seg.fights.filter((f) => f.bosses)],
     ...seg.encounters.map((e) => [e.name, inside([e])])].map(([label, fights]) => ({ label, key: key(fights) }));
@@ -128,6 +134,46 @@ async function walk(page, folder, problems, r) {
     fights.some((f) => f.bosses?.length) ? plural(fights.filter((f) => f.bosses?.length).length, 'boss kill') : null,
     `${duration(seconds(fights))} of fighting`, `${hm(fights[0].start)}–${hm(fights.at(-1).end)}`);
   const button = (name) => page.locator(`.seg .nav-buttons .nav-${name}`);
+  const LABELS = { prev: 'Previous', next: 'Next', whole: 'Whole raid', toggle: 'Fight list' };
+  // Off is aria-disabled: the button keeps the focus and a click on it does nothing. Disabled would drop the focus to the page.
+  const state = (name) => button(name).evaluate((b) => b.disabled ? 'disabled' : b.getAttribute('aria-disabled') === 'true' ? 'off' : 'on');
+  const off = async (name, where) => {
+    const now = await state(name);
+    if (now !== 'off') problems.push(`${where}, ${LABELS[name]} is ${now === 'on' ? 'on' : 'disabled, which drops the focus'}, not off`);
+  };
+  const focused = () => page.evaluate(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body || at === document.documentElement) return 'the page';
+    const mine = [['toggle', '.seg .seg-tree-toggle'], ['prev', '.seg .nav-prev'], ['next', '.seg .nav-next'], ['whole', '.seg .nav-whole']]
+      .find(([, selector]) => at.matches(selector));
+    return mine ? mine[0] : `${at.tagName.toLowerCase()}.${String(at.className).trim().split(/\s+/).join('.')}`;
+  });
+  const where = (name) => LABELS[name] ?? name;
+  // A key as a reader presses it, and whether the page then took it (the bar's arrows do) and what's picked.
+  const press = async (key) => {
+    await page.evaluate(() => { window.navigationKey = null; });
+    await page.keyboard.press(key);
+    await page.waitForTimeout(300);
+    return page.evaluate(() => ({ pick: window.ForgeViews.segments.get(), taken: window.navigationKey?.taken ?? null }));
+  };
+  // A mouse click where the thing is, as a reader's would be, on it and not on something over it (the pinned bar).
+  const click = async (locator) => {
+    const spot = async () => {
+      const box = await locator.boundingBox();
+      if (!box) throw new Error(`${locator} isn't shown`);
+      const x = box.x + Math.min(box.width / 2, 20), y = box.y + box.height / 2;
+      const on = await locator.evaluate((node, [x, y]) => { const hit = document.elementFromPoint(x, y); return !!hit && node.contains(hit); }, [x, y]);
+      return on ? { x, y } : null;
+    };
+    await locator.scrollIntoViewIfNeeded();
+    let at = await spot();
+    if (!at) {
+      await locator.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+      at = await spot();
+    }
+    if (!at) throw new Error(`${locator} is under something else`);
+    await page.mouse.click(at.x, at.y);
+  };
   const top = async (by = 0) => {
     await page.evaluate((by) => {
       const report = document.getElementById('report');
@@ -140,6 +186,8 @@ async function walk(page, folder, problems, r) {
     if (window.navigationHeard) return;
     window.navigationHeard = true;
     document.addEventListener('forge:select-segments', (e) => { window.navigationLast = e.detail; });
+    // Whether the page took the last key from the browser, heard after everything else.
+    window.addEventListener('keydown', (e) => { window.navigationKey = { key: e.key, taken: e.defaultPrevented }; });
   });
 
   await top();
@@ -161,21 +209,38 @@ async function walk(page, folder, problems, r) {
     const item = strip.find((s) => s.n === f.number);
     if (!item?.boss || !item.wipe) problems.push(`wipe ${f.number} is in the strip as ${JSON.stringify(item)}`);
   }
+  // A named mob fought outside the game's raids is trash: no encounter of its own, in the picker or the Encounters card, no
+  // boss kill, and no boss in the strip, whose boss fights are the kills, the wipes, a raid's pulls and the pulls of a boss
+  // killed that night.
+  for (const e of seg.encounters.filter((e) => !e.instance && !e.raid)) problems.push(`${e.name}, outside the game's raids, is an encounter`);
+  const raidBosses = new Set(seg.encounters.filter((e) => e.instance || e.raid).flatMap((e) => [e.name, ...e.attempts.flatMap((a) =>
+    [a.killed ?? [], ...a.fights.map((n) => byNumber(n).bosses ?? [])].flat())]).map((name) => name.toLowerCase()));
+  for (const f of trash) {
+    const named = (f.bosses ?? []).filter((name) => !raidBosses.has(name.toLowerCase()));
+    if (named.length) problems.push(`fight ${f.number}'s ${names(named)}, outside the game's raids, is a boss kill`);
+  }
+  await page.waitForSelector('#encounters .enc-row, #encounters .notice', { timeout: 60000 }).catch(() => {});
+  const card = await page.locator('#encounters .enc-row[data-raid=""]').evaluateAll((rows) => rows.map((row) => row.dataset.name));
+  if (card.length) problems.push(`the Encounters card lists ${card.join(', ')}, outside the game's raids`);
+  const slain = new Set(kills.flatMap((f) => f.bosses.map((b) => b.toLowerCase())));
+  const boss = (f) => !!(f.bosses?.length || f.wipe || open(f) || f.mobs.some((m) => m.name && slain.has(m.name.toLowerCase())));
+  const wrong = strip.filter((s) => s.boss !== boss(byNumber(s.n))).map((s) => `${s.n} (${s.boss ? s.name : 'trash'})`);
+  if (wrong.length) problems.push(`the strip has fights ${wrong.join(', ')} the wrong way round between boss and trash`);
   r.strip = { bosses: strip.filter((s) => s.boss).length, trash: await page.locator('.seg .nav-strip .nav-trash').count() };
 
   // Whole raid.
   r.whole = (await expect('the whole raid', '', wholeLine)).sub;
-  if (!await button('whole').isDisabled()) problems.push('Whole raid is on with the whole raid shown');
+  await off('whole', 'with the whole raid shown');
 
   // From the whole raid, Next goes to the first fight worth seeing and Previous to the last; each is off at its end.
   await button('next').click();
   await expect('Next from the whole raid', address(seg, [steps[0]]));
-  if (!await button('prev').isDisabled()) problems.push(`Previous is on at the first fight worth stepping to (${steps[0]})`);
+  await off('prev', `at the first fight worth stepping to (${steps[0]})`);
   await button('whole').click();
   await expect('Whole raid after Next', '', wholeLine);
   await button('prev').click();
   await expect('Previous from the whole raid', address(seg, [steps.at(-1)]));
-  if (!await button('next').isDisabled()) problems.push(`Next is on at the last fight worth stepping to (${steps.at(-1)})`);
+  await off('next', `at the last fight worth stepping to (${steps.at(-1)})`);
   await set('');
   await expect('back to the whole raid', '', wholeLine);
 
@@ -260,10 +325,82 @@ async function walk(page, folder, problems, r) {
   }
 
   // Whole raid again.
-  if (await button('whole').isEnabled()) {
+  if (await state('whole') === 'on') {
     await button('whole').click();
     await expect('Whole raid', '', wholeLine);
-    if (!await button('whole').isDisabled()) problems.push('Whole raid stays on after picking the whole raid');
+    await off('whole', 'after picking the whole raid');
+  }
+
+  // The focus stays in sight. Enter on Next up to the last fight, on Previous down to the first and on Whole raid leaves it
+  // on the button, now off, where Enter again does nothing.
+  await top();
+  const keep = async (name, from, to, want) => {
+    await set(from);
+    await expect(`${LABELS[name]} from the keyboard: set("${from}")`, from);
+    await button(name).evaluate((b) => b.focus({ preventScroll: true }));
+    await page.keyboard.press('Enter');
+    await expect(`Enter on ${LABELS[name]} from "${from}"`, to, want);
+    await page.evaluate(() => { window.navigationLast = null; });
+    const again = await press('Enter');
+    const told = await page.evaluate(() => !!window.navigationLast);
+    if (again.pick !== to || told) problems.push(`Enter again on ${LABELS[name]}, off at "${to}", picked "${again.pick}"${told ? ' and announced it' : ''}`);
+    const at = await focused();
+    if (at !== name) problems.push(`after Enter on ${LABELS[name]} up to "${to}", the focus is on ${where(at)}, not on ${LABELS[name]}`);
+    await off(name, `after Enter on it up to "${to}"`);
+  };
+  if (steps.length >= 2) {
+    await keep('next', address(seg, [steps.at(-2)]), address(seg, [steps.at(-1)]));
+    await keep('prev', address(seg, [steps[1]]), address(seg, [steps[0]]));
+  }
+  await keep('whole', address(seg, [steps[0]]), '', wholeLine);
+  // Enter on Only or a quick pick in the Fight list folds the list and leaves the focus on Fight list, in sight.
+  for (const [what, selector] of [['Only', '.seg .seg-tree li:not(.seg-root) > .seg-row > .seg-only:visible'],
+    ['a quick pick', '.seg .seg-chip:not([data-chip="all"]):not(:disabled):visible']]) {
+    await set('');
+    await page.evaluate(() => window.ForgeViews.segments.expand(true));
+    const target = page.locator(selector).first();
+    if (!await target.count()) { problems.push(`the Fight list has no ${what} to press`); continue; }
+    const name = await target.evaluate((b) => b.title || b.textContent);
+    await target.evaluate((b) => b.focus({ preventScroll: true }));
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !!document.querySelector('.seg.tree-closed'), null, { timeout: 5000 }).catch(() => {});
+    if (!await page.locator('.seg.tree-closed').count()) problems.push(`Enter on ${what} (${name}) left the Fight list open`);
+    const at = await focused();
+    if (at !== 'toggle') problems.push(`after Enter on ${what} (${name}), the focus is on ${where(at)}, not on Fight list`);
+  }
+
+  // ← and → step the fights from the bar: after a click on its line they step and the page takes them; after a click on a
+  // heading, or in a table (which they scroll when it's wider than its box), they leave the pick alone and the key to the page.
+  if (steps.length >= 2) {
+    const at = address(seg, [steps[0]]), next = address(seg, [steps[1]]);
+    const arrow = async (label, locator) => {
+      await set(at);
+      await expect(`${label}: set("${at}")`, at);
+      await click(locator);
+      return press('ArrowRight');
+    };
+    await top();
+    const line = await arrow('→ after a click on the bar\'s line', page.locator('.seg .nav-title'));
+    if (line.pick !== next || !line.taken) problems.push(`→ after a click on the bar's line picked "${line.pick}", not "${next}"${line.taken ? '' : ', and left the key to the page'}`);
+    // The line is drawn again with the pick it now says; the arrows still step from it.
+    if (steps.length >= 3 && line.pick === next) {
+      const again = await press('ArrowRight');
+      if (again.pick !== address(seg, [steps[2]])) problems.push(`→ again after a click on the bar's line picked "${again.pick}", not "${address(seg, [steps[2]])}"`);
+    }
+    const away = (label, got) => {
+      if (got.pick !== at) problems.push(`→ after a click ${label} changed the pick to "${got.pick}"`);
+      else if (got.taken !== false) problems.push(`→ after a click ${label} was taken from the page`);
+    };
+    away('on the Summary\'s heading', await arrow('→ after a click on the Summary\'s heading', page.locator('#summary-view .seg-report-head h2')));
+    await showView(page, 'logs');
+    const cell = page.locator('#compare-view .seg-scroll td').first();
+    if (await cell.count()) {
+      away('in Compare logs', await arrow('→ after a click in Compare logs', cell));
+      r.table = await cell.evaluate((td) => { const box = td.closest('.scroll'); return box.scrollWidth > box.clientWidth + 1 ? 'wider than its box' : 'fits'; });
+    } else problems.push('the Logs tab has no Compare logs table to click in');
+    await showView(page, 'summary');
+    await top();
+    await set('');
   }
 
   // In sight and clickable on an opaque bar: just before the bar pins, and pinned at the bottom of the page.
@@ -320,6 +457,44 @@ async function walk(page, folder, problems, r) {
       if (!await page.locator('.seg.tree-closed').count()) problems.push('the Fight list stays open after a quick pick');
     } else if (clickable.length) problems.push('pinned, the Fight list has no Boss kills');
     await page.screenshot({ path: path.join(folder, 'nav-pinned.png') });
+
+    // Pinned, the strip is a row that scrolls sideways when the night is wider than the screen (in a narrower window if
+    // need be): after a click in it, → scrolls it and leaves the pick alone.
+    const size = page.viewportSize();
+    const wide = () => page.evaluate(() => {
+      const strip = document.querySelector('.seg .nav-strip');
+      return !!document.querySelector('#report.pinned') && strip.scrollWidth > strip.clientWidth + 1;
+    });
+    let narrowed = false;
+    try {
+      if (!await wide() && size) {
+        narrowed = true;
+        await page.setViewportSize({ width: 760, height: size.height });
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await page.waitForFunction(() => !!document.querySelector('#report.pinned'), null, { timeout: 10000 }).catch(() => {});
+      }
+      if (await wide()) {
+        const n = await page.evaluate(() => {
+          const strip = document.querySelector('.seg .nav-strip').getBoundingClientRect();
+          const item = [...document.querySelectorAll('.seg .nav-strip [data-fight]:not(:disabled)')].find((b) => {
+            const box = b.getBoundingClientRect();
+            return box.width > 0 && box.left >= strip.left && box.right <= strip.right;
+          });
+          return item ? Number(item.dataset.fight) : null;
+        });
+        if (n) {
+          await tap(page.locator(`.seg .nav-strip [data-fight="${n}"]`));
+          const one = address(seg, [n]);
+          await expect(`pinned, a click on fight ${n} in the strip`, one);
+          const got = await press('ArrowRight');
+          if (got.pick !== one) problems.push(`pinned, → after a click in the strip (wider than the screen) changed the pick to "${got.pick}"`);
+          else if (got.taken !== false) problems.push('pinned, → after a click in the strip (wider than the screen) was taken from it');
+          r.pinnedStrip = narrowed ? 'a row wider than the screen at 760px' : 'a row wider than the screen';
+        } else problems.push('pinned, the strip shows no whole fight to click');
+      } else r.pinnedStrip = narrowed ? 'no row wider than the screen, even at 760px' : 'fits';
+    } finally {
+      if (narrowed && size) await page.setViewportSize(size);
+    }
   } else if (room) problems.push('the bar never pinned at the bottom of the page');
 }
 

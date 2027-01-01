@@ -1,8 +1,9 @@
 // EQ Log Forge page: the segment picker (pinned at the top of the report, tabs.js) and its Summary (#summary-view) and
 // Compare logs (#compare-view), in the manner of a Warcraft Logs
-// report. The picker cuts the merged raid into raid instances (everything fought in each, in attempts ended by a kill,
-// a wipe or a reset), bosses fought outside one and trash, and every fight into the mobs fought in it. Attempts are the
-// engine's best guess, so any fight can be picked. Whatever is ticked is summed up below: the total time, then one bar per
+// report. The picker cuts the merged raid into the game's raids (everything fought in each raid instance, in attempts
+// ended by a kill, a wipe or a reset; a raid known by its boss, in that boss's attempts) and trash, named mobs outside
+// the game's raids included, and every fight into the mobs fought in it. Attempts are the engine's best guess, so any
+// fight can be picked. Whatever is ticked is summed up below: the total time, then one bar per
 // player for damage done, healing and damage taken (amount, share, per second over the picked time) and the deaths.
 // The engine sends the pieces once (Core/RaidSegments.cs through Bridge.Segments.cs, or a shared raid's segments.json);
 // they don't overlap, so every figure here is a sum, on the merge page and on a shared raid page alike. The Fights list
@@ -116,7 +117,7 @@
       signal(false);
       return;
     }
-    seg = data;
+    seg = normalize(data);
     model = build(seg);
     picked = new Uint8Array(model.leaves.length).fill(1);
     if (pending !== null) apply(pending);
@@ -231,9 +232,34 @@
   const ended = (f) => f.outcome === 'killed' ? `${(f.bosses?.length ? f.bosses : [f.label]).join(', ')} died`
     : f.outcome === 'wipe' ? 'The raid wiped' : f.outcome === 'stopped' ? `${f.label} lived` : f.outcome === 'reset' ? 'Reset' : null;
 
-  // The tree: raid instances (everything fought in each, in attempts, then fights, then mobs), bosses fought outside one
-  // (their attempts and pulls), and the trash fights, grouped by raid or zone. A level with a single child shows that
-  // child's contents, so a one-pull kill opens straight onto its mobs.
+  // A named mob fought outside the game's raids is trash (RaidEncounters). Raid pages built before that have it as an
+  // encounter of its own (no raid instance, no raid): its fights go back to trash and its deaths stop being boss kills, as a
+  // rebuild would have them. Nothing fought or counted changes, so every figure and address stays the same.
+  function normalize(data) {
+    const named = new Set(data.encounters.flatMap((e, i) => !e.instance && !e.raid ? [i] : []));
+    if (!named.size) return data;
+    const lower = (name) => name.toLowerCase();
+    const at = [];
+    let kept = 0;
+    data.encounters.forEach((_, i) => at.push(named.has(i) ? -1 : kept++));
+    const encounters = data.encounters.filter((_, i) => !named.has(i));
+    // A name a raid's encounter also has, or killed in one, stays a boss everywhere, as Core counts it.
+    const bosses = new Set([...encounters.map((e) => e.name), ...encounters.flatMap((e) => e.attempts.flatMap((a) => a.killed ?? [])),
+      ...data.fights.filter((f) => f.encounter >= 0 && !named.has(f.encounter)).flatMap((f) => f.bosses ?? [])].map(lower));
+    const trash = new Set([...named].map((i) => lower(data.encounters[i].name)).filter((n) => !bosses.has(n)));
+    const fights = data.fights.map((f) => {
+      const fight = { ...f, encounter: f.encounter < 0 ? f.encounter : at[f.encounter], attempt: named.has(f.encounter) ? 0 : f.attempt };
+      const left = f.bosses?.filter((b) => !trash.has(lower(b)));
+      if (left?.length) fight.bosses = left;
+      else delete fight.bosses;
+      return fight;
+    });
+    return { ...data, encounters, fights };
+  }
+
+  // The tree: the game's raids (everything fought in each raid instance, in attempts, then fights, then mobs; a raid known
+  // by its boss, in that boss's attempts and pulls), and the trash fights, named mobs outside raids included, grouped by
+  // raid or zone. A level with a single child shows that child's contents, so a one-pull kill opens straight onto its mobs.
   function build(seg) {
     const index = new Map();
     seg.actors.forEach((name, i) => { if (!index.has(name.toLowerCase())) index.set(name.toLowerCase(), i); });
@@ -255,9 +281,9 @@
       fight.mobList = named.length ? names(named) : f.mobs.some((m) => m.hits.length) ? 'Unnamed damage' : 'No damage (healing only)';
       return fight;
     });
-    // One name per fight, the same in the bar, the graphs and the deaths: the bosses that died in it, else the boss of an
-    // encounter outside a raid instance, else a boss killed that night that was fought here and lived (a pull of it),
-    // else the most damaged mob. Those are the boss fights; the rest is trash.
+    // One name per fight, the same in the bar, the graphs and the deaths: the bosses that died in it, else the boss of a
+    // raid known by its boss (an encounter outside a raid instance), else a boss killed that night that was fought here and
+    // lived (a pull of it), else the most damaged mob. Those are the boss fights; the rest is trash.
     const slain = new Set(fights.flatMap((f) => f.bosses ?? []).map((b) => b.toLowerCase()));
     for (const fight of fights) {
       const encounter = seg.encounters[fight.encounter];
@@ -315,7 +341,8 @@
       const single = attempts.length === 1 ? attempts[0] : null;
       const killed = [...new Set(e.attempts.flatMap((a) => a.killed ?? []))];
       const many = sum(e.attempts, (a) => a.fights.length);
-      // A raid instance's attempts end at each of its boss kills, so it's counted in fights; a boss outside one in attempts.
+      // A raid instance's attempts end at each of its boss kills, so it's counted in fights; a raid's boss outside one in
+      // attempts.
       const sub = single ? single.label : e.instance ? plural(many, 'fight') + (killed.length ? ` · ${names(killed)} killed` : '')
         : `${plural(attempts.length, 'attempt')}` + (killed.length ? ` · ${names(killed)} killed` : ' · not killed');
       return { kind: 'encounter', key: `encounter/${at}`, label: e.name, encounter: e, attempts, killed, fights: many,
@@ -334,20 +361,16 @@
       return [...map].map(([name, list], i) => ({ kind: 'group', key: `${rootKey}/${i}`, label: name || 'Zone not recorded',
         sub: plural(list.length, ...what), ...span(list), open: map.size <= 4, children: () => fold(list, `${rootKey}/${i}`) }));
     };
-    const instances = encounters.filter((n) => n.encounter.instance);
-    const bosses = encounters.filter((n) => !n.encounter.instance);
-    const attempts = (list) => sum(list, (n) => n.attempts.length);
     const root = (key, label, children, sub, title) =>
       ({ kind: 'root', key, label, sub, title, ...span(children), open: true, children: () => children });
+    // A raid known by its boss (an old raid with no instance of its own) goes with the rest, by when it was first fought.
+    const raids = [...encounters].sort((a, b) => a.start < b.start ? -1 : a.start > b.start ? 1 : 0);
     const roots = [
-      instances.length ? root('raids', 'Raid instances', instances,
-        `${plural(instances.length, 'raid')} · ${plural(sum(instances, (n) => n.fights), 'fight')}`,
-        'Raid instances: everything fought in each, in attempts that end at a boss kill, a wipe or a reset') : null,
-      bosses.length ? root('bosses', 'Bosses outside raids', groups('bosses', bosses, (n) => n.encounter.raid ?? n.encounter.zone, ['boss', 'bosses']),
-        `${plural(bosses.length, 'boss', 'bosses')} · ${plural(attempts(bosses), 'attempt')}`,
-        'Named mobs fought outside a raid instance, in attempts that end at a kill or a wipe') : null,
+      raids.length ? root('raids', 'Raids', raids, `${plural(raids.length, 'raid')} · ${plural(sum(raids, (n) => n.fights), 'fight')}`,
+        'The game\'s raids: everything fought in each raid instance, in attempts that end at a boss kill, a wipe or a reset, ' +
+        'and the pulls of a raid\'s boss outside one') : null,
       trash.length ? root('trash', 'Trash outside raids', groups('trash', trash, (n) => n.fight.raid ?? n.fight.zone, ['fight']),
-        plural(trash.length, 'fight'), 'Everything else fought outside a raid instance') : null
+        plural(trash.length, 'fight'), 'Everything else fought outside a raid instance, named mobs outside the game\'s raids included') : null
     ].filter(Boolean);
     const all = leaves.map((_, i) => i);
     const chips = [
@@ -383,12 +406,12 @@
     drawn = [];
     const chip = (c, ...content) => el('button', { type: 'button', class: 'seg-chip', 'data-chip': c.key, title: c.title,
       disabled: c.leaves.length === 0, onclick: () => choose(c.leaves) }, ...content);
-    parts.tree = el('ul', { class: 'seg-tree', id: 'seg-tree', 'aria-label': 'Fights by raid, boss and trash' }, drawChildren(model.roots, 0));
+    parts.tree = el('ul', { class: 'seg-tree', id: 'seg-tree', 'aria-label': 'Fights by raid and trash' }, drawChildren(model.roots, 0));
     parts.picked = el('div', { class: 'seg-picked', 'aria-live': 'polite' });
     parts.prev = el('button', { type: 'button', class: 'nav-prev', onclick: () => step(-1) }, '‹ Previous');
     parts.next = el('button', { type: 'button', class: 'nav-next', onclick: () => step(1) }, 'Next ›');
     parts.whole = el('button', { type: 'button', class: 'nav-whole', title: 'Show every fight of the night',
-      onclick: () => choose(model.all) }, 'Whole raid');
+      onclick: () => { if (parts.whole.getAttribute('aria-disabled') !== 'true') choose(model.all); } }, 'Whole raid');
     parts.toggle = el('button', { type: 'button', class: 'seg-tree-toggle', 'aria-controls': 'seg-choose',
       onclick: () => expand(!treeShown()) });
     parts.groups = new Map();
@@ -400,18 +423,16 @@
         'attempts, fights or single mobs, or press Only. Every tab follows. Attempts are a best guess: pick whatever fights you like.'),
       el('div', { class: 'seg-chips', role: 'group', 'aria-label': 'Quick picks' },
         model.chips.map((c) => chip(c, c.label)),
-        model.encounters.length ? el('span', { class: 'seg-caption' }, 'By raid or boss') : null,
+        model.encounters.length ? el('span', { class: 'seg-caption' }, 'By raid') : null,
         model.encounters.map((e) => chip({ key: e.key, leaves: e.leaves,
           title: `All ${plural(e.fights, 'fight')} of ${e.label}: ` + (e.killed.length ? `${names(e.killed)} killed` : 'nothing killed') },
         mark(e.killed.length ? 'killed' : e.attempts.at(-1).mark), e.label, el('span', { class: 'n' }, plural(e.fights, 'fight'))))),
       parts.tree);
-    root.replaceChildren(
-      el('div', { class: 'seg-head' },
-        el('h3', {}, 'Showing'),
-        parts.picked,
-        el('div', { class: 'nav-buttons' }, parts.prev, parts.next, parts.whole, parts.toggle)),
-      parts.strip,
-      parts.panel);
+    parts.head = el('div', { class: 'seg-head' },
+      el('h3', {}, 'Showing'),
+      parts.picked,
+      el('div', { class: 'nav-buttons' }, parts.prev, parts.next, parts.whole, parts.toggle));
+    root.replaceChildren(parts.head, parts.strip, parts.panel);
     expand(view.tree);
     update(false);
   }
@@ -474,10 +495,14 @@
     view.tree = on === true;
     if (!root || !parts.panel) return;
     const shown = treeShown();
+    // Folded with something in it focused (Only or a quick pick from the keyboard, or the bar pinning), the list would take
+    // the focus with it: it goes to the button that opens the list again.
+    const refocus = !shown && parts.panel.contains(document.activeElement);
     root.classList.toggle('tree-open', shown);
     root.classList.toggle('tree-closed', !shown);
     parts.toggle.setAttribute('aria-expanded', shown ? 'true' : 'false');
     parts.toggle.textContent = shown ? 'Hide the list ▴' : 'Fight list ▾';
+    if (refocus) parts.toggle.focus({ preventScroll: true });
     // Opened while the bar sticks to the top unpinned, the list opens where the bar belongs, up the page: scroll up to it.
     if (shown && !pinned()) {
       const top = (root.closest('.report-top') ?? root).getBoundingClientRect().top;
@@ -596,24 +621,40 @@
     if (f) choose(f.leaves);
   }
 
-  // ← and → step through the fights while the bar is in sight, unless they're doing something else: typing, a dialog,
-  // the report's tabs or a control of their own.
-  const OWN_KEYS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role=tablist], [role=tab], ' +
-    '[role=slider], [role=listbox], [role=menu], [role=menubar], [role=radiogroup], [role=grid], [role=tree], [role=spinbutton], ' +
-    '[role=combobox], [role=textbox]';
+  // ← and → step through the fights while the reader is on the bar (its line, its buttons and the strip): something in it
+  // focused (Tab, or a click on one of its buttons) or, with nothing focused, the last click in it. Anywhere else they do
+  // what they always do: scroll a table, move between the report's tabs, type. On the bar too where they already scroll
+  // something: the strip when, pinned, it's a row wider than the screen, or the page when it's wider than the window.
+  // The element that counts is the one the browser scrolls from: the focused one, else the last one pressed (the line itself
+  // for a press on its words, which every pick redraws).
+  let pressed = null;
+  document.addEventListener('pointerdown', (event) => {
+    pressed = parts.picked?.contains(event.target) ? parts.picked : event.target;
+  }, true);
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    if (!model || !root || root.hidden || !root.offsetParent || !parts.strip) return;
+    if (!model || !root || root.hidden || !root.offsetParent || !parts.head) return;
     if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (document.querySelector('dialog[open]')) return;
-    if (event.target instanceof Element && event.target.closest(OWN_KEYS)) return;
-    const box = root.getBoundingClientRect();
-    if (box.bottom < 0 || box.top > window.innerHeight) return;
+    const page = event.target === document.body || event.target === document.documentElement || !(event.target instanceof Element);
+    const at = page ? (pressed?.isConnected ? pressed : null) : event.target;
+    if (!at || !(parts.head.contains(at) || parts.strip.contains(at)) || sideways(at)) return;
     const f = neighbour(event.key === 'ArrowRight' ? 1 : -1);
     if (!f) return;
     event.preventDefault();
     choose(f.leaves);
   });
+
+  // Whether ← and → already scroll something from here: a box around it that scrolls sideways, or the page.
+  function sideways(node) {
+    for (let n = node; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      const x = getComputedStyle(n).overflowX;
+      if ((x === 'auto' || x === 'scroll') && n.scrollWidth > n.clientWidth + 1) return true;
+    }
+    const x = [document.documentElement, document.body].map((n) => getComputedStyle(n).overflowX).find((v) => v !== 'visible');
+    const page = document.scrollingElement ?? document.documentElement;
+    return x !== 'hidden' && x !== 'clip' && page.scrollWidth > page.clientWidth + 1;
+  }
 
   function update(announce, range = true) {
     for (const { node, box, row } of drawn) {
@@ -690,15 +731,16 @@
   }
 
   // The strip and the buttons follow the pick: the fights in it pressed (dashed when only some of its mobs are), Previous
-  // and Next naming the fight they go to, Whole raid off when that's what's shown.
+  // and Next naming the fight they go to, Whole raid off when that's what's shown. Off, a button keeps the focus (a
+  // disabled one would drop it to the page) and a click on it does nothing.
   function drawNav(t) {
     const before = neighbour(-1), after = neighbour(1);
     const say = (f, word, key) => f ? `${word}: fight ${f.number}, ${f.label} (or press ${key})` : `No ${word.toLowerCase()} fight`;
-    parts.prev.disabled = !before;
+    parts.prev.setAttribute('aria-disabled', String(!before));
     parts.prev.title = say(before, 'Previous', '←');
-    parts.next.disabled = !after;
+    parts.next.setAttribute('aria-disabled', String(!after));
     parts.next.title = say(after, 'Next', '→');
-    parts.whole.disabled = t.all;
+    parts.whole.setAttribute('aria-disabled', String(!!t.all));
     for (const item of parts.strip.querySelectorAll('[data-fight]')) {
       const f = model.fights[item.dataset.fight - 1];
       const on = f.leaves.filter((i) => picked[i]).length;

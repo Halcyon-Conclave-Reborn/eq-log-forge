@@ -726,13 +726,11 @@ form.handoff .hint { margin: 0; }
   background: linear-gradient(90deg, rgba(232, 184, 90, 0.13), rgba(232, 184, 90, 0) 70%), var(--card-2);
   border-bottom: 1px solid var(--line);
 }
-.enc-group.other .enc-group-head { background: var(--card-2); }
 .enc-group-head h3 { margin: 0; font-size: 1.08rem; color: var(--text); }
 .enc-group-head .kind {
   align-self: center; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
   color: #1b1408; background: var(--gold); border-radius: 999px; padding: 1px 8px;
 }
-.enc-group.other .enc-group-head .kind { color: var(--muted); background: none; border: 1px solid var(--line); }
 .enc-group-head .zone { color: var(--muted); font-size: 0.9rem; }
 .enc-group-head .side { margin-left: auto; color: var(--muted); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 
@@ -1676,6 +1674,7 @@ button.ac-same.add { border-color: rgba(232, 184, 90, 0.55); color: var(--gold-2
 .nav-sub { color: var(--muted); font-size: 0.85rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .nav-buttons { flex: none; display: flex; align-items: center; gap: 6px; }
 .nav-buttons button { padding: 4px 12px; font-size: 0.86rem; white-space: nowrap; }
+.nav-buttons button[aria-disabled="true"], .nav-buttons button[aria-disabled="true"]:hover { opacity: 0.5; cursor: default; border-color: var(--line); }
 .nav-buttons button.seg-tree-toggle { margin-left: 0; }
 
 .nav-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; user-select: none; }
