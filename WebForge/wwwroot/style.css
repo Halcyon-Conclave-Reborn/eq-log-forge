@@ -1292,17 +1292,17 @@ button.ac-mode.on { background: rgba(232, 184, 90, 0.14); color: var(--gold-2); 
 button.ac-mode:hover:not(.on) { color: var(--text); }
 .ac-check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.86rem; cursor: pointer; }
 .ac-loading { color: var(--muted); }
-.ac-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 14px; }
-.ac-stat {
+.ac-stats, .rl-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 14px; }
+.ac-stat, .rl-stat {
   --c: 232, 184, 90; padding: 9px 14px 10px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--line);
   box-shadow: inset 0 2px 0 rgba(var(--c), 0.5); min-width: 0;
 }
-.ac-stat:nth-child(2) { --c: 110, 168, 254; }
-.ac-stat:nth-child(3) { --c: 240, 128, 128; }
-.ac-stat:nth-child(4) { --c: 127, 209, 199; }
-.ac-stat .k { color: var(--muted); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
-.ac-stat .v { font-size: 1.4rem; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; color: rgb(var(--c)); }
-.ac-stat .s { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-stat:nth-child(2), .rl-stat:nth-child(2) { --c: 110, 168, 254; }
+.ac-stat:nth-child(3), .rl-stat:nth-child(3) { --c: 240, 128, 128; }
+.ac-stat:nth-child(4), .rl-stat:nth-child(4) { --c: 127, 209, 199; }
+.ac-stat .k, .rl-stat .k { color: var(--muted); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
+.ac-stat .v, .rl-stat .v { font-size: 1.4rem; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; color: rgb(var(--c)); }
+.ac-stat .s, .rl-stat .s { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ac-card h3 { margin: 16px 0 6px; font-size: 1rem; }
 .ac-card .hint { margin: 4px 0 10px; font-size: 0.86rem; }
 
@@ -1367,7 +1367,7 @@ button.ac-back { padding: 4px 12px; font-size: 0.85rem; }
 .ac-gaps .muted { color: var(--muted); }
 .ac-caveat { margin-top: 0; }
 .ac-foot { margin-top: 12px; }
-.ac-card button.more { margin-top: 4px; padding: 4px 12px; font-size: 0.85rem; }
+.ac-card button.more, .ac-card button.rl-more { margin-top: 4px; padding: 4px 12px; font-size: 0.85rem; }
 
 /* send: other raiders' logs (send.js #send-others) */
 .checks.others li.ask { padding: 8px 12px; border: 1px dashed var(--line); border-radius: 10px; background: var(--card-2); }
@@ -1629,9 +1629,9 @@ button.ac-same.add { border-color: rgba(232, 184, 90, 0.55); color: var(--gold-2
 .ac-lane.group .ac-row { fill: rgba(110, 168, 254, 0.09); }
 .ac-lane.group .ac-label { font-weight: 600; }
 .ac-lane.none .ac-label { fill: var(--muted); font-style: italic; opacity: 0.7; }
-.ac-table th[data-player] { text-align: right; }
+.ac-table th[data-player], .ac-table th[data-who] { text-align: right; }
 .ac-table th .ac-class { display: block; text-transform: none; letter-spacing: 0; font-size: 0.72rem; }
-.ac-table tr.ac-cmp-all td { background: rgba(255, 255, 255, 0.025); border-bottom: 1px solid var(--line); }
+.ac-table tr.ac-cmp-all td, .ac-table tr.rl-cmp-all td { background: rgba(255, 255, 255, 0.025); border-bottom: 1px solid var(--line); }
 .ac-table td.some { color: var(--gold-2); }
 .ac-table tr.some td.name { font-style: italic; }
 
@@ -1661,7 +1661,7 @@ button.ac-same.add { border-color: rgba(232, 184, 90, 0.55); color: var(--gold-2
 .rl-also-item { white-space: nowrap; }
 .rl-none { color: var(--muted); }
 .ac-table td.rl-nothing { font-style: italic; text-align: right; }
-.rl-heal .ac-stat:nth-child(5) { --c: 169, 184, 255; }
+.rl-heal .rl-stat:nth-child(5) { --c: 169, 184, 255; }
 .rl-heal-box .hint b[data-tank] { color: var(--teal); font-weight: 600; }
 .rl-split { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0 0 8px; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
 .rl-split b { margin-right: 4px; color: var(--muted); font-weight: 600; }
