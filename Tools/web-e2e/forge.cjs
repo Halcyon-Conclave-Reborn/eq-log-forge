@@ -29,6 +29,11 @@
 // The Crowd Control tab's mez breaks and landings must be the downloaded master log's, and its filters and Events links
 // must work; a raider's own case, local-data/mez.json beside CONFIG, must show exactly its logs' (cc.cjs; cc.png,
 // mez/cc-1280.png, mez/cc-1920.png).
+// The Tanking tab must add up to each fight's tanking, agree with its actions and the downloaded master log's melee swings,
+// taunts and aggro landings, and show a case's facts; so must the facts file's extra cases (tanking.cjs; tanking*.png).
+// The Abilities tab's spell value, "used by most others of their class" and healing, and the Class column and class row of
+// the Damage Done, Healing and Damage Taken tables, must be what each fight's roles data, actions and breakdowns give,
+// worked out again on their own, and draw a constructed raid as worked out by hand (roles.cjs; roles-*.png, meter-class*.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -45,6 +50,8 @@ const { checkOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
 const actions = require('./actions.cjs');
 const cc = require('./cc.cjs');
+const tanking = require('./tanking.cjs');
+const roles = require('./roles.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -389,6 +396,23 @@ function native(c, start, end, folder) {
     problems.push(...[...actionData.problems, ...actionViews.problems].map((p) => `${c.name}: actions: ${p}`));
     if (!Object.keys(results).length) problems.push(...(await actions.checkSample(context, page.url(), folder)).map((p) => `actions: ${p}`));
 
+    // Tanking (tanking.cjs); the swings, taunts and landings are checked against the master log once it's downloaded.
+    const tank = await tanking.checkCase(page, folder, c.name, configPath);
+    r.tanking = tank.r;
+    problems.push(...tank.problems.map((p) => `${c.name}: tanking: ${p}`));
+
+    // Spell value, what most of a class used, healing, and the meters' classes (roles.cjs), with the whole raid picked.
+    const roleData = await roles.checkData(page);
+    const roleViews = await roles.checkViews(page, folder);
+    const roleClasses = await roles.checkClasses(page, folder);
+    r.roles = { fights: roleData.fights, heals: roleData.heals, bytes: roleData.bytes, largest: roleData.largest, views: roleViews.r, classes: roleClasses.r };
+    problems.push(...[...roleData.problems, ...roleViews.problems, ...roleClasses.problems].map((p) => `${c.name}: roles: ${p}`));
+    if (!Object.keys(results).length) {
+      const sample = await roles.checkSample(context, page.url(), folder);
+      r.roles.sample = sample.r;
+      problems.push(...sample.problems.map((p) => `roles: sample: ${p}`));
+    }
+
     await showView(page, 'logs');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
     const saved = path.join(folder, download.suggestedFilename());
@@ -411,6 +435,9 @@ function native(c, start, end, folder) {
     const sums = (key) => actionData.fights.reduce((n, f) => n + f[key], 0);
     Object.assign(r.actions, cast.r, Object.fromEntries(['abilities', 'interrupts', 'landings', 'carried', 'timed', 'fades', 'deaths'].map((k) => [k, sums(k)])));
     problems.push(...cast.problems.map((p) => `${c.name}: actions: ${p}`));
+    const tankLog = tanking.countLog(web.toString('utf8'), tank.fights);
+    Object.assign(r.tanking, tankLog.r);
+    problems.push(...tankLog.problems.map((p) => `${c.name}: tanking: ${p}`));
     if (!r.identical || !r.sameName) problems.push(`${c.name}: web master log differs from the command-line Forge`);
 
     // The Deaths tab, every death against the master log (deaths.cjs; deaths.png, deaths-detail.png).
@@ -445,6 +472,10 @@ function native(c, start, end, folder) {
   const mez = await cc.checkPrivate(browser, base, configPath, path.join(out, 'mez'));
   results.mez = mez.r;
   problems.push(...mez.problems.map((p) => `mez: ${p}`));
+  // The facts file's extra cases for the Tanking tab, when there are any (tanking.cjs).
+  const extra = await tanking.checkExtra(browser, base, out, configPath);
+  if (Object.keys(extra.r).length) results.tankingExtra = extra.r;
+  problems.push(...extra.problems.map((p) => `tanking: ${p}`));
   await browser.close();
   server.close();
   console.log(JSON.stringify({ results, problems }, null, 2));

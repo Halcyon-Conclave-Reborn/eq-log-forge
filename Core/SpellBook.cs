@@ -2,10 +2,12 @@ namespace Forge;
 
 // What the game's spell files say about a spell: its name without rank, how long it lasts at most (null when unknown
 // or when it doesn't wear off with time) and whether it helps (a buff) or harms (a debuff), null when unknown. Id is
-// the game's id of its first spell, for the catalog the web pages load (wwwroot/spells.js).
+// the game's id of its first spell, for the catalog the web pages load (wwwroot/spells.js). CastMilliseconds is how long
+// it takes to cast (0 for instant; a class's own version's when the name has others), null when unknown.
 public sealed record SpellInfo(string Name, int? DurationSeconds, bool? Beneficial)
 {
     public int? Id { get; init; }
+    public int? CastMilliseconds { get; init; }
 }
 
 public sealed class SpellBook

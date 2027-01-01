@@ -22,18 +22,33 @@ public class SpellTableTests
         new(15, "Hidden Hum", null, false, 0, null, null, null),
         new(16, "Spring Draught", 60, true, 2, "You feel replenished.", " is refreshed.", null),
         new(17, "River Draught", 60, true, 2, "You feel replenished.", " is renewed.", null),
+        // A class's spell and an NPC's of the same name, each with its own cast time.
+        new(18, "Frost Lance Rk. II", null, false, 2, null, null, null) { PlayerSpell = true, CastMilliseconds = 1500 },
+        new(19, "Frost Lance", null, false, 5, null, null, null) { CastMilliseconds = 4750 },
     ])));
 
     [TestMethod]
     public void BuildKeepsNamesDurationsAndBenefit()
     {
-        Assert.AreEqual(new SpellInfo("Glimmering Ward", 540, true) { Id = 1 }, table.Book.Find("Glimmering Ward Rk. II"));
-        Assert.AreEqual(new SpellInfo("Sour Brew", 60, false) { Id = 4 }, table.Book.Find("Sour Brew"));
+        Assert.AreEqual(new SpellInfo("Glimmering Ward", 540, true) { Id = 1, CastMilliseconds = 3000 }, table.Book.Find("Glimmering Ward Rk. II"));
+        Assert.AreEqual(new SpellInfo("Sour Brew", 60, false) { Id = 4, CastMilliseconds = 1000 }, table.Book.Find("Sour Brew"));
         Assert.AreEqual("Mending Tide", table.Book.Find("Mending Tide II")?.Name);
         Assert.AreEqual("Silent Strike", table.Book.Find("Silent Strike")?.Name);
         Assert.IsNull(table.Book.Find("Test Glow"));
         Assert.IsNull(table.Book.Find("Hidden Hum"));
     }
+
+    // To the millisecond, for the Abilities tab's damage and healing per cast second (RaidRoles); the class's own version's
+    // over another of the same name. Instant is 0.
+    [TestMethod]
+    public void KeepsTheCastTimeToTheMillisecond()
+    {
+        Assert.AreEqual(1500, table.Book.Find("Frost Lance")?.CastMilliseconds);
+        Assert.AreEqual(1500, table.Book.Find("Frost Lance Rk. III")?.CastMilliseconds);
+        Assert.AreEqual(0, table.Book.Find("Silent Strike")?.CastMilliseconds);
+        Assert.AreEqual(4000, table.Book.Find("Mending Tide VII")?.CastMilliseconds);
+    }
+
     [TestMethod]
     [DataRow("The Clockwork Warden is wrapped in a glimmering ward.", "The Clockwork Warden", "Glimmering Ward")]
     [DataRow("Brynna's skin crackles with sparks.", "Brynna", "Crackling Hex")]

@@ -6,8 +6,8 @@
 // Compare puts two or more players side by side: their lanes over the same time, a group each with the same ability in
 // the same order in every group (the abilities more of them used first), and a table of each one's uses per minute of every
 // ability, marking those only some of them used. "Same class" picks everyone of a class, as inferred from the spells
-// they cast over the whole raid (the spell catalog, spells.js, says which classes can use each); a player whose spells
-// don't agree on one class isn't guessed.
+// they cast over the whole raid (classes.js: the spell catalog, spells.js, says which classes can use each), or as a raid
+// dump has it; a player whose spells don't agree on one class isn't guessed.
 //
 //   ForgeViews.abilities.show(call, result) / clear()
 //   'forge:open' with { tab: 'abilities', actor, ability } selects that player, that ability, or that player's ability;
@@ -17,7 +17,7 @@
 (function () {
   'use strict';
 
-  const { el, count, plural, duration, clock, lanes, load } = window.ForgeActions;
+  const { el, count, plural, duration, clock, lanes } = window.ForgeActions;
   const lower = (s) => s.toLowerCase();
   const LANES = 40;
   const ROWS = 60;
@@ -108,76 +108,8 @@
   // The name to ask the spell catalog about: the family's own name if it was used, else its first rank.
   const rankOf = (f) => f.ranks.has(f.name) ? f.name : [...f.ranks][0];
 
-  // ---------- Classes, inferred from the spells cast ----------
-
-  const CLASSES = { WAR: 'Warrior', CLR: 'Cleric', PAL: 'Paladin', RNG: 'Ranger', SHD: 'Shadow Knight', DRU: 'Druid', MNK: 'Monk',
-    BRD: 'Bard', ROG: 'Rogue', SHM: 'Shaman', NEC: 'Necromancer', WIZ: 'Wizard', MAG: 'Magician', ENC: 'Enchanter', BST: 'Beastlord',
-    BER: 'Berserker' };
-
-  // The classes a catalog entry names as able to use it ("CLR/112 DRU/110": class/level), as evidence of a player's class:
-  // none for what every class has ("ALL/…") or no class lists, and level 254 doesn't count (alternate abilities, whose
-  // lists don't hold: Divine Aura says Paladin though clerics use it).
-  function evidence(entry) {
-    const c = entry?.classes;
-    if (!c) return null;
-    const list = (Array.isArray(c) ? c : String(c).split(/\s+/)).map((x) => String(x).split('/'))
-      .filter(([code, level]) => code && level !== '254').map(([code]) => code);
-    return list.length && !list.includes('ALL') ? new Set(list) : null;
-  }
-
-  // A player's class from the class lists of the abilities they used (one per ability): the class most of them name, if it's
-  // the only one on top, at least 3 name it, they're at least 80% of them, and at least one names it alone. Utility
-  // spells several classes have (Gate, Shrink, illusions) don't decide it either way. Otherwise null: no guess.
-  function guess(sets) {
-    const tally = new Map();
-    for (const s of sets) for (const c of s) tally.set(c, (tally.get(c) ?? 0) + 1);
-    const [best, next] = [...tally].sort((a, b) => b[1] - a[1]);
-    if (!best || best[1] < 3 || next?.[1] === best[1] || best[1] < 0.8 * sets.length) return null;
-    if (!sets.some((s) => s.size === 1 && s.has(best[0]))) return null;
-    return { code: best[0], name: CLASSES[best[0]] ?? best[0], votes: best[1], of: sets.length };
-  }
-  const inferredText = (c) => `${c.name}, inferred: ${c.votes} of the ${plural(c.of, 'class spell')} they used in this raid ` +
-    `${c.of === 1 ? 'is' : 'are'} ${c.name} spells`;
-
-  // Every raider's class over the whole raid (all its fights: a character's class can change between raids, with Personas,
-  // not within one), once per merge and catalog: { promise, result: Map(lower name -> guess or null) once worked out }.
-  // Null when the page has no spell catalog.
-  const inferred = new WeakMap();   // the merge's segment data -> that
-  function classes(pick) {
-    const catalog = window.ForgeSpells;
-    if (!catalog?.describe || !pick?.key) return null;
-    let known = inferred.get(pick.key);
-    if (!known || known.catalog !== catalog) {
-      known = { catalog, result: undefined };
-      known.promise = infer(pick, catalog).then((result) => { known.result = result; }, (error) => {
-        console.error(error);
-        known.result = new Map();
-      });
-      inferred.set(pick.key, known);
-    }
-    return known;
-  }
-  async function infer(pick, catalog) {
-    const all = window.ForgeViews?.segments?.data?.()?.fights ?? pick.fights;
-    const got = await load({ call: pick.call, key: pick.key, fights: all.map((f) => ({ number: f.number, mobs: null })) });
-    if (!got) return new Map();
-    const used = new Map();   // lower name -> Map(lower family -> the name to ask the catalog)
-    for (const f of got.fights) {
-      const d = f.data;
-      const ours = new Set(d.raid);
-      const family = new Map(d.spells.map((s) => [s[0], s[1]]));
-      for (const [, a, s] of d.uses) {
-        if (s < 0 || !ours.has(a) || !d.names[a]) continue;
-        const mine = entry(used, lower(d.names[a]), () => new Map());
-        const key = lower(d.names[family.get(s) ?? s]);
-        if (!mine.has(key)) mine.set(key, d.names[s]);
-      }
-    }
-    const names = [...new Set([...used.values()].flatMap((m) => [...m.values()]))];
-    const told = await Promise.all(names.map((n) => Promise.resolve().then(() => catalog.describe(n)).then(evidence, () => null)));
-    const lists = new Map(names.map((n, i) => [n, told[i]]));
-    return new Map([...used].map(([who, mine]) => [who, guess([...mine.values()].map((n) => lists.get(n)).filter(Boolean))]));
-  }
+  // Classes, inferred from the spells cast over the whole raid, or from a raid dump (classes.js).
+  const { of: classes, inferredText, source } = window.ForgeClasses;
 
   function draw(root, state, got, redraw) {
     const s = sum(got);
@@ -269,6 +201,9 @@
     function link(text, onclick, cls) {
       return el('button', { type: 'button', class: `ac-link${cls ? ` ${cls}` : ''}`, onclick }, text);
     }
+    function roleContext() {
+      return { got, sum: s, pick: window.ForgeViews?.segments?.breakdown?.(), state, redraw };
+    }
 
     function everyone() {
       const list = [...s.actors.values()].filter(shownActor).sort(byUse);
@@ -313,7 +248,9 @@
           el('td', { class: 'name', 'data-spell': rankOf(f) }, link(f.name, () => pickAbility(f.name)), ranks(f)),
           el('td', { class: 'muted' }, kindName(f.kinds)), num(count(f.count), 'strong'), num(rate(f.count)),
           num(f.interrupted ? count(f.interrupted) : '—', f.interrupted ? 'bad' : ''), num(when(f.first)), num(when(f.last))
-        ], 'allSpells', 'abilities', (f) => ({ 'data-ability': f.name, 'data-count': f.count, class: state.ability === lower(f.name) ? 'on' : null }))
+        ], 'allSpells', 'abilities', (f) => ({ 'data-ability': f.name, 'data-count': f.count, class: state.ability === lower(f.name) ? 'on' : null })),
+        // Spell value, what others of their class used, and healing (roles.js).
+        window.ForgeViews?.roles?.player?.(a, roleContext())
       ];
     }
 
@@ -409,15 +346,15 @@
           : status === 'working' ? el('span', { class: 'muted' }, 'Working out classes from the spells cast…')
             : [
               rest.length ? el('button', { type: 'button', class: 'ac-same add', 'data-class': theirs.name, 'data-players': rest.length,
-                title: `${rest.map((a) => a.name).join(', ')}\n(classes inferred from the spells they cast)`,
+                title: `${rest.map((a) => a.name).join(', ')}\n(classes ${source(rest.map(classOf)).text})`,
                 onclick: () => go([...state.compare, ...rest.map((a) => a.name)]) },
               rest.length === 1 ? `+ the other ${theirs.name}, ${rest[0].name}` : `+ the ${rest.length} other ${theirs.name}s`) : null,
               groups.map(([name, list]) => el('button', {
                 type: 'button', class: `ac-same${list.length === players.length && list.every((a) => players.includes(a)) ? ' on' : ''}`,
-                'data-class': name, 'data-players': list.length, title: `${list.map((a) => a.name).join(', ')}\n(classes inferred from the spells they cast)`,
+                'data-class': name, 'data-players': list.length, title: `${list.map((a) => a.name).join(', ')}\n(classes ${source(list.map(classOf)).text})`,
                 onclick: () => go(list.map((a) => a.name))
               }, `${name} · ${list.length}`)),
-              groups.length ? el('span', { class: 'ac-cmp-inferred' }, 'inferred')
+              groups.length ? el('span', { class: 'ac-cmp-inferred' }, source(groups.flatMap(([, list]) => list.map(classOf))).mark)
                 : el('span', { class: 'muted' }, 'No class could be told for two or more players from the spells they cast.')
             ]);
 
@@ -427,9 +364,10 @@
           el('h3', {}, 'Compare players'),
           players.length > 1 ? el('span', { class: 'ac-sum' }, `${plural(players.length, 'player')} · ${duration(got.seconds)} picked`) : null),
         el('div', { class: 'ac-cmp-bar' }, picked, same),
-        el('p', { class: 'hint' }, 'Classes are inferred, not read from the game: a player\'s class is the one that the class-specific ' +
-          'spells and abilities they used in this raid agree on (the game\'s spell catalog lists who can use each). Where they don\'t ' +
-          'agree, as when a character switched class, there\'s no guess.')
+        el('p', { class: 'hint' }, (raiders.some((a) => classOf(a)?.dump) ? 'Classes from raid dump are the game\'s own, from the raid\'s ' +
+          'roster it saved; the others are inferred, not ' : 'Classes are inferred, not ') + 'read from the game: a player\'s class is the ' +
+          'one that the class-specific spells and abilities they used in this raid agree on (the game\'s spell catalog lists who can use ' +
+          'each). Where they don\'t agree, as when a character switched class, there\'s no guess.')
       ];
       if (players.length < 2) {
         parts.push(el('p', { class: 'notice ac-cmp-few' }, players.length ? `Add another player to compare with ${players[0].name}.`
@@ -503,7 +441,9 @@
           `${count(order.length - common)} by only ${players.length === 2 ? 'one' : 'some'} (Used by says who). Each over the ` +
           `${duration(got.seconds)} picked, the same for everyone; hover for the count. The most in a row is in bold.`),
         table(heads, [everything, ...order], cells, 'allSpells', 'abilities', (f) => f.all ? { class: 'ac-cmp-all' }
-          : { 'data-ability': f.name, 'data-users': f.by.size, class: f.by.size < players.length ? 'some' : null }));
+          : { 'data-ability': f.name, 'data-users': f.by.size, class: f.by.size < players.length ? 'some' : null }),
+        // Damage per use of every spell and the healers' figures side by side (roles.js).
+        window.ForgeViews?.roles?.compare?.(players, roleContext()));
       return parts;
     }
 
@@ -570,6 +510,9 @@
     event.stopImmediatePropagation();
     document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: 'abilities', compare: live.compare.join(',') || NOBODY } }));
   }, true);
+
+  // A raid dump's classes came or went (classes.js): Compare and the players' spell value show classes.
+  document.addEventListener('forge:classes', () => view.redraw());
 
   window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { abilities: { show: view.show, clear: view.clear } });
 })();

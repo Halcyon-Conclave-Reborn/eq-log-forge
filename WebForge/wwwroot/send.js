@@ -6,7 +6,9 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const isLog = (name) => /^eqlog_.*\.txt$/i.test(name);
+  // EverQuest's own logs, and the older parts of them a log archiver keeps (EQLogParser's, gzipped by default:
+  // eqlog_Name_server_yyyyMMddHHmm_ssfff.txt.gz).
+  const isLog = (name) => /^eqlog_.*\.txt(\.gz)?$/i.test(name);
   const STALE = /NotReadable|could not be read|\bEIO\b/i;
   const RAIDS = 9;
   const LOGS = 8;
@@ -21,6 +23,7 @@
     identities: {},     // log id -> { character, server } given for renamed logs, so a restarted engine can be told again
     main: null,         // the chosen character's log
     raids: [],
+    cut: null,          // the raid matched to the raid page, when the log's files begin or end inside it
     raid: null,         // the raid picked (Bridge RaidSession)
     part: null,         // the chosen character's lines for the raid
     checks: new Map(),  // other log id -> why it isn't in the zip, or code 'boxed'
@@ -59,6 +62,14 @@
     return `${DAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}${year}`;
   };
   const length = (ms) => `${Math.floor(ms / 3600000)}h ${pad(Math.floor(ms / 60000) % 60)}m`;
+  // How long a gap is in words: exact under an hour, else to the nearest 5 minutes.
+  const gap = (minutes) => {
+    const plural = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+    if (minutes < 60) return plural(minutes, 'minute');
+    const rounded = Math.round(minutes / 5) * 5;
+    return plural(Math.floor(rounded / 60), 'hour') + (rounded % 60 ? ` ${plural(rounded % 60, 'minute')}` : '');
+  };
+  const listing = (names) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
   const count = (n) => n.toLocaleString('en-US');
   const size = (bytes) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
   // When a file was last written: the engine compares it with the log's own times, which are this computer's wall clock.
@@ -124,6 +135,7 @@
     <section class="card" id="send-raid" hidden>
       <h2><span class="badge">3</span> Pick the raid</h2>
       <p id="send-raid-note" class="hint" hidden></p>
+      <p id="send-raid-cut" class="notice warn" role="status" hidden></p>
       <ul id="send-raids" class="choices"></ul>
       <button type="button" id="send-more-raids" class="link" hidden></button>
     </section>
@@ -540,8 +552,9 @@
 
   // ---------- Step 1 and 2: logs and the character ----------
 
-  // Each choice adds to the list, so characters boxed from different EverQuest folders can share one zip. The same log
-  // chosen twice keeps the copy written last.
+  // Each choice adds to the list, so characters boxed from different EverQuest folders can share one zip. Files of a
+  // character already listed add to its log (another install or computer, or an archive folder), unless they're copies
+  // of it: then the fuller copy stays.
   async function add(items) {
     status(null);
     const before = state.refused.length;
@@ -558,9 +571,7 @@
       state.refused = result.refused;
       kept += result.kept;
     }
-    const notes = state.refused.slice(before).map((out) => out.code === 'older'
-      ? `Left out the copy of ${out.label} just chosen: the one already listed was written more recently.`
-      : `${out.label}: ${out.text}`);
+    const notes = state.refused.slice(before).map((out) => out.code === 'older' ? out.text : `${out.label}: ${out.text}`);
     labelPickers();
     if (kept > 0) showLogs();
     const older = state.refused.slice(before).some((out) => out.code === 'older');
@@ -578,8 +589,17 @@
     $('send-start-over').hidden = !any;
   }
 
-  const installs = () => new Set(state.logs.map((log) => log.install)).size;
-  const where = (log) => log.label + (installs() > 1 && log.install ? `  ·  in ${log.install}` : '');
+  const installs = () => new Set(state.logs.flatMap((log) => log.files.map((file) => file.install))).size;
+  // A log's files, and the EverQuest folders they're in when the logs come from more than one.
+  const where = (log) => {
+    const shown = installs() > 1;
+    const folders = new Set(log.files.map((file) => file.install));
+    const one = folders.size === 1 && shown && log.install ? `  ·  in ${log.install}` : '';
+    return listing(log.files.map((file) => file.label +
+      (folders.size > 1 && shown && file.install ? ` in ${file.install}` : ''))) + one;
+  };
+  // A part of the zip or another raider's log: its file, or how many it came from.
+  const fileOf = (x) => x.files.length > 1 ? `${x.files.length} files` : x.label;
   const logOf = (id) => state.logs.find((log) => log.id === id);
 
   function showLogs() {
@@ -601,7 +621,8 @@
     for (const log of state.logs.slice(0, shown)) {
       const button = el('button', { type: 'button', 'data-id': log.id },
         el('span', { class: 'title' }, log.needsIdentity ? 'Renamed log' : log.character,
-          log.needsIdentity ? null : el('span', { class: 'tag' }, `  ${log.server}`)),
+          log.needsIdentity ? null : el('span', { class: 'tag' }, `  ${log.server}`),
+          log.files.length > 1 ? el('span', { class: 'tag' }, ` · ${log.files.length} files`) : null),
         el('span', { class: 'side' }, `${day(log.written)}, ${clock(log.written)}` + (log.size ? ` · ${size(log.size)}` : '')),
         el('span', { class: 'detail' }, where(log)));
       if (log.id === state.main?.id) button.classList.add('chosen');
@@ -678,6 +699,7 @@
     show(3);
     $('send-raids').replaceChildren();
     $('send-raid-note').hidden = true;
+    $('send-raid-cut').hidden = true;
     $('send-more-raids').hidden = true;
     status(null);
     working(`Looking for raids in ${log.size ? `${size(log.size)} of ` : ''}${log.character}'s log…`);
@@ -718,6 +740,10 @@
     $('send-raid-note').textContent = notes.join(' ');
     $('send-raid-note').hidden = notes.length === 0;
     $('send-raid-note').classList.toggle('matched', match !== null);
+    // Shown while the raid it's about is the one picked.
+    state.cut = match?.cut ? match.session : null;
+    $('send-raid-cut').textContent = match?.cut ? cutNote(match.cut) : '';
+    $('send-raid-cut').hidden = !match?.cut;
     state.raids = raids;
     const at = match ? raids.findIndex((raid) => same(raid, match.session)) : -1;
     listRaids(Math.max(RAIDS, at + 1));
@@ -758,15 +784,40 @@
       : match.known ? ` (your computer's time zone is ${span} ${match.hours < 0 ? 'ahead of' : 'behind'} ${theirs}, so ` +
         `your log's times are ${span} ${match.hours < 0 ? 'later' : 'earlier'})`
       : ` (your log's times are ${span} ${match.hours > 0 ? 'earlier' : 'later'} than ${theirs}, as from another time zone)`;
+    // Where the log itself stops or starts there, the warning below says so instead.
     const how = {
       whole: `lines up with this raid page's ${when(page)}${zone}`,
-      start: `starts with this raid page's ${when(page)}${zone}, and you left before it ended`,
-      end: `ends with this raid page's ${when(page)}${zone}; you joined after it began`
+      start: `starts with this raid page's ${when(page)}${zone}` + (match.cut?.ends ? '' : ', and you left before it ended'),
+      end: `ends with this raid page's ${when(page)}${zone}` + (match.cut?.begins ? '' : '; you joined after it began')
     }[match.fit] ?? `overlaps this raid page's ${when(page)}${zone} for ${length(match.overlap * 60000)}`;
     const parts = match.parts.map((p) => `${clock(p.start)} – ${clock(p.end)}`);
     const relogged = parts.length < 2 ? '' : ` You logged out and back in during it, so your log has it in ${parts.length} ` +
       `parts (${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}): they're sent together as one clip.`;
     return `Picked ${day(s.start)}, ${clock(s.start)} – ${clock(s.end)}: it ${how}.${relogged} Not the right raid? Pick another.`;
+  }
+
+  // The raid starts late or stops early because the log's files do (Bridge SendCut), not because the raider joined late
+  // or left: the rest may be in another file. Times are on the raider's clock.
+  const ELSEWHERE = "another EverQuest install or computer, or an archive folder if you use EQLogParser's log archiving";
+  function cutNote(cut) {
+    if (cut.begins && cut.ends) {
+      return `Your log starts at ${clock(cut.begins)}, ${gap(cut.late)} after this raid began, and ends at ` +
+        `${clock(cut.ends)}, ${gap(cut.early)} before it ended. If the rest is in other files — ${ELSEWHERE} — add ` +
+        'those files too.';
+    }
+    return cut.ends
+      ? `Your log ends at ${clock(cut.ends)}, ${gap(cut.early)} before this raid ended. If the rest is in another ` +
+        `file — ${ELSEWHERE} — add that file too.`
+      : `Your log starts at ${clock(cut.begins)}, ${gap(cut.late)} after this raid began. If the start is in another ` +
+        `file — ${ELSEWHERE} — add that file too.`;
+  }
+
+  // The same for another raider's log (Bridge OtherRaider), on their clock as the rest of its row.
+  function theirCut(cut) {
+    const starts = cut.begins && `starts at ${clock(cut.begins)}, ${gap(cut.late)} after this raid began`;
+    const ends = cut.ends && `ends at ${clock(cut.ends)}, ${gap(cut.early)} before ${starts ? 'it' : 'this raid'} ended`;
+    return `Their log ${[starts, ends].filter(Boolean).join(', and ')}. If they have the rest in ` +
+      `${starts && ends ? 'other files, add those' : 'another file, add it'} too.`;
   }
 
   function listRaids(limit) {
@@ -780,6 +831,7 @@
         el('span', { class: 'side' }, `${length(wall(raid.end) - wall(raid.start))} · ${raid.kind}${extra}`));
       button.addEventListener('click', () => {
         choose(list, button);
+        $('send-raid-cut').hidden = !state.cut || !same(raid, state.cut);
         busy(() => clipRaid(raid));
       });
       list.append(el('li', {}, button));
@@ -860,7 +912,7 @@
         if (options.destination.preview) busy(preview);
       });
       return el('li', {}, el('label', {}, box, el('span', {}, el('strong', {}, part.character),
-        el('span', { class: 'detail' }, `  ${count(part.combat)} combat lines · ${part.label}`))));
+        el('span', { class: 'detail' }, `  ${count(part.combat)} combat lines · ${fileOf(part)}`))));
     }));
     $('send-boxed').hidden = state.boxed.length === 0;
   }
@@ -937,7 +989,10 @@
   // elsewhere they're explained. A renamed one is asked for its character first. One last written before the raid
   // began, by the raider's clock, can still hold it on a clock up to 12 hours behind (RaidWindowMatch's furthest).
   const takesOthers = () => typeof options.destination.deliverOther === 'function';
-  const foreign = (log) => !log.install || log.install !== state.main.install;
+  const foreign = (log) => {
+    const mine = new Set(state.main.files.map((file) => file.install).filter(Boolean));
+    return !log.files.some((file) => mine.has(file.install));
+  };
   const MAYBE = ['nolines', 'littlecombat', 'renamed'];
   const CLOCKS_APART = 12 * 3600000;
   const maybe = (log) => {
@@ -1011,8 +1066,9 @@
     const relogged = o.parts > 1 ? `, in ${o.parts} parts (logged out and back in)` : '';
     return el('li', { 'data-id': o.id }, el('label', {}, box, el('span', {}, el('strong', {}, o.character),
       el('span', { class: 'detail' }, `  ${day(s.start)}, ${clock(s.start)} – ${clock(s.end)} ${offset(o)}${relogged} · ` +
-        `${count(o.part.kept)} lines · ${o.label}`),
-      sent ? el('span', { class: 'tag sent' }, '  Sent') : null)));
+        `${count(o.part.kept)} lines · ${fileOf(o)}`),
+      sent ? el('span', { class: 'tag sent' }, '  Sent') : null,
+      o.cut ? el('span', { class: 'cut' }, theirCut(o.cut)) : null)));
   }
 
   // A renamed log can go as another raider's once it's known whose it is.

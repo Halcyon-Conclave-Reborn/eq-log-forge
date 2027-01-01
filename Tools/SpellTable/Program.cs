@@ -67,7 +67,8 @@ int? Seconds(Spell spell) => spell.DurationTicks is > 0 and < 72000 ? spell.Dura
 // Spells a log can name: anything with a message, anything a class casts, and what a log shows cast or activated
 // (every named spell; the names are what logs print).
 var sources = spells.Where(s => !string.IsNullOrWhiteSpace(s.Name)).Select(s => new SpellSource(s.ID, s.Name.Trim(), Seconds(s),
-    s.Beneficial, (int)Math.Ceiling(s.CastingTime), Messages(s).Self, Messages(s).Other, Messages(s).Gone) { PlayerSpell = !string.IsNullOrEmpty(s.ClassesLevels) }).ToList();
+    s.Beneficial, (int)Math.Ceiling(s.CastingTime), Messages(s).Self, Messages(s).Other, Messages(s).Gone)
+    { PlayerSpell = !string.IsNullOrEmpty(s.ClassesLevels), CastMilliseconds = (int)Math.Round(s.CastingTime * 1000) }).ToList();
 var bytes = SpellTable.Build(sources);
 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(core))!);
 File.WriteAllBytes(core, bytes);
