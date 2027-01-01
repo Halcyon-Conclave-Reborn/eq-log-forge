@@ -86,6 +86,8 @@ const commands = {
   actions: ({ number }) => JSON.parse(bridge.Actions(number)),
   // One fight's mez breaks and mez landings, for the Crowd Control tab (cc.js).
   cc: ({ number }) => JSON.parse(bridge.CrowdControl(number)),
+  // One fight's swings at the raid, aggro abilities, aggro pulls and early deaths, for the Tanking tab (tanking.js).
+  tanking: ({ number }) => JSON.parse(bridge.Tanking(number)),
   // The Loot view (loot.js).
   loot: ({ settings }) => JSON.parse(bridge.Loot(settings)),
   lootHolders: ({ query }) => JSON.parse(bridge.LootHolders(query)),

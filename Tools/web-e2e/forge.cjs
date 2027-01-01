@@ -14,9 +14,11 @@
 // in the same order, killed: null for "Not killed"); clicking the first must pick its fight on the timeline and in Fights
 // (encounters.png), and the copied summary note must name each expected kill. The segment picker's sums must add up
 // (segments.cjs; segments.png, segments-kills.png), and so must every pick's player breakdowns, which must also match each
-// fight's detail in Fights (breakdown.cjs; breakdown-*.png). Each view is read in its tab of the report, every tab must
-// open, the Damage Done, Healing and Damage Taken tables must match the Summary, and Back/Forward must step through the
-// tabs and open rows (tabs.cjs; tab-*.png, meter-*.png). Choosing a boss must also pick its fights in the fight picker.
+// fight's detail in Fights (breakdown.cjs; breakdown-*.png). The fight bar must say what's picked in words, and its strip
+// of fights, Previous and Next, ← and → and Whole raid must pick what they say (navigation.cjs; nav.png, nav-pinned.png).
+// Each view is read in its tab of the report, every tab must open, the Damage Done, Healing and Damage Taken tables must
+// match the Summary, and Back/Forward must step through the tabs and open rows (tabs.cjs; tab-*.png, meter-*.png).
+// Choosing a boss must also pick its fights in the fight picker.
 // The Deaths tab's timelines must match the downloaded master log (deaths.cjs; deaths.png, deaths-detail.png). The Events
 // tab's rows must be the downloaded master log's lines fight by fight, and its filters and clicks must work (events.cjs;
 // events-1280.png, events-1920.png). Healing's Overheal and Overheal % must be what the breakdowns and the master log
@@ -27,6 +29,8 @@
 // The Crowd Control tab's mez breaks and landings must be the downloaded master log's, and its filters and Events links
 // must work; a raider's own case, local-data/mez.json beside CONFIG, must show exactly its logs' (cc.cjs; cc.png,
 // mez/cc-1280.png, mez/cc-1920.png).
+// The Tanking tab must add up to each fight's tanking, agree with its actions and the downloaded master log's melee swings,
+// taunts and aggro landings, and show a case's facts; so must the facts file's extra cases (tanking.cjs; tanking*.png).
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -34,6 +38,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { checkSegments } = require('./segments.cjs');
+const { checkNavigation } = require('./navigation.cjs');
 const { checkEvents } = require('./events.cjs');
 const { checkTabs, checkDeathBadge } = require('./tabs.cjs');
 const { showView } = require('./views.cjs');
@@ -42,6 +47,7 @@ const { checkOverheal } = require('./overheal.cjs');
 const { checkGraphs } = require('./graphs.cjs');
 const actions = require('./actions.cjs');
 const cc = require('./cc.cjs');
+const tanking = require('./tanking.cjs');
 
 const [site, out, configPath = path.join(__dirname, '..', 'local.json')] = process.argv.slice(2);
 if (!site || !out) throw new Error('Usage: node forge.cjs SITE_FOLDER OUTPUT_FOLDER [CONFIG]');
@@ -156,6 +162,9 @@ function native(c, start, end, folder) {
     const start = await page.inputValue('#start');
     const end = await page.inputValue('#end');
     r.window = `${start} – ${end}`;
+    for (const [box, label] of [['#start', 'From'], ['#end', 'To']]) {
+      if (!(await page.locator(box).isVisible())) problems.push(`${c.name}: the ${label} box is hidden`);
+    }
 
     if (c.cancel) {
       // Cancel part-way through a merge, then again while the engine restarts: the page must end up with the same files
@@ -365,6 +374,9 @@ function native(c, start, end, folder) {
     const segments = await checkSegments(page, folder);
     r.segments = segments.r;
     problems.push(...segments.problems.map((p) => `${c.name}: segments: ${p}`));
+    const navigation = await checkNavigation(page, folder);
+    r.navigation = navigation.r;
+    problems.push(...navigation.problems.map((p) => `${c.name}: navigation: ${p}`));
     const graphs = await checkGraphs(page, folder);
     r.graphs = graphs.r;
     problems.push(...graphs.problems.map((p) => `${c.name}: graphs: ${p}`));
@@ -379,6 +391,11 @@ function native(c, start, end, folder) {
     r.actions = { bytes: actionData.bytes, largest: actionData.largest, views: actionViews.r };
     problems.push(...[...actionData.problems, ...actionViews.problems].map((p) => `${c.name}: actions: ${p}`));
     if (!Object.keys(results).length) problems.push(...(await actions.checkSample(context, page.url(), folder)).map((p) => `actions: ${p}`));
+
+    // Tanking (tanking.cjs); the swings, taunts and landings are checked against the master log once it's downloaded.
+    const tank = await tanking.checkCase(page, folder, c.name, configPath);
+    r.tanking = tank.r;
+    problems.push(...tank.problems.map((p) => `${c.name}: tanking: ${p}`));
 
     await showView(page, 'logs');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
@@ -402,6 +419,9 @@ function native(c, start, end, folder) {
     const sums = (key) => actionData.fights.reduce((n, f) => n + f[key], 0);
     Object.assign(r.actions, cast.r, Object.fromEntries(['abilities', 'interrupts', 'landings', 'carried', 'timed', 'fades', 'deaths'].map((k) => [k, sums(k)])));
     problems.push(...cast.problems.map((p) => `${c.name}: actions: ${p}`));
+    const tankLog = tanking.countLog(web.toString('utf8'), tank.fights);
+    Object.assign(r.tanking, tankLog.r);
+    problems.push(...tankLog.problems.map((p) => `${c.name}: tanking: ${p}`));
     if (!r.identical || !r.sameName) problems.push(`${c.name}: web master log differs from the command-line Forge`);
 
     // The Deaths tab, every death against the master log (deaths.cjs; deaths.png, deaths-detail.png).
@@ -436,6 +456,10 @@ function native(c, start, end, folder) {
   const mez = await cc.checkPrivate(browser, base, configPath, path.join(out, 'mez'));
   results.mez = mez.r;
   problems.push(...mez.problems.map((p) => `mez: ${p}`));
+  // The facts file's extra cases for the Tanking tab, when there are any (tanking.cjs).
+  const extra = await tanking.checkExtra(browser, base, out, configPath);
+  if (Object.keys(extra.r).length) results.tankingExtra = extra.r;
+  problems.push(...extra.problems.map((p) => `tanking: ${p}`));
   await browser.close();
   server.close();
   console.log(JSON.stringify({ results, problems }, null, 2));
