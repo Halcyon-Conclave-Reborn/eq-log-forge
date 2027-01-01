@@ -10,18 +10,21 @@ public sealed record SpellSource(int Id, string Name, int? DurationSeconds, bool
 {
     // A class can cast it, so the table names its family even when no message does.
     public bool PlayerSpell { get; init; }
+    // Its cast time to the millisecond; 0 takes CastSeconds.
+    public int CastMilliseconds { get; init; }
 }
 
 // The game's spell messages as Forge reads logs with them: each message and the spell families that use it, and per
-// family its name, longest duration, longest cast and whether it helps. This is Daybreak Game Company's data, taken from
-// a raider's own spells_us.txt and spells_us_str.txt by Tools/SpellTable and embedded in Core as SpellTable.bin.
+// family its name, longest duration, longest cast (to the millisecond too, a class's own version's when it has one) and
+// whether it helps. This is Daybreak Game Company's data, taken from a raider's own spells_us.txt and spells_us_str.txt
+// by Tools/SpellTable and embedded in Core as SpellTable.bin.
 public sealed partial class SpellTable
 {
     // A message shared by more families than this names no spell ("X staggers." is hundreds of stuns) unless a cast of
     // one of them comes just before it (AttributeCasters).
     public const int MaxFamiliesPerMessage = 3;
     private const string Magic = "FSPL";
-    private const byte Version = 4;
+    private const byte Version = 5;
 
     private readonly string[] names;
     private readonly byte[] castSeconds;
@@ -52,7 +55,7 @@ public sealed partial class SpellTable
 
     private sealed record Group(string[] Texts, int[][] Families);
 
-    private SpellTable(string[] names, int[] durations, byte[] beneficial, byte[] castSeconds, int[] ids,
+    private SpellTable(string[] names, int[] durations, byte[] beneficial, byte[] castSeconds, int[] castMilliseconds, int[] ids,
         Group other, Group self, int[] selfOther, int[][] selfSeen, Group gone)
     {
         this.selfSeen = selfSeen;
@@ -83,14 +86,15 @@ public sealed partial class SpellTable
         selfLookup = selfByText.GetAlternateLookup<ReadOnlySpan<char>>();
         goneLookup = goneByText.GetAlternateLookup<ReadOnlySpan<char>>();
         book = new(() => new(names.Select((name, i) => new SpellInfo(name, durations[i] > 0 ? durations[i] : null,
-            beneficial[i] switch { 0 => false, 1 => true, _ => null }) { Id = ids[i] > 0 ? ids[i] : null })));
+            beneficial[i] switch { 0 => false, 1 => true, _ => null })
+            { Id = ids[i] > 0 ? ids[i] : null, CastMilliseconds = castMilliseconds[i] })));
     }
 
     private static SpellTable LoadEmbedded()
     {
         using var stream = typeof(SpellTable).Assembly.GetManifestResourceStream("Forge.SpellTable.bin");
         Group none = new([], []);
-        return stream is null ? new([], [], [], [], [], none, none, [], [], none) : Load(stream);
+        return stream is null ? new([], [], [], [], [], [], none, none, [], [], none) : Load(stream);
     }
 
     public static SpellTable Load(Stream stream)
@@ -114,6 +118,7 @@ public sealed partial class SpellTable
         var durations = Numbers(count);
         var beneficial = reader.ReadBytes(count);
         var cast = reader.ReadBytes(count);
+        var castMilliseconds = Numbers(count);
         var ids = Numbers(count);
         Group Read()
         {
@@ -127,7 +132,7 @@ public sealed partial class SpellTable
         var self = Read();
         var selfOther = Numbers(self.Texts.Length).Select(i => i - 1).ToArray();
         var selfSeen = Numbers(self.Texts.Length).Select(n => Numbers(n)).ToArray();
-        return new(names, durations, beneficial, cast, ids, other, self, selfOther, selfSeen, Read());
+        return new(names, durations, beneficial, cast, castMilliseconds, ids, other, self, selfOther, selfSeen, Read());
     }
 
     // FNV-1a over the lower-cased message read from its last character back to its first, so one backward pass over a
@@ -148,7 +153,8 @@ public sealed partial class SpellTable
     public static byte[] Build(IEnumerable<SpellSource> spells)
     {
         var names = StringComparer.OrdinalIgnoreCase;
-        var stats = new Dictionary<string, (int Duration, int Beneficial, int Cast, int Id)>(names);
+        // Ms: the longest cast to the millisecond; PlayerMs: the longest of a class's own versions, -1 without one.
+        var stats = new Dictionary<string, (int Duration, int Beneficial, int Cast, int Id, int Ms, int PlayerMs)>(names);
         var known = new List<(string Family, SpellSource Spell)>();
         foreach (var spell in spells)
         {
@@ -157,9 +163,12 @@ public sealed partial class SpellTable
             var family = SpellBook.Family(name);
             if (Junk(family)) continue;
             var (seconds, helps, cast) = (spell.DurationSeconds ?? 0, spell.Beneficial ? 1 : 0, Math.Clamp(spell.CastSeconds, 0, 255));
+            var ms = Math.Max(0, spell.CastMilliseconds > 0 ? spell.CastMilliseconds : spell.CastSeconds * 1000);
+            var playerMs = spell.PlayerSpell ? ms : -1;
             stats[family] = stats.TryGetValue(family, out var seen)
-                ? (Math.Max(seen.Duration, seconds), seen.Beneficial == helps ? helps : 2, Math.Max(seen.Cast, cast), Math.Min(seen.Id, spell.Id))
-                : (seconds, helps, cast, spell.Id);
+                ? (Math.Max(seen.Duration, seconds), seen.Beneficial == helps ? helps : 2, Math.Max(seen.Cast, cast), Math.Min(seen.Id, spell.Id),
+                    Math.Max(seen.Ms, ms), Math.Max(seen.PlayerMs, playerMs))
+                : (seconds, helps, cast, spell.Id, ms, playerMs);
             known.Add((family, spell));
         }
         var members = known.Where(k => k.Spell.PlayerSpell).Select(k => k.Family).Distinct(names)
@@ -209,7 +218,7 @@ public sealed partial class SpellTable
         var index = list.Select((n, i) => (n, i)).ToDictionary(p => p.n, p => p.i, names);
         var merged = list.Select(name => members[name].Select(m => stats[m]).Aggregate((a, b) =>
             (Math.Max(a.Duration, b.Duration), a.Beneficial == b.Beneficial ? a.Beneficial : 2, Math.Max(a.Cast, b.Cast),
-                Math.Min(a.Id, b.Id)))).ToArray();
+                Math.Min(a.Id, b.Id), Math.Max(a.Ms, b.Ms), Math.Max(a.PlayerMs, b.PlayerMs)))).ToArray();
 
         using var output = new MemoryStream();
         using (var deflate = new DeflateStream(output, CompressionLevel.SmallestSize, leaveOpen: true))
@@ -222,6 +231,7 @@ public sealed partial class SpellTable
             foreach (var stat in merged) writer.Write7BitEncodedInt(stat.Duration);
             foreach (var stat in merged) writer.Write((byte)stat.Beneficial);
             foreach (var stat in merged) writer.Write((byte)stat.Cast);
+            foreach (var stat in merged) writer.Write7BitEncodedInt(stat.PlayerMs >= 0 ? stat.PlayerMs : stat.Ms);
             foreach (var stat in merged) writer.Write7BitEncodedInt(stat.Id);
             void Write((string Text, string[] Labels)[] group)
             {

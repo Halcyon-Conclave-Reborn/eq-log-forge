@@ -92,18 +92,17 @@
   function head() {
     return el('div', { class: 'enc-head' },
       el('h2', {}, crown(), 'Encounters'),
-      el('p', { class: 'hint' }, 'The named bosses the raid fought for a while, by the game\'s raid they belong to. ' +
+      el('p', { class: 'hint' }, 'The bosses of the game\'s raids the raid fought for a while, by raid. ' +
         (state.storedFights ? 'Choose one to see its kill, or its last pull, on the coverage timeline and in Fights.'
           : 'Choose one to see its stretch on the coverage timeline and in Fights.')));
   }
 
-  // Raids in the order the raid first fought in them; bosses outside any raid the game names go by their zone.
+  // Raids in the order the raid first fought in them.
   function groups(rows) {
     const found = new Map();
     for (const row of rows) {
-      const key = row.raid ? `raid:${row.raid}` : `zone:${row.zone ?? ''}`;
-      if (!found.has(key)) found.set(key, { raid: row.raid, zones: [], rows: [] });
-      const group = found.get(key);
+      if (!found.has(row.raid)) found.set(row.raid, { raid: row.raid, zones: [], rows: [] });
+      const group = found.get(row.raid);
       group.rows.push(row);
       if (row.zone && !group.zones.includes(row.zone)) group.zones.push(row.zone);
     }
@@ -112,14 +111,15 @@
 
   function render() {
     const view = state.view;
-    const rows = view.encounters;
+    // A named mob fought outside the game's raids is trash; raid pages built before that still list it, with no raid.
+    const rows = view.encounters.filter((r) => r.raid);
     if (!rows.length) {
-      root.replaceChildren(head(), el('p', { class: 'notice' }, 'No boss found: no named NPC was fought for long in this ' +
-        'raid. Trash and short pulls are left out.'));
+      root.replaceChildren(head(), el('p', { class: 'notice' }, 'No raid boss found: no boss of the game\'s raids was fought ' +
+        'for long in this raid. Trash, named mobs outside those raids and short pulls are left out.'));
       return;
     }
     const killed = rows.filter((r) => r.killed).length;
-    const raids = new Set(rows.map((r) => r.raid).filter(Boolean)).size;
+    const raids = new Set(rows.map((r) => r.raid)).size;
     const summary = el('div', { class: 'enc-stats' },
       stat(String(rows.length), rows.length === 1 ? 'Encounter' : 'Encounters'),
       stat(String(killed), 'Killed', killed ? 'good' : null),
@@ -149,11 +149,11 @@
 
   function group(g) {
     const killed = g.rows.filter((r) => r.killed).length;
-    return el('section', { class: `enc-group${g.raid ? '' : ' other'}` },
+    return el('section', { class: 'enc-group' },
       el('header', { class: 'enc-group-head' },
-        el('span', { class: 'kind' }, g.raid ? 'Raid' : 'Named'),
-        el('h3', {}, g.raid ?? g.zones[0] ?? 'Zone not seen'),
-        g.raid && g.zones.length ? el('span', { class: 'zone' }, g.zones.join(' · ')) : null,
+        el('span', { class: 'kind' }, 'Raid'),
+        el('h3', {}, g.raid),
+        g.zones.length ? el('span', { class: 'zone' }, g.zones.join(' · ')) : null,
         el('span', { class: 'side' }, `${killed} of ${g.rows.length} killed`)),
       el('ol', { class: 'enc-rows' }, g.rows.map((r) => el('li', {}, row(r)))));
   }
