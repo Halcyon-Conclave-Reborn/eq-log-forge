@@ -1872,3 +1872,7 @@ details.cc-landings > summary { font-size: 1rem; font-weight: 600; margin-bottom
 .tk-chip.aggro { border-color: rgba(232, 184, 90, 0.6); color: var(--gold-2); }
 .tk-chip.hate { border-color: rgba(240, 128, 128, 0.6); }
 .tk-hate { color: var(--red); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; }
+
+/* partial: a raider's log in several files (send.js): where the log stops or starts inside the raid page's raid */
+#send-raid-cut { margin: 0 0 12px; }
+#send-others-list .cut { display: block; color: var(--gold-2); font-size: 0.9rem; margin-top: 2px; }

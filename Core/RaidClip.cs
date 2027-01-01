@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 
 namespace Forge;
 
@@ -12,9 +13,10 @@ public sealed record ClipResult(string Path, IReadOnlyList<ClipPart> Parts)
 public sealed class ClipPart
 {
     internal ClipPart(LogSource source, DateTime start, string entry, byte[] text, int kept, int scanned, int combat,
-        DateTime first, DateTime last)
+        DateTime first, DateTime last, IReadOnlyList<LogSource>? sources = null)
     {
         Source = source;
+        Sources = sources ?? [source];
         Start = start;
         Entry = entry;
         Text = text;
@@ -26,6 +28,8 @@ public sealed class ClipPart
     }
 
     public LogSource Source { get; }
+    // Every file the lines came from: more than one when the character's log is split across files.
+    public IReadOnlyList<LogSource> Sources { get; }
     public DateTime Start { get; }
     // The file name inside the archive. Forge reads the character and server from it.
     public string Entry { get; }
@@ -70,6 +74,48 @@ public static class RaidClip
         return Copy(source, start, end, start - Lead, end + Tail, Name(source, start) + ".txt", token);
     }
 
+    // One character's log in several files (EverQuest started a new file after a relog, the raider played on another
+    // install or computer, or a log archiver moved the older part away): the raid's lines from all of them, as from one
+    // log. Mob speech is told from every file's lines together. A line in more than one file (a copy, or an older copy
+    // of the same log) is kept once: as many times as the file holding it most often has it.
+    public static ClipPart Collect(IReadOnlyList<LogSource> parts, DateTime start, DateTime end, CancellationToken token = default)
+    {
+        if (parts.Count == 0) throw new ArgumentException("Choose a log first.");
+        if (parts.Count == 1) return Collect(parts[0], start, end, token);
+        if (parts.Any(p => p.NeedsIdentity)) throw new ArgumentException("Choose the character who recorded this log first.");
+        var lead = parts[0];
+        if (parts.Any(p => !p.Character.Equals(lead.Character, StringComparison.OrdinalIgnoreCase) ||
+                !p.Server.Equals(lead.Server, StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("Those files are different characters' logs.");
+        if (end < start) throw new ArgumentException("The raid ends before it starts.");
+        var speakers = new MobSpeech(lead.Character);
+        var found = parts.Select(p => Gather(p, lead.Character, start, end, start - Lead, end + Tail, speakers, token,
+            count: true)).ToList();
+        speakers.Finish();
+        // The file that begins first goes first, so one second's lines on both sides of a cut stay in order.
+        var ranked = found.Select((f, i) => (Found: f, Index: i)).OrderBy(f => f.Found.Began ?? DateTime.MaxValue)
+            .ThenBy(f => f.Index).Select(f => f.Found).ToList();
+        var lines = Merge(ranked.Select(f => Kept(f, lead.Character, speakers, null)).ToList(), l => l.Time, l => l.Line);
+        // The last zone entered before the raid in any of the files, and a loading screen after it.
+        var before = new List<(DateTime Time, int Rank, bool Zone, string Line)>();
+        for (var rank = 0; rank < ranked.Count; rank++)
+        {
+            if (ranked[rank].Zone is { } entered) before.Add((entered.Time, rank, true, entered.Line));
+            if (ranked[rank].Loading is { } screen) before.Add((screen.Time, rank, false, screen.Line));
+        }
+        string? zone = null, loading = null;
+        foreach (var e in before.OrderBy(e => e.Time).ThenBy(e => e.Rank).ThenBy(e => !e.Zone))
+        {
+            if (e.Zone) zone = e.Line;
+            loading = e.Zone ? null : e.Line;
+        }
+        var most = new Dictionary<ulong, int>();
+        foreach (var f in found)
+            foreach (var (hash, n) in f.Seen!)
+                if (n > most.GetValueOrDefault(hash)) most[hash] = n;
+        return Part(lead, start, Name(lead, start) + ".txt", lines, most.Values.Sum(), zone, loading, sources: parts);
+    }
+
     // The whole log through the same allowlist, for the shared-raid server: whatever someone uploads, only these lines
     // are kept. A clip made by Collect passes through unchanged. entry is the file name to give it in an archive.
     // budget, shared by every log of one upload, stops a small zip that expands to gigabytes.
@@ -84,48 +130,82 @@ public static class RaidClip
     private static ClipPart Copy(LogSource source, DateTime start, DateTime end, DateTime from, DateTime to, string entry,
         CancellationToken token, ClipBudget? budget = null)
     {
-        int scanned = 0, combat = 0;
-        var lines = new List<(int Number, DateTime Time, string Line)>();
-        var said = new List<(int Number, DateTime Time, string Line, string Action)>();
         var speakers = new MobSpeech(source.Character);
-        // The last zone entered before the raid tells the parser where the raid began.
-        string? zone = null, loading = null;
+        var found = Gather(source, source.Character, start, end, from, to, speakers, token, budget);
+        speakers.Finish();
+        return Part(source, start, entry, Kept(found, source.Character, speakers, budget), found.Scanned,
+            found.Zone?.Line, found.Loading?.Line, budget);
+    }
+
+    private readonly record struct Candidate(int Number, DateTime Time, string Line, bool Combat);
+
+    // What one file holds for a clip. Lines: the lines kept as they were read, before mob speech is decided. Said:
+    // lines that may be a mob speaking. Zone: the last zone entered before the window, and Loading a loading screen
+    // after it (the last one, when no zone was entered). Began: the file's first stamp. Seen: how many times each line
+    // of the window (by Hash) is in the file, when counted.
+    private sealed class Gathered
+    {
+        public List<Candidate> Lines { get; } = [];
+        public List<(int Number, DateTime Time, string Line, string Action)> Said { get; } = [];
+        public (DateTime Time, string Line)? Zone { get; set; }
+        public (DateTime Time, string Line)? Loading { get; set; }
+        public int Scanned { get; set; }
+        public DateTime? Began { get; set; }
+        public Dictionary<ulong, int>? Seen { get; init; }
+    }
+
+    private static Gathered Gather(LogSource source, string character, DateTime start, DateTime end, DateTime from,
+        DateTime to, MobSpeech speakers, CancellationToken token, ClipBudget? budget = null, bool count = false)
+    {
+        var found = new Gathered { Seen = count ? [] : null };
         LogReader.ScanLines(source, token, (time, number, line, action) =>
         {
+            found.Began ??= time;
             if (time < from || time > to) speakers.SeeElsewhere(time, number, action);
             if (time < from)
             {
+                // The last zone entered before the raid tells the parser where the raid began.
                 if (action.StartsWith("You have entered ", StringComparison.Ordinal) &&
-                    EqParser.Parse(time, number, source.Character, action.ToString()) is { Kind: EventKind.Zone })
-                    (zone, loading) = (line.ToString(), null);
+                    EqParser.Parse(time, number, character, action.ToString()) is { Kind: EventKind.Zone })
+                    (found.Zone, found.Loading) = ((time, line.ToString()), null);
                 else if (action.Equals("LOADING, PLEASE WAIT...", StringComparison.OrdinalIgnoreCase))
-                    loading = line.ToString();
+                    found.Loading = (time, line.ToString());
                 return;
             }
             if (time > to) return;
-            scanned++;
+            found.Scanned++;
+            if (found.Seen != null) CollectionsMarshal.GetValueRefOrAddDefault(found.Seen, Hash(line), out _)++;
             var text = action.ToString();
-            var parsed = EqParser.Parse(time, number, source.Character, text);
+            var parsed = EqParser.Parse(time, number, character, text);
             speakers.See(text, parsed);
-            if (parsed == null && !SessionFinder.IsRaidNotice(action, source.Character))
+            if (parsed == null && !SessionFinder.IsRaidNotice(action, character))
             {
-                if (MobSpeech.MaybeSpeech(text)) said.Add((number, time, line.ToString(), text));
+                if (MobSpeech.MaybeSpeech(text)) found.Said.Add((number, time, line.ToString(), text));
                 return;
             }
-            if (parsed is { IsCombat: true } && time >= start && time <= end) combat++;
             budget?.Keep(line.Length + 2);
-            lines.Add((number, time, line.ToString()));
+            found.Lines.Add(new(number, time, line.ToString(), parsed is { IsCombat: true } && time >= start && time <= end));
         }, read: budget == null ? null : budget.Read);
+        return found;
+    }
 
-        speakers.Finish();
-        foreach (var (number, time, line, action) in said)
-            if (EqParser.Parse(time, number, source.Character, action, speakers) is { Kind: EventKind.Speech })
+    // A file's kept lines in its own order, with what mobs said once MobSpeech has seen everything.
+    private static List<Candidate> Kept(Gathered found, string character, MobSpeech speakers, ClipBudget? budget)
+    {
+        var lines = found.Lines;
+        foreach (var (number, time, line, action) in found.Said)
+            if (EqParser.Parse(time, number, character, action, speakers) is { Kind: EventKind.Speech })
             {
                 budget?.Keep(line.Length + 2);
-                lines.Add((number, time, line));
+                lines.Add(new(number, time, line, false));
             }
-        if (said.Count > 0) lines.Sort((a, b) => a.Number.CompareTo(b.Number));
+        if (found.Said.Count > 0) lines.Sort((a, b) => a.Number.CompareTo(b.Number));
+        return lines;
+    }
 
+    private static ClipPart Part(LogSource source, DateTime start, string entry, List<Candidate> lines, int scanned,
+        string? zone, string? loading, ClipBudget? budget = null, IReadOnlyList<LogSource>? sources = null)
+    {
         using var buffer = new MemoryStream();
         using (var writer = new StreamWriter(buffer, LogReader.LegacyEncoding, leaveOpen: true) { NewLine = "\r\n" })
         {
@@ -139,7 +219,52 @@ public static class RaidClip
             foreach (var kept in lines) writer.WriteLine(kept.Line);
         }
         DateTime first = lines.Count > 0 ? lines[0].Time : default, last = lines.Count > 0 ? lines[^1].Time : default;
-        return new(source, start == DateTime.MinValue ? first : start, entry, buffer.ToArray(), lines.Count, scanned, combat, first, last);
+        return new(source, start == DateTime.MinValue ? first : start, entry, buffer.ToArray(), lines.Count, scanned,
+            lines.Count(l => l.Combat), first, last, sources);
+    }
+
+    // Lists of lines, each in its own file's order, as one list in time order. A list's line waits for any earlier time
+    // further down the same list (a clock set back), and ties go to the earlier list. A line (its stamp and text) in
+    // more than one list is kept once, or as many times as the list holding it most often has it, so a copy of the same
+    // log, or an older copy of it, adds nothing; a line repeated within the same second on both sides of where a log
+    // was cut is kept once.
+    internal static List<T> Merge<T>(IReadOnlyList<List<T>> lists, Func<T, DateTime> time, Func<T, string> text)
+    {
+        var filled = lists.Where(l => l.Count > 0).ToList();
+        if (filled.Count <= 1) return filled.Count == 0 ? [] : filled[0];
+        var least = filled.Select(list =>
+        {
+            var earliest = new DateTime[list.Count];
+            var so = DateTime.MaxValue;
+            for (var i = list.Count - 1; i >= 0; i--) earliest[i] = so = time(list[i]) < so ? time(list[i]) : so;
+            return earliest;
+        }).ToList();
+        var at = new int[filled.Count];
+        var counts = filled.Select(_ => new Dictionary<string, int>(StringComparer.Ordinal)).ToList();
+        var written = new Dictionary<string, int>(StringComparer.Ordinal);
+        var merged = new List<T>(filled.Max(l => l.Count));
+        while (true)
+        {
+            var next = -1;
+            for (var i = 0; i < filled.Count; i++)
+                if (at[i] < filled[i].Count && (next < 0 || least[i][at[i]] < least[next][at[next]])) next = i;
+            if (next < 0) return merged;
+            var item = filled[next][at[next]++];
+            var line = text(item);
+            var seen = ++CollectionsMarshal.GetValueRefOrAddDefault(counts[next], line, out _);
+            ref var kept = ref CollectionsMarshal.GetValueRefOrAddDefault(written, line, out _);
+            if (seen <= kept) continue;
+            kept = seen;
+            merged.Add(item);
+        }
+    }
+
+    // FNV-1a over a line's characters, to count lines without keeping them.
+    private static ulong Hash(ReadOnlySpan<char> line)
+    {
+        var hash = 14695981039346656037UL;
+        foreach (var c in line) hash = (hash ^ c) * 1099511628211UL;
+        return hash;
     }
 
     // One archive with a file per character. Several characters share it when one person boxes them in the same raid.

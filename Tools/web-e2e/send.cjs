@@ -140,10 +140,13 @@ function compare(name, web, native) {
     r.addStatus = await status(page);
     r.addButtons = [await page.locator('#send-folder').innerText(), await page.locator('#send-files').innerText()];
     const logs = fs.readdirSync(logsFolder).filter((name) => /^eqlog_.*\.txt$/i.test(name));
+    // A character's files on one server are listed as one log (its name read as LogReader reads it), and the renamed one.
+    const listed = new Set(logs.map((name) => (/^eqlog_([a-z]+)_([a-z0-9]+?)(?=[._ -]|(?:19|20)\d{2}[-_.]?\d{2})/i.exec(name)
+      ?.slice(1).join('|') ?? name).toLowerCase())).size + 1;
     await shot(page, 'a3-logs.png');
     await allLogs(page);
     r.logs = await page.locator('#send-list li').count();
-    check(r.logs === logs.length + 1, `A: ${r.logs} logs listed, expected ${logs.length + 1}`);
+    check(r.logs === listed, `A: ${r.logs} logs listed, expected ${listed}`);
     check(r.addStatus.includes('notes.txt') && r.addStatus.includes('broken.zip'), 'A: notes.txt or broken.zip not named');
 
     t = Date.now();
