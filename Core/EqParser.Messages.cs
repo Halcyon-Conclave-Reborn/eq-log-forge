@@ -2,9 +2,9 @@ using System.Text.RegularExpressions;
 
 namespace Forge;
 
-// The game's own messages about abilities, interrupts, consciousness and taunts. Each is read from the owner's form
-// ("You activate X.") and from what others see ("Bob activates X."), and its Text is always the line others see, so the
-// same moment in several logs gives one Signature.
+// The game's own messages about abilities, interrupts, consciousness, taunts and mez breaks. Each is read from the owner's
+// form ("You activate X.") and from what others see ("Bob activates X."), and its Text is always the line others see, so
+// the same moment in several logs gives one Signature.
 public static partial class EqParser
 {
     private static readonly Regex Ability = Rule($@"(?:(?<actor>you) activate|{Actor} activates) {Spell}\.");
@@ -15,12 +15,16 @@ public static partial class EqParser
         $@"(?<fall>{Target} falls unconscious\.)|(?<again>(?:(?<target>you) are|{Target} is) conscious again!)");
     private static readonly Regex Taunt = Rule($@"(?:(?<actor>you) have failed|{Actor} failed) to taunt {Target}\.|" +
         $@"(?<improved>{Target} is focused on attacking {Actor} due to an improved taunt\.)");
+    // A mesmerized mob woken, and by whom when the game says: everyone nearby sees it, the breaker's pet named as the pet.
+    private static readonly Regex Awakened = Rule($@"{Target} has been awakened(?: by {Actor})?\.");
 
     private static Regex? MessageRule(ReadOnlySpan<char> action) =>
         action.EndsWith(" is interrupted.", StringComparison.OrdinalIgnoreCase) ? Interrupt :
         action.EndsWith("conscious again!", StringComparison.OrdinalIgnoreCase) ||
         action.EndsWith(" knocked unconscious!", StringComparison.OrdinalIgnoreCase) ||
         action.EndsWith(" falls unconscious.", StringComparison.OrdinalIgnoreCase) ? Unconscious :
+        action.EndsWith(" has been awakened.", StringComparison.OrdinalIgnoreCase) ||
+        action.Contains(" has been awakened by ", StringComparison.OrdinalIgnoreCase) ? Awakened :
         action.Contains(" to taunt ", StringComparison.OrdinalIgnoreCase) ||
         action.EndsWith(" due to an improved taunt.", StringComparison.OrdinalIgnoreCase) ? Taunt :
         action.Contains(" activate", StringComparison.OrdinalIgnoreCase) ? Ability : null;
@@ -61,6 +65,9 @@ public static partial class EqParser
             return Emit(EventKind.Unconscious, "unconscious", 1,
                 match.Groups["fall"].Success ? $"{target} falls unconscious." : $"{target} has been knocked unconscious!");
         }
+        if (rule == Awakened)
+            return Emit(EventKind.MezBreak, "awakened", 1,
+                actor.Length > 0 ? $"{target} has been awakened by {actor}." : $"{target} has been awakened.");
         return match.Groups["improved"].Success
             ? Emit(EventKind.Taunt, "taunt", 1, $"{target} is focused on attacking {actor} due to an improved taunt.")
             : Emit(EventKind.Taunt, "taunt", 0, $"{actor} failed to taunt {target}.");
