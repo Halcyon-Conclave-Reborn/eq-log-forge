@@ -27,6 +27,7 @@
     interrupt: { name: 'Interrupts', tip: 'Spells interrupted' },
     taunt: { name: 'Taunts', tip: 'Taunts, and failed taunts' },
     unconscious: { name: 'Unconscious', tip: 'Knocked unconscious, and coming to again' },
+    mez: { name: 'Mez breaks', tip: 'Mesmerized mobs woken, and who woke them' },
     loot: { name: 'Loot', tip: 'Loot, rolls and hand-outs' },
     zone: { name: 'Zone', tip: 'The raid moved to another zone' },
     other: { name: 'Other', tip: 'Other lines the master log keeps, such as pets naming their owner' }

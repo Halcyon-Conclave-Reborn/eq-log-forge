@@ -9,8 +9,8 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
 {
     public string FileName => $"eqlog_Raidmaster_{Server}_{Start:yyyyMMdd_HHmmss}.txt";
     public IReadOnlyDictionary<string, FileSpan> FileSpans { get; init; } = new Dictionary<string, FileSpan>();
-    // Spells landing on an observer that others had no message for, and spells wearing off an observer: each seen only
-    // by that observer's log, so never in the master log.
+    // Spells landing on an observer that others had no message for, spells wearing off an observer, and an observer's own
+    // spells wearing off someone else (OwnEffect.Target): each seen only by that observer's log, so never in the master log.
     public IReadOnlyList<OwnEffect> OwnEffects { get; init; } = [];
     public int Observers => Sources.Select(s => s.Character).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
@@ -98,7 +98,10 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
                         continue;
                     }
                 }
-                effects.Add(new(character, time, e.Spell, e.Amount, e.Text));
+                effects.Add(new(character, time, e.Spell, e.Amount, e.Text)
+                {
+                    Target = e.Target.Equals(character, StringComparison.OrdinalIgnoreCase) ? "" : e.Target
+                });
             }
         }
         return (joined ? result with { Events = events } : result, [.. effects.OrderBy(e => e.Time)]);
@@ -334,7 +337,12 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
 
 public sealed record Boundary(string Character, DateTime Time, string Text, EventKind Kind);
 
-// Character's own log shows Spell landing on them (Amount 1) or wearing off (Amount 0); Text is the line as written.
-public sealed record OwnEffect(string Character, DateTime Time, string? Spell, long Amount, string Text);
+// Character's own log shows Spell landing on them (Amount 1) or wearing off (Amount 0); Text is the line as written. Target,
+// when set, is someone else whom Character's own spell wore off ("Your Mesmerize spell has worn off of a gnoll.", Amount 0):
+// only the caster sees that line.
+public sealed record OwnEffect(string Character, DateTime Time, string? Spell, long Amount, string Text)
+{
+    public string Target { get; init; } = "";
+}
 
 public sealed record RaidZone(DateTime Time, string Text, IReadOnlyList<string> Observers);

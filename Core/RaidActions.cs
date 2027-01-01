@@ -8,13 +8,14 @@ namespace Forge;
 // spell, and every spell effect that landed or wore off, each with its time, per fight (Analysis.Periods, numbered as in
 // FightViews.List, RaidSegments and Breakdowns). Uses, interrupts, deaths and the landings others saw are the merged
 // raid's union events, so those counts are the merged log's lines in the fight. Effects only a log's owner saw
-// (Raid.OwnEffects: every wear-off, and landings with no message for others) are never in the master log; they join the
+// (Raid.OwnEffects: wear-offs on them, and landings with no message for others) are never in the master log; they join the
 // landings and fades here, on their owner. The browser sums any pick of fights and mobs (a mob picked alone is its
 // stretch of the fight). Uptime is an estimate: EverQuest shows a landing only to players near enough to see it, a
-// wear-off only to its target, and logs never say what's still running. A landing lasts until the earliest of its
-// duration (SpellBook), the next landing of the same spell on the same target, a wear-off message or the target's death;
-// without a known duration only the landing itself is known. A spell named "A / B" (a message several spells share,
-// SpellMessages.cs) matches a landing or wear-off of either.
+// wear-off only to its target (and its caster, "Your X spell has worn off of Y.", which only the Crowd Control tab reads
+// so far), and logs never say what's still running. A landing lasts until the earliest of its duration (SpellBook), the
+// next landing of the same spell on the same target, a wear-off message or the target's death; without a known duration
+// only the landing itself is known. A spell named "A / B" (a message several spells share, SpellMessages.cs) matches a
+// landing or wear-off of either.
 public static class RaidActions
 {
     // Kinds of Uses rows.
@@ -100,7 +101,8 @@ public static class RaidActions
             if (o < own.Count && (e == events.Count || own[o].Time <= events[e].Time))
             {
                 var mine = own[o++];
-                if (!string.IsNullOrEmpty(mine.Spell) && mine.Character.Length > 0)
+                // A caster's line that their spell wore off someone else (Target) is left to the Crowd Control tab.
+                if (!string.IsNullOrEmpty(mine.Spell) && mine.Character.Length > 0 && mine.Target.Length == 0)
                     Effect(mine.Time, mine.Character, mine.Spell, "", mine.Amount != 0);
                 continue;
             }
