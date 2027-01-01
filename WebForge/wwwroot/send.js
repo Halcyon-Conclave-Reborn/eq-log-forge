@@ -216,14 +216,15 @@
           <li>Combat: hits, misses, heals and deaths</li>
           <li>Spell casts</li>
           <li>Spell messages, exactly the game's text: a spell landing on someone (“Orlen is sanctified.”), on you, or
-            wearing off</li>
+            wearing off you, and one of your own spells wearing off someone (“Your Mesmerize spell has worn off of a
+            gnoll.”)</li>
           <li>Zoning, plus your raid join and leave messages</li>
           <li>Your shared tasks being assigned, timed, ended or left (later expansions' raids are shared tasks)</li>
           <li>A raid event resetting (such as “As Miragul loses interest in you, the scene before you fades.”)</li>
           <li>Loot: rolls and who won them, items looted or handed out, <code>/random</code> results, and the chest and
             boss kill announcements</li>
           <li>The game's own messages about abilities (“Bob activates Shield Topple.”), interrupted spells, being knocked
-            unconscious and taunts</li>
+            unconscious, taunts and mezzed mobs being woken (“A gnoll has been awakened by Bob.”)</li>
           <li>What mobs say, shout and emote, when your log shows the speaker as a mob (fighting the raid,
             for one) and never as a player. A raider charmed by a mob could pass for one if your log never shows them as a
             player</li>

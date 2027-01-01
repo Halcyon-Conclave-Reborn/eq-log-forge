@@ -132,7 +132,9 @@ public sealed class RaidActionsTests
                 // A wear-off at the same second as the next landing comes first: the new landing runs on.
                 Own(100, "Aria", "Venom Bite", false),
                 // Too many spells share the message: no spell, nothing to show.
-                Own(105, "Aria", null, true)
+                Own(105, "Aria", null, true),
+                // Aria's Venom Bite wearing off a gnoll is her line, not an effect on her.
+                new("Aria", Start.AddSeconds(95), "Venom Bite", 0, "Your Venom Bite spell has worn off of a gnoll.") { Target = "a gnoll" }
             ],
             Line(50, "Aria", "You slash a gnoll for 100 points of damage."),
             Lands(50, "Borin", "Brell's Stone Balm", "Corvin"),
