@@ -769,6 +769,31 @@ function native(reference, start, end, clips, folder) {
       .catch(() => problem('renaming did not take'));
     raids.at(-1).title = `${c.name} (renamed)`;
 
+    // Merge again (the editor's button, once, on the first raid): the same clips merged once more into new results, which
+    // the page switches to by itself, with the same master log. A merge with the same inputs used to be skipped, so the
+    // button did nothing for a raid merged before an update.
+    if (index === 0) {
+      const before = (await api('GET', `raids/${id}`)).results?.base;
+      await page.click('#rebuild');
+      let after = null;
+      for (const started = Date.now(); Date.now() - started < 240000;) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const now = await api('GET', `raids/${id}`);
+        if (now.status === 'ready' && now.results?.base && now.results.base !== before) { after = now; break; }
+        if (now.status === 'failed') break;
+      }
+      r.mergeAgain = { before, after: after?.results?.base ?? null };
+      if (!after) problem('Merge again did not merge the raid again into new results');
+      else {
+        await page.waitForFunction((b) => document.getElementById('download')?.href?.startsWith(b), after.results.base, { timeout: 60000 })
+          .catch(() => problem("after Merge again the page didn't switch to the new results by itself"));
+        const againManifest = await (await fetch(after.results.base + 'manifest.json')).json();
+        const again = Buffer.from(await (await fetch(after.results.base + againManifest.fileName)).arrayBuffer());
+        r.mergeAgain.sameMaster = master ? again.equals(master) : null;
+        if (master && !again.equals(master)) problem('Merge again changed the master log');
+      }
+    }
+
     // The last raid: delete it with the edit link (asked first; "Keep it" keeps it).
     if (index === cases.length - 1) {
       await page.click('#delete-raid');

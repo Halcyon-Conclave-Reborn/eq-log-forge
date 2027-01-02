@@ -122,16 +122,20 @@ public sealed partial class RaidApi(Storage storage, Limiter limiter, IConfigura
         return new NoContentResult();
     });
 
-    // Asks the job to merge again, in case an earlier try was lost. Merging the same inputs twice changes nothing.
+    // Merges the same clips again with the server as it is now: after an update brought new views or fixes (the pages tell a
+    // raid merged before them to press this), or when an earlier try was lost. Counting the presses changes the signature,
+    // so the job doesn't take it for the merge it already has, and the results go to a new folder (old ones are cached).
     [Function("RebuildRaid")]
     public Task<IActionResult> Rebuild([HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "raids/{id}/rebuild")]
         HttpRequest request, string id, CancellationToken token) => Handle(request, "rebuild", async () =>
     {
         var raid = await Owned(request, id, token);
-        // Only these columns, so a merge finishing meanwhile keeps its results.
+        raid.MergedAgain = (raid.MergedAgain ?? 0) + 1;
+        // Only these columns, so a merge finishing meanwhile keeps its results (and sees it's out of date).
         raid.FailedSignature = raid.FailedMessage = raid.Building = "";
         await storage.Raids.UpdateEntityAsync(new TableEntity(RaidEntity.Partition, id)
-            { ["FailedSignature"] = "", ["FailedMessage"] = "", ["Building"] = "" }, ETag.All, TableUpdateMode.Merge, token);
+            { ["FailedSignature"] = "", ["FailedMessage"] = "", ["Building"] = "", ["MergedAgain"] = raid.MergedAgain },
+            ETag.All, TableUpdateMode.Merge, token);
         await storage.Enqueue(id, token);
         return Json(RaidState.View(raid, await storage.UploadsOf(id, token), true, storage), ApiJson.Default.RaidView, 202);
     });

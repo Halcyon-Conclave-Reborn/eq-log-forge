@@ -44,6 +44,9 @@ public sealed class RaidEntity : ITableEntity
     // The raid dumps added (RaidApi.AddDump), a JSON array of DumpView, oldest first; their rows are in the clips
     // container's dumps/<raid>/<dump>.json.
     public string? Dumps { get; set; }
+    // How many times the creator pressed Merge again (RaidApi.Rebuild). Once pressed it's part of the signature, so the same
+    // clips are merged again by the server as it is now (new views, fixes) into results of their own.
+    public int? MergedAgain { get; set; }
 }
 
 // One row per upload in the "uploads" table (partition = raid id, row key = upload id).

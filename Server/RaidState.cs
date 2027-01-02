@@ -11,7 +11,7 @@ public static class RaidState
 
     public static string Signature(RaidEntity raid, IEnumerable<UploadEntity> uploads) =>
         Builder.Signature(uploads.Where(u => u.State == UploadState.Ready).Select(u => u.RowKey), Settings(raid),
-            Dumps(raid).Select(d => d.Id));
+            Dumps(raid).Select(d => d.Id), raid.MergedAgain ?? 0);
 
     // The raid dumps added to the raid (RaidEntity.Dumps), oldest first.
     public static DumpView[] Dumps(RaidEntity raid)

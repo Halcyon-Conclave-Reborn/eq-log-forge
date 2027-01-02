@@ -314,13 +314,16 @@ public static class Builder
     }
 
     // Changes whenever the merge's inputs do: the clips (in upload order), the creator's choices and the raid dumps added
-    // (in any order; a raid without any keeps the signature it had before raid dumps were kept).
-    public static string Signature(IEnumerable<string> uploads, BuildSettings settings, IEnumerable<string>? dumps = null)
+    // (in any order; a raid without any keeps the signature it had before raid dumps were kept), and with every Merge again
+    // (RaidApi.Rebuild; a raid never merged again keeps the signature it had before it was counted).
+    public static string Signature(IEnumerable<string> uploads, BuildSettings settings, IEnumerable<string>? dumps = null,
+        int mergedAgain = 0)
     {
         var text = string.Join("\n", uploads) + "\n" + settings.Reference + "\n" +
             (settings.Start is { } s ? Rules.Stamp(s) : "") + "\n" + (settings.End is { } e ? Rules.Stamp(e) : "");
         var added = (dumps ?? []).Order(StringComparer.Ordinal).ToArray();
         if (added.Length > 0) text += "\n" + string.Join("\n", added);
+        if (mergedAgain > 0) text += "\nmerged again " + mergedAgain;
         return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Utf8.GetBytes(text)))[..20];
     }
 }

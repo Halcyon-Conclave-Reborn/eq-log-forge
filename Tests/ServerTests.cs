@@ -304,6 +304,11 @@ public sealed class ServerTests
         Assert.AreNotEqual(first, dumped);
         Assert.AreEqual(dumped, Builder.Signature(["a", "b"], none, ["d2", "d1"]));
         Assert.AreNotEqual(dumped, Builder.Signature(["a", "b"], none, ["d1"]));
+        // Each Merge again changes it; a raid never merged again keeps the signature it had before they were counted.
+        Assert.AreEqual(first, Builder.Signature(["a", "b"], none, null, 0));
+        var again = Builder.Signature(["a", "b"], none, null, 1);
+        Assert.AreNotEqual(first, again);
+        Assert.AreNotEqual(again, Builder.Signature(["a", "b"], none, null, 2));
     }
 
     [TestMethod]
@@ -614,6 +619,42 @@ public sealed class ServerTests
         Assert.AreEqual(0, (await Blobs(storage, raid.RowKey)).Count);
         Assert.AreEqual(404, Status(await api.Get(Request(), raid.RowKey, default)));
         Assert.AreEqual(404, Status(await api.Delete(Request(editToken), raid.RowKey, default)));
+    }
+
+    // Merge again (POST raids/{id}/rebuild) merges the same clips once more, as the server is now, into a new results folder
+    // (the old one is cached for good, so it's never rewritten); only the raid's creator can ask.
+    [TestMethod]
+    public async Task MergeAgainMergesTheSameClipsAgainIntoNewResults()
+    {
+        var storage = await Azurite();
+        var editToken = Tokens.NewEditToken();
+        var raid = new RaidEntity { RowKey = Tokens.NewId(), Title = "Hate", EditHash = Tokens.Hash(editToken), Created = DateTimeOffset.UtcNow };
+        await storage.Raids.AddEntityAsync(raid);
+        var (aria, _) = RaidZips();
+        await Send(storage, raid, aria);
+        var job = new Rebuild(storage, NullLogger<Rebuild>.Instance);
+        await job.Process(raid.RowKey, 1, default);
+        await storage.Queue.ClearMessagesAsync();
+        var before = (await storage.Raid(raid.RowKey, default))!.BuiltSignature!;
+        Assert.IsFalse(string.IsNullOrEmpty(before));
+        var api = Api(storage, null);
+
+        Assert.AreEqual(403, Status(await api.Rebuild(Request(Tokens.NewEditToken()), raid.RowKey, default)));
+        Assert.IsFalse(await Queued(storage, raid.RowKey));
+        var asked = await api.Rebuild(Request(editToken), raid.RowKey, default);
+        Assert.AreEqual(202, Status(asked));
+        using (var view = JsonDocument.Parse(((ContentResult)asked).Content!))
+            Assert.AreEqual("queued", view.RootElement.GetProperty("status").GetString());
+        Assert.IsTrue(await Queued(storage, raid.RowKey));
+
+        await job.Process(raid.RowKey, 1, default);
+        var after = (await storage.Raid(raid.RowKey, default))!;
+        var uploads = await storage.UploadsOf(raid.RowKey, default);
+        Assert.AreNotEqual(before, after.BuiltSignature);
+        Assert.AreEqual(("ready", RaidState.Signature(after, uploads)), (RaidState.Status(after, uploads).Status, after.BuiltSignature));
+        var results = await Results(storage, raid.RowKey);
+        Assert.IsTrue(results.Count > 0);
+        Assert.IsTrue(results.All(n => n.StartsWith($"{raid.RowKey}/{after.BuiltSignature}/", StringComparison.Ordinal)));
     }
 
     private static async Task<List<string>> Blobs(Storage storage, string raid)
