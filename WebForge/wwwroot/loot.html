@@ -7,12 +7,14 @@
        These origins match raid-config.js. -->
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src https://eqlogforge-raids.azurewebsites.net https://eqlogforgeraids.blob.core.windows.net; form-action 'none'; base-uri 'none'">
-  <meta name="description" content="Spell runes, keys, needs used and loot never picked up, added up across the shared raids.">
+  <meta name="description" content="Spell runes, keys, needs used, spell runes each class can still use and loot never picked up, added up across the shared raids.">
   <title>Loot across raids · EQ Log Forge</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="raid-config.js" defer></script>
   <script src="raid-common.js" defer></script>
+  <script src="spells.js" defer></script>
+  <script src="classes.js" defer></script>
   <script src="loot-raids.js" defer></script>
 </head>
 <body class="raids-page loot-page">
@@ -20,8 +22,8 @@
     <a href="index.html"><img src="favicon.svg" alt="EQ Log Forge" class="logo" width="56" height="56"></a>
     <div class="raids-intro">
       <h1>Loot across raids</h1>
-      <p>Who got which spell runes and keys, how many needs each raider used, and what was handed out or won but never
-        looted, added up over the <a href="raids.html">shared raids</a>.</p>
+      <p>Who got which spell runes and keys, how many needs each raider used, how many spell runes their class can still
+        use, and what was handed out or won but never looted, added up over the <a href="raids.html">shared raids</a>.</p>
     </div>
   </header>
 

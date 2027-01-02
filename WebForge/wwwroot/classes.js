@@ -18,6 +18,13 @@
 //     amount, owner }): the rows of the class asked for, sorted as asked, their total, the Class column and the classes'
 //     row; null without a catalog. redraw() draws the table again once the classes are in, if they change it.
 //   ForgeClasses.params(tab) -> the class and sort to keep when a row of the table opens.
+//   ForgeClasses.told(raider) -> the guess a shared raid stored for one raider (classes.json's raiders, Core/RaidClasses.cs,
+//     which the server infers exactly as above): { code, source: 'dump' } or { code, votes, of, source: 'inferred' }.
+//     Null for anything else. For loot.html, which reads no fights and so needs no spell catalog.
+//   ForgeClasses.stored(dumped, spells) -> a promise of one raider's guess from a raid dump's class (its name), else the
+//     spells they used, one per family, guessed as above: each { codes: 'CLR DRU' } as classes.json keeps them, or a
+//     spell's name, which takes the spell catalog (only raids merged before the server told classes keep names alone).
+//     Null when neither tells it, or for names without a catalog.
 //   ForgeClasses.lines(metric, list) -> the graph's lines ({ name, pet }) of the class the meter shows, else the list.
 //   'forge:meter-class' { tab, changed } tells the graph that the class shown changed (or was just worked out).
 (function () {
@@ -159,6 +166,39 @@
     const told = await Promise.all(names.map((n) => Promise.resolve().then(() => catalog.describe(n)).then(evidence, () => null)));
     const lists = new Map(names.map((n, i) => [n, told[i]]));
     return new Map([...used].map(([who, mine]) => [who, guess([...mine.values()].map((n) => lists.get(n)).filter(Boolean))]));
+  }
+
+  // ---------- A class from what a shared raid stored (loot.html) ----------
+
+  function told(raider) {
+    const code = typeof raider?.code === 'string' && CLASSES[raider.code] ? raider.code : null;
+    if (!code) return null;
+    if (raider.source === 'dump') return { code, name: CLASSES[code], dump: true };
+    const { votes, of } = raider;
+    return raider.source === 'inferred' && Number.isInteger(votes) && Number.isInteger(of) && votes > 0 && of >= votes
+      ? { code, name: CLASSES[code], votes, of } : null;
+  }
+
+  const codes = (text) => {
+    const list = String(text ?? '').split(/\s+/).filter(Boolean);
+    return list.length ? new Set(list) : null;
+  };
+  const described = new WeakMap();   // the catalog -> Map(spell name -> a promise of its evidence)
+  async function stored(dumped, spells) {
+    const code = typeof dumped === 'string' ? CODES.get(squeeze(dumped)) : null;
+    if (code) return { code, name: CLASSES[code], dump: true };
+    if (!Array.isArray(spells) || !spells.length) return null;
+    const catalog = window.ForgeSpells;
+    const named = spells.some((s) => typeof s === 'string');
+    if (named && !catalog?.describe) return null;
+    let known = named ? described.get(catalog) : null;
+    if (named && !known) described.set(catalog, known = new Map());
+    const sets = await Promise.all(spells.map((s) => {
+      if (typeof s !== 'string') return codes(s?.codes);
+      if (!known.has(s)) known.set(s, Promise.resolve().then(() => catalog.describe(s)).then(evidence, () => null));
+      return known.get(s);
+    }));
+    return guess(sets.filter(Boolean));
   }
 
   // ---------- The meters' Class column and classes ----------
@@ -361,5 +401,5 @@
     return list.filter((a) => lower(who(a.name, a.pet ?? null).guess?.name) === lower(only));
   }
 
-  window.ForgeClasses = { of: classes, inferredText, source, known: knownClasses, meter, params, lines };
+  window.ForgeClasses = { of: classes, inferredText, source, known: knownClasses, meter, params, lines, told, stored };
 })();

@@ -45,6 +45,9 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // And every fight's support-N.json and the raid's support.json, the Support tab's buffs, groups and raid dumps: not for
     // raids built before it, nor when they failed.
     public bool Support { get; init; }
+    // And the raid's classes.json, its raiders' classes (RaidClasses), for loot.html's spell runes by class: not for raids
+    // built before it, nor when the casts or it failed.
+    public bool Classes { get; init; }
     // How far each merged log's clock is from the reference's, in seconds to add to its times (Alignment.Offset), by
     // character: what RaidTimeZone reads the raid's time zone from. Not stored in manifest.json.
     [JsonIgnore]
@@ -85,6 +88,15 @@ public static class Builder
     // over the night and its raid dumps (RaidSupport.Overview).
     public static string Support(int number) => $"support-{number}.json";
     public const string SupportFile = "support.json";
+    // Every raider's class, from the raid dumps or inferred from the spells they used (RaidClasses).
+    public const string ClassesFile = "classes.json";
+    // Which classes can use each spell, as the pages' spell catalog says (SpellClasses.bin, written by Tools/SpellTable).
+    internal static SpellClasses SpellClasses => spellClasses.Value;
+    private static readonly Lazy<SpellClasses> spellClasses = new(() =>
+    {
+        using var stream = typeof(Builder).Assembly.GetManifestResourceStream("ForgeServer.SpellClasses.bin");
+        return stream is null ? SpellClasses.Empty : SpellClasses.Load(stream);
+    });
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -220,9 +232,11 @@ public static class Builder
             }
         }
         var actions = false;
+        ActionFight[]? casts = null;
         try
         {
-            foreach (var fight in RaidActions.Build(view))
+            casts = RaidActions.Build(view);
+            foreach (var fight in casts)
             {
                 token.ThrowIfCancellationRequested();
                 Write(Actions(fight.Number), JsonSerializer.Serialize(fight, ActionsJson.Default.ActionFight));
@@ -231,6 +245,7 @@ public static class Builder
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
+            casts = null;
             foreach (var file in Directory.EnumerateFiles(output, "actions-*.json")) File.Delete(file);
             skipped?.Invoke("actions-N.json", e);
         }
@@ -286,9 +301,11 @@ public static class Builder
         foreach (var alignment in raid.Result.Alignments)
             if (alignment.Offset is int shift) shifts[alignment.Character] = shift;
         var support = false;
+        IReadOnlyDictionary<string, string> dumped = new Dictionary<string, string>();
         try
         {
             var groups = RaidGroups.Build(raid, RaidDumps.Place(raid, dumps ?? [], zone?.Invoke(shifts, raid.Reference)));
+            dumped = groups.Classes;
             foreach (var fight in RaidSupport.Build(view, groups, SupportSpells.Game))
             {
                 token.ThrowIfCancellationRequested();
@@ -302,12 +319,28 @@ public static class Builder
             foreach (var file in Directory.EnumerateFiles(output, "support*.json")) File.Delete(file);
             skipped?.Invoke("support-N.json", e);
         }
+        var classes = false;
+        if (casts is not null)
+        {
+            try
+            {
+                Write(ClassesFile, JsonSerializer.Serialize(RaidClasses.Build(casts, dumped, SpellClasses),
+                    RaidClassesJson.Default.RaidClassEvidence));
+                classes = true;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                File.Delete(Path.Combine(output, ClassesFile));
+                skipped?.Invoke(ClassesFile, e);
+            }
+        }
         var manifest = new Manifest(raid.Reference, Rules.Stamp(raid.Start), Rules.Stamp(raid.End), chosen, result.Aligned,
             result.Exportable, result.Exportable ? raid.FileName : null, TimelineBins, list.Fights.Length, encounters.Title,
             encounters.Fought, RaidRoster.Of(raid))
         {
             Segments = segments is not null, Breakdown = breakdowns, Events = events, Deaths = deaths, Graphs = graphs,
-            Actions = actions, Cc = cc, Tanking = tanking, Roles = roles, Support = support, Shifts = shifts
+            Actions = actions, Cc = cc, Tanking = tanking, Roles = roles, Support = support, Classes = classes,
+            Shifts = shifts
         };
         Write(ManifestFile, JsonSerializer.Serialize(manifest, ApiJson.Default.Manifest));
         return manifest;

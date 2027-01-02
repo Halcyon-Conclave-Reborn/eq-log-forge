@@ -6,21 +6,32 @@
 // - checkForge(page, folder, caseName), from forge.cjs after each case:
 //   - The first time only, raid A's log is merged on the merge page in a browser context of its own. Its Loot view
 //     must be exactly as worked out: the chest's items without the spell runes, the Spell runes group, Keys, the
-//     never-looted notice and the per-player table, with a spell rune and a key looted late each counted once. A need
-//     limit must leave spell runes out (loot-sample-1280.png, loot-sample-1920.png).
+//     never-looted notice and the per-player table, with a spell rune and a key looted late each counted once, and each
+//     raider's spell runes beside what their class can use (the class inferred from the spells they cast, or unknown). A
+//     need limit must leave spell runes out (loot-sample-1280.png, loot-sample-1920.png).
 //   - For each case that Tools/local-data/loot.json (private, not in git) names, the case's own never-looted list must
 //     include the items the file says and leave out the ones it says.
 // - checkRaids({ browser, base, api, code, folder }), from raidpages.cjs with its local backend:
 //   - Two listed raid pages are started through the API, and each is sent its log zipped.
-//   - Once merged, the stored loot.json must carry the spell rune and key lists, the items never looted and the late
-//     looted lines that complete an award, and manifest.json who was there.
-//   - raid.html's Loot tab must show raid A as the merge page did. As a raid merged before all this was kept (its
-//     loot.json without it), the tab must say so and count spell runes as needs (loot-raid-*.png).
-//   - loot.html must add up both raids exactly: its cards, per person, per item (who has it and who doesn't), the
-//     never-looted list and the raids read. Its first month, item and person filters, typing an item and "any date"
-//     must work.
+//   - Once merged, the stored loot.json must carry the spell rune and key lists and the rune reward lines, the items
+//     never looted and the late looted lines that complete an award; manifest.json who was there; and classes.json each
+//     raider's class as the raid server inferred it, and the class spells each cast, one per family, with their classes.
+//   - raid.html's Loot tab must show raid A as the merge page did. With fewer reward lines for a Cleric than
+//     Quillfeather's runes, it must say he got more than a Cleric can use; without the reward lines, that the raid was
+//     merged before they were kept. As a raid merged before all this was kept (its loot.json without it), the tab must
+//     say so and count spell runes as needs (loot-raid-*.png).
+//   - loot.html must add up both raids exactly: its cards, per person, spell runes by class (each raider's class, and
+//     how many runes of each kind it can still use), per item (who has it and who doesn't), the never-looted list and
+//     the raids read. Its first month, item and person filters, typing an item and "any date" must work. With raid B's
+//     classes.json naming classes from a raid dump (one disagreeing with raid A's spells) and fewer Cleric reward
+//     lines, it must show those classes, the disagreement and "more than a Cleric can use" (loot-across-classes.png).
+//     None of this may load the spell catalog (spells/NN.js): the raid server tells the classes.
 //   - loot.html must say so, and show what it can, when raid A was merged before all this, then when raid B was also
-//     merged before loot was kept (loot-across-*.png).
+//     merged before loot was kept (loot-across-*.png); and with both raids' classes.json as kept before the raid server
+//     told classes (the spells' names alone), the same classes from the spell catalog for the raiders who got a spell
+//     rune, and a plain word for the one who didn't (loot-across-early.png).
+// - checkStoredClasses(page, classes), from raidpages.cjs for each case: the classes a raid's classes.json holds must be
+//   the ones classes.js works out on its raid page (the Bridge's casts and the spell catalog), raider for raider.
 //   - Both raids are deleted afterwards.
 const fs = require('fs');
 const path = require('path');
@@ -45,7 +56,9 @@ const lines = (text) => text.trim().split('\n').map((line) => [line.slice(0, 8),
 // Fragment, but no one sees him loot either. The spell runes are a Minor handed out, 2 Lesser won with one need roll, a
 // Greater won with need, the Glowing, and a Median that Fernwhistle wins with need. The Minor Nebulous Dream Fragment is
 // ordinary loot. Fernwhistle is also handed the Tremulous Key, and loots it and his Median only after some trash, more
-// than 15 minutes later: each looted line is a row of its own, and each copy counts once.
+// than 15 minutes later: each looted line is a row of its own, and each copy counts once. During the fight Quillfeather
+// casts four spells only clerics have, Brindlewick sings four only bards have and Fernwhistle casts four only druids
+// have (the spell catalog's class lists, level 86), so each one's class is inferred; Tosspot casts nothing, so his isn't.
 const A = {
   name: 'a', title: 'Loot check A (test)', day: '2031-03-04', start: '2031-03-04 19:55', end: '2031-03-04 20:30',
   lines: lines(`
@@ -57,8 +70,20 @@ const A = {
 20:00:00 Brindlewick slashes Gorvath the Drowned for 1204 points of damage.
 20:00:01 Tosspot pierces Gorvath the Drowned for 988 points of damage.
 20:00:02 You crush Gorvath the Drowned for 650 points of damage.
+20:00:05 You begin casting Earnest Remedy Rk. III.
+20:00:08 Brindlewick begins singing Aria of the Composer Rk. III.
+20:00:11 Fernwhistle begins casting Thornspur Rk. III.
+20:00:15 You begin casting Word of Awakening Rk. III.
+20:00:18 Brindlewick begins singing Lullaby of the Lost Rk. III.
+20:00:21 Fernwhistle begins casting Scorching Sunray Rk. III.
 20:00:30 Brindlewick slashes Gorvath the Drowned for 1311 points of damage.
+20:00:40 You begin casting Vow of Vanquishing Rk. III.
+20:00:43 Brindlewick begins singing Pulse of Renewal Rk. III.
+20:00:46 Fernwhistle begins casting Nature's Harmony Rk. III.
 20:01:00 Tosspot pierces Gorvath the Drowned for 1020 points of damage.
+20:01:10 You begin casting Symbol of Ealdun Rk. III.
+20:01:13 Brindlewick begins singing Silence of the Dreamer Rk. III.
+20:01:16 Fernwhistle begins casting Cyclonic Hail Rk. III.
 20:01:30 You crush Gorvath the Drowned for 702 points of damage.
 20:02:00 Gorvath the Drowned has been slain by Brindlewick!
 20:03:00 Tosspot pierces an ornate chest for 304 points of damage.
@@ -177,11 +202,19 @@ const VIEW_A = {
       'check they really have them.',
     rows: [`20:04:00|Tosspot|Rusty Gate Key|Grabbed|${FROM_A}`, `20:07:30|Tosspot|Glowing Tangible Dream Fragment|Handed out|${FROM_A}`]
   },
+  // Each rune kind's copies "of" the reward lines the raider's class has for it (a Cleric and a Druid 6, a Bard 4
+  // Greater), then the class and how it was told; Tosspot's class is unknown, so his Glowing has no count beside it.
   players: {
     hint: '',
-    head: 'Player|Need|Greed|/random|Handed out|Looted|Items|Spell runes|Keys|Never looted',
-    rows: ['Quillfeather|2|0|0|2|0|6|3|1|0', 'Brindlewick|1|0|0|0|0|2|1|0|0', 'Tosspot|0|1|0|2|0|3|1|1|2',
-      'Fernwhistle|0|0|0|1|0|2|1|1|0']
+    head: 'Player|Need|Greed|/random|Handed out|Looted|Items|Spell runes|Runes their class can use|Keys|Never looted',
+    rows: ['Quillfeather|2|0|0|2|0|6|3|Minor 1 of 6 Lesser 2 of 6 / Cleric · inferred|1|0',
+      'Brindlewick|1|0|0|0|0|2|1|Greater 1 of 4 / Bard · inferred|0|0', 'Tosspot|0|1|0|2|0|3|1|Glowing 1 / Class unknown|1|2',
+      'Fernwhistle|0|0|0|1|0|2|1|Median 1 of 6 / Druid · inferred|1|0'],
+    runeUse: ['Quillfeather|Cleric|1,2,0,0,0|6,6,6,6,6', 'Brindlewick|Bard|0,0,0,1,0|6,6,6,4,6', 'Tosspot||0,0,0,0,1|',
+      'Fernwhistle|Druid|0,0,1,0,0|6,6,6,6,6'],
+    runeNote: 'Runes their class can use: "Minor 1 of 6" is 1 Minor Tangible Dream Fragment in this raid, where their ' +
+      'class has 6 Minor reward lines at Spensur in The Grounds (one rune buys one line). Only this raid\'s runes count; ' +
+      'Loot across raids adds them up over the shared raids.'
   }
 };
 // With a need limit of 1: Quillfeather's two need wins are over it, Brindlewick's Greater Tangible Dream Fragment and
@@ -191,7 +224,29 @@ const LIMITED_A = {
   players: {
     ...VIEW_A.players,
     hint: '1 player won more than 1 need roll on chest and boss loot, spell runes left out.',
-    rows: ['Quillfeather|2|0|0|2|0|6|3|1|0 {over the limit} [over]', ...VIEW_A.players.rows.slice(1)]
+    rows: [`${VIEW_A.players.rows[0]} {over the limit} [over]`, ...VIEW_A.players.rows.slice(1)]
+  }
+};
+// Raid A with a Cleric given a single Lesser reward line (its loot.json changed on the way): Quillfeather's 2 are more
+// than a Cleric can use. This and the next keep the need limit of 1 the browser was given.
+const OVER_A = {
+  players: {
+    ...LIMITED_A.players,
+    rows: ['Quillfeather|2|0|0|2|0|6|3|Minor 1 of 6 Lesser 2 of 1 / More Lesser runes than a Cleric can use / Cleric · ' +
+      'inferred|1|0 {over the limit} [over]', ...VIEW_A.players.rows.slice(1)],
+    runeUse: ['Quillfeather|Cleric|1,2,0,0,0|6,1,6,6,6', ...VIEW_A.players.runeUse.slice(1)]
+  }
+};
+// Raid A merged before the reward lines were kept (its loot.json's kinds without them): no column, and a note.
+const NOLINES_A = {
+  players: {
+    hint: LIMITED_A.players.hint,
+    head: 'Player|Need|Greed|/random|Handed out|Looted|Items|Spell runes|Keys|Never looted',
+    rows: ['Quillfeather|2|0|0|2|0|6|3|1|0 {over the limit} [over]', 'Brindlewick|1|0|0|0|0|2|1|0|0', 'Tosspot|0|1|0|2|0|3|1|1|2',
+      'Fernwhistle|0|0|0|1|0|2|1|1|0'],
+    runeUse: [],
+    runeNote: 'This raid was merged before the spell runes each class can use were kept, so they aren\'t shown. Whoever ' +
+      'has the raid\'s edit link can press Merge again to add them.'
   }
 };
 // Raid A merged before spell runes, keys and items never looted were picked out (its loot.json without kinds,
@@ -226,24 +281,49 @@ const OLD_A = {
     hint: '2 players won more than 1 need roll on chest and boss loot.',
     head: 'Player|Need|Greed|/random|Handed out|Looted|Items',
     rows: ['Quillfeather|3|0|0|2|0|6 {over the limit} [over]', 'Brindlewick|2|0|0|0|0|2 {over the limit} [over]',
-      'Fernwhistle|1|0|0|1|2|4', 'Tosspot|0|1|0|2|0|3']
+      'Fernwhistle|1|0|0|1|2|4', 'Tosspot|0|1|0|2|0|3'],
+    runeUse: [],
+    runeNote: ''
   }
 };
 
 // The stored files (Server/Builder.cs): loot.json with the lists it was made with, the items never looted and the late
-// looted lines that complete an award, and manifest.json's roster.
+// looted lines that complete an award, manifest.json's roster, and classes.json (Core/RaidClasses.cs): no raid dumps;
+// each raider's spells, one per family, named once in a list of them, the raiders in name order, with the classes the
+// spell catalog lists for each (each only one, level 86); and so each one's class, 4 of their 4 class spells naming it.
+// The reward lines: Core/LootKinds.cs RuneRewards, from Allakhazam's Spensur quests.
+const REWARDS = {
+  levels: [86, 87, 88, 89, 90], quests: [5137, 5138, 5139, 5140, 5141],
+  lines: { Bard: [6, 6, 6, 4, 6], Beastlord: [6, 6, 6, 6, 5], Berserker: [4, 3, 3, 3, 3], Cleric: [6, 6, 6, 6, 6],
+    Druid: [6, 6, 6, 6, 6], Enchanter: [6, 6, 6, 6, 6], Magician: [6, 6, 6, 6, 6], Monk: [3, 2, 2, 3, 4],
+    Necromancer: [6, 6, 6, 6, 6], Paladin: [6, 6, 6, 5, 5], Ranger: [6, 5, 6, 5, 6], Rogue: [4, 3, 3, 3, 4],
+    'Shadow Knight': [6, 5, 6, 6, 6], Shaman: [6, 6, 6, 6, 6], Warrior: [3, 3, 2, 3, 4], Wizard: [6, 6, 6, 6, 6] }
+};
 const STORED = {
   a: {
     notLooted: [`2031-03-04 20:04:00|Tosspot|Rusty Gate Key|1|Grabbed|${FROM_A}`,
       `2031-03-04 20:07:30|Tosspot|Glowing Tangible Dream Fragment|1|Given|${FROM_A}`],
     settles: ['2031-03-04 20:23:10|Fernwhistle|Median Tangible Dream Fragment|1',
       '2031-03-04 20:23:20|Fernwhistle|Tremulous Key|1'],
-    roster: ['Brindlewick', 'Fernwhistle', 'Quillfeather', 'Tosspot']
+    roster: ['Brindlewick', 'Fernwhistle', 'Quillfeather', 'Tosspot'],
+    classes: {
+      dumps: {},
+      spells: ['Aria of the Composer Rk. III', 'Lullaby of the Lost Rk. III', 'Pulse of Renewal Rk. III',
+        'Silence of the Dreamer Rk. III', 'Thornspur Rk. III', 'Scorching Sunray Rk. III', 'Nature\'s Harmony Rk. III',
+        'Cyclonic Hail Rk. III', 'Earnest Remedy Rk. III', 'Word of Awakening Rk. III', 'Vow of Vanquishing Rk. III',
+        'Symbol of Ealdun Rk. III'],
+      evidence: ['BRD', 'BRD', 'BRD', 'BRD', 'DRU', 'DRU', 'DRU', 'DRU', 'CLR', 'CLR', 'CLR', 'CLR'],
+      used: { Brindlewick: [0, 1, 2, 3], Fernwhistle: [4, 5, 6, 7], Quillfeather: [8, 9, 10, 11] },
+      raiders: { Brindlewick: { code: 'BRD', source: 'inferred', votes: 4, of: 4 },
+        Fernwhistle: { code: 'DRU', source: 'inferred', votes: 4, of: 4 },
+        Quillfeather: { code: 'CLR', source: 'inferred', votes: 4, of: 4 } }
+    }
   },
   b: {
     notLooted: [`2031-03-06 20:05:00|Brindlewick|Lesser Tangible Dream Fragment|1|Given|${FROM_B}`],
     settles: [],
-    roster: ['Brindlewick', 'Marrowdeep', 'Quillfeather', 'Tosspot']
+    roster: ['Brindlewick', 'Marrowdeep', 'Quillfeather', 'Tosspot'],
+    classes: { dumps: {}, spells: [], evidence: [], used: {}, raiders: {} }
   }
 };
 
@@ -280,7 +360,22 @@ const ACROSS = {
   noItems: '',
   never: [NEVER_B, NEVER_RUSTY, NEVER_GLOWING],
   noNever: '',
-  raids: [`${B.title}|ok|4|Read`, `${A.title}|ok|13|Read`]
+  raids: [`${B.title}|ok|4|Read`, `${A.title}|ok|13|Read`],
+  // Spell runes by class: person|class|each kind (how many their class can still use, then what they got of its reward
+  // lines), by class, then those whose class isn't known. Only raid A tells classes (raid B has no casts): a Bard has
+  // 4 Greater lines, a Cleric and a Druid 6 of each. Tosspot and Marrowdeep cast nothing.
+  runesHead: 'Spell runes by class · 5 raiders',
+  runes: [
+    'Brindlewick|Bard / inferred|6 left / got 0 of 6|5 left / got 1 of 6|6 left / got 0 of 6|3 left / got 1 of 4|6 left / got 0 of 6',
+    'Quillfeather|Cleric / inferred|5 left / got 1 of 6|4 left / got 2 of 6|5 left / got 1 of 6|6 left / got 0 of 6|6 left / got 0 of 6',
+    'Fernwhistle|Druid / inferred|6 left / got 0 of 6|6 left / got 0 of 6|5 left / got 1 of 6|6 left / got 0 of 6|6 left / got 0 of 6',
+    'Marrowdeep|Class unknown|0|0|0|0|0',
+    'Tosspot|Class unknown|0|0|0|0|got 1'
+  ],
+  runesData: ['Brindlewick|Bard|0,1,0,1,0|6,6,6,4,6|6,5,6,3,6', 'Quillfeather|Cleric|1,2,1,0,0|6,6,6,6,6|5,4,5,6,6',
+    'Fernwhistle|Druid|0,0,1,0,0|6,6,6,6,6|6,6,5,6,6', 'Marrowdeep|unknown|0,0,0,0,0||', 'Tosspot|unknown|0,0,0,0,1||'],
+  runesOld: '',
+  runesEarly: ''
 };
 const ACROSS_VIEWS = [
   // No address: the month up to the newest raid.
@@ -292,6 +387,7 @@ const ACROSS_VIEWS = [
   }],
   ['tosspot', `${RANGE}&person=Tosspot`, {
     ...ACROSS, boxes: '2031-01-01|2031-12-31||Tosspot', hint: NEEDS, people: [ACROSS.people[3]],
+    runesHead: 'Spell runes by class · 1 raider', runes: [ACROSS.runes[4]], runesData: [ACROSS.runesData[4]],
     items: ['Minor Tangible Dream Fragment||Tosspot', 'Lesser Tangible Dream Fragment||Tosspot',
       'Median Tangible Dream Fragment||Tosspot', 'Greater Tangible Dream Fragment||Tosspot',
       'Glowing Tangible Dream Fragment|Tosspot:1:1|', 'Rusty Gate Key|Tosspot:1:1|', 'Sanctum Key||Tosspot', 'Tremulous Key|Tosspot:1|'],
@@ -314,7 +410,10 @@ const ACROSS_OLD = {
     'Tosspot|2|0|0,0,0,0,1|Rusty Gate Key:1,Tremulous Key:1|0'],
   items: ACROSS.items.map((x) => x.replace('Tosspot:1:1', 'Tosspot:1').replace('Fernwhistle:1', 'Fernwhistle:2')),
   never: [NEVER_B],
-  raids: [ACROSS.raids[0], `${A.title}|old|15|${OLD_NOTE}`]
+  raids: [ACROSS.raids[0], `${A.title}|old|15|${OLD_NOTE}`],
+  // Raid B's reward lines; raid A's classes.json still tells the classes. Fernwhistle's Median counts twice.
+  runes: ACROSS.runes.map((x) => x.startsWith('Fernwhistle') ? x.replace('5 left / got 1 of 6', '4 left / got 2 of 6') : x),
+  runesData: ACROSS.runesData.map((x) => x.startsWith('Fernwhistle') ? 'Fernwhistle|Druid|0,0,2,0,0|6,6,6,6,6|6,6,4,6,6' : x)
 };
 // And raid B merged before loot was kept (no loot.json): no raid knows the lists, so only needs are shown, with spell
 // runes counted.
@@ -330,7 +429,50 @@ const ACROSS_NOLOOT = {
   noItems: 'No spell runes or keys went to anyone in these raids.',
   never: [],
   noNever: NOTHING_NEVER,
-  raids: [`${B.title}|noloot|—|Merged before loot was kept. Merge it again to see its loot.`, `${A.title}|old|15|${OLD_NOTE}`]
+  raids: [`${B.title}|noloot|—|Merged before loot was kept. Merge it again to see its loot.`, `${A.title}|old|15|${OLD_NOTE}`],
+  runesHead: 'Spell runes by class',
+  runes: [],
+  runesData: [],
+  runesOld: 'This raid was merged before the spell runes each class can use were kept. Whoever has a raid\'s edit link ' +
+    'can press Merge again on its page to add them.'
+};
+// Raid B's classes.json naming classes from a raid dump (Marrowdeep a Shadow Knight, Tosspot a Rogue by its code, and
+// Brindlewick an Enchanter, though raid A's songs say Bard), and raid B's loot.json giving a Cleric a single Lesser
+// reward line: Quillfeather's 2 are more than a Cleric can use, and Brindlewick's class is unclear.
+const B_CLASSES = { dumps: { marrowdeep: 'Shadow Knight', Tosspot: 'ROG', Brindlewick: 'Enchanter' }, spells: [], evidence: [],
+  used: {}, raiders: { Brindlewick: { code: 'ENC', source: 'dump' }, marrowdeep: { code: 'SHD', source: 'dump' },
+    Tosspot: { code: 'ROG', source: 'dump' } } };
+const ACROSS_CLASSES = {
+  ...ACROSS,
+  runes: [
+    'Quillfeather|Cleric / inferred|5 left / got 1 of 6|none left / got 2, more than a Cleric can use|5 left / got 1 of 6|' +
+      '6 left / got 0 of 6|6 left / got 0 of 6',
+    ACROSS.runes[2],
+    'Tosspot|Rogue / from raid dump|4 left / got 0 of 4|3 left / got 0 of 3|3 left / got 0 of 3|3 left / got 0 of 3|3 left / got 1 of 4',
+    'Marrowdeep|Shadow Knight / from raid dump|6 left / got 0 of 6|5 left / got 0 of 5|6 left / got 0 of 6|6 left / got 0 of 6|' +
+      '6 left / got 0 of 6',
+    'Brindlewick|Class unclear|0|got 1|0|got 1|0'
+  ],
+  runesData: ['Quillfeather|Cleric|1,2,1,0,0|6,1,6,6,6|5,0,5,6,6', ACROSS.runesData[2],
+    'Tosspot|Rogue|0,0,0,0,1|4,3,3,3,4|4,3,3,3,3', 'Marrowdeep|Shadow Knight|0,0,0,0,0|6,5,6,6,6|6,5,6,6,6',
+    'Brindlewick|unclear|0,1,0,1,0||'],
+  runesTitles: ['Cleric, inferred from the spells they cast', 'Druid, inferred from the spells they cast',
+    'Rogue, from raid dump', 'Shadow Knight, from raid dump',
+    'The raids disagree (a character\'s class can change between raids): Bard in 1 raid, Enchanter in 1 raid']
+};
+// Both raids' classes.json as kept before the raid server told classes: the raid dumps' classes and the spells' names
+// alone. The raiders who got a spell rune get the same classes from the spell catalog; Marrowdeep, who got none, is
+// said to be unknown for that.
+const EARLY = { a: { dumps: {}, spells: STORED.a.classes.spells, used: STORED.a.classes.used }, b: { dumps: {}, spells: [], used: {} } };
+const ACROSS_EARLY = {
+  ...ACROSS,
+  runesTitles: ['Bard, inferred from the spells they cast', 'Cleric, inferred from the spells they cast',
+    'Druid, inferred from the spells they cast', 'Marrowdeep\'s raids here were merged before the raid server worked out ' +
+    'classes, and they got no spell runes in them, so their class wasn\'t looked up',
+    'No raid dump names Tosspot, and the spells they cast don\'t point to one class'],
+  runesEarly: 'These raids were merged before the raid server worked out classes. For them, only raiders who got a spell ' +
+    'rune have their class worked out here, which takes a little longer. Whoever has a raid\'s edit link can press Merge ' +
+    'again on its page to bring it up to date.'
 };
 
 // ---------- Helpers ----------
@@ -358,6 +500,17 @@ function writeLog(file, raid) {
   const written = new Date(new Date(y, m - 1, d, h, mi, s).getTime() + 437);
   fs.utimesSync(file, written, written);
 }
+
+// The spell catalog's pieces (spells/NN.js) a page asks for, as they're asked.
+function catalogReads(page) {
+  const asked = [];
+  page.on('request', (request) => {
+    if (/\/spells\/[0-9a-f]{2}\.js$/.test(new URL(request.url()).pathname)) asked.push(request.url());
+  });
+  return asked;
+}
+const noCatalog = (asked, what) => asked.length
+  ? [`${what} read ${asked.length} pieces of the spell catalog (${asked[0]}…), though the raid server tells the classes`] : [];
 
 // Errors in a page are problems, except those expected (such as a 404 the check makes on purpose).
 function watch(page, problems, what, expected = null) {
@@ -389,6 +542,8 @@ async function mergedBefore(route) {
 function readLoot() {
   const text = (node) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
   const cell = (td) => {
+    // What their class can use of their spell runes: its parts, one after another.
+    if (td.classList.contains('rune-use')) return [...td.children].map(text).join(' / ');
     const copy = td.cloneNode(true);
     for (const part of copy.querySelectorAll('details, .tag, .from')) part.remove();
     return text(copy);
@@ -422,7 +577,10 @@ function readLoot() {
     },
     keys: keys && { side: text(keys.querySelector('.loot-kind-head .side')), rows: rows('#loot-keys tbody tr') },
     never: never && { text: text(never.firstElementChild), rows: rows('#loot-not-looted tbody tr') },
-    players: { hint, head: head('#loot-body .loot-players thead tr'), rows: rows('#loot-body .loot-players tbody tr') },
+    players: { hint, head: head('#loot-body .loot-players thead tr'), rows: rows('#loot-body .loot-players tbody tr'),
+      runeUse: [...document.querySelectorAll('#loot-body .loot-players td.rune-use[data-rune-got]')].map((td) =>
+        [td.closest('tr').dataset.player, td.dataset.class, td.dataset.runeGot, td.dataset.runeCan].join('|')),
+      runeNote: text(document.getElementById('loot-rune-use-note')) },
     // Words a missing value turns into when it's drawn, read text node by text node and title by title.
     junk: ((root) => {
       const found = [];
@@ -434,10 +592,12 @@ function readLoot() {
   };
 }
 
+// The Loot view drawn, the raiders' classes worked out (the spells they cast, read with the spell catalog) included.
 const lootShown = (page) => page.waitForFunction(() => {
   const intro = document.getElementById('loot-intro');
-  return intro && intro.textContent !== 'Reading the loot…' || document.querySelector('#loot .notice.error');
-}, null, { timeout: 60000 });
+  return intro && intro.textContent !== 'Reading the loot…' && !document.querySelector('#loot-body td.rune-use[data-class="working"]') ||
+    document.querySelector('#loot .notice.error');
+}, null, { timeout: 120000 });
 
 // The Loot view with the need limit set to n (what the reader types in its box).
 async function setLimit(page, n) {
@@ -569,6 +729,16 @@ function readAcross() {
     noNever: text(document.querySelector('#lr-never .notice')),
     raids: [...document.querySelectorAll('#lr-raids-table tbody tr')].map((tr) =>
       `${text(tr.cells[0])}|${tr.dataset.state}|${text(tr.cells[2])}|${text(tr.cells[3])}`),
+    // Spell runes by class: each cell's lines joined by " / ".
+    runesHead: text(document.querySelector('#lr-runes h2')),
+    runes: [...document.querySelectorAll('#lr-runes-table tbody tr')].map((tr) => [...tr.cells].map((td) =>
+      td.querySelector(':scope > div') ? [[...td.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join(''),
+        ...[...td.children].map(text)].map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' / ') : text(td)).join('|')),
+    runesData: [...document.querySelectorAll('#lr-runes-table tbody tr')].map((tr) =>
+      ['person', 'class', 'got', 'can', 'left'].map((k) => tr.dataset[k]).join('|')),
+    runesTitles: [...document.querySelectorAll('#lr-runes-table td.lr-class')].map((td) => td.title),
+    runesOld: text(document.getElementById('lr-runes-old')),
+    runesEarly: text(document.getElementById('lr-runes-early')),
     ids: Object.fromEntries([...document.querySelectorAll('#lr-raids-table tbody tr')].map((tr) => [tr.dataset.raid, tr.dataset.state])),
     // Words a missing value turns into when it's drawn, read text node by text node and title by title.
     junk: [status, document.getElementById('lr-results')].flatMap((root) => {
@@ -585,7 +755,8 @@ function readAcross() {
 async function across(page, hash) {
   if (hash !== null) await page.evaluate((h) => { location.hash = h; }, hash);
   await page.waitForFunction(() => document.getElementById('lr-results').dataset.hash === location.hash &&
-    ['ready', 'partial', 'error'].includes(document.getElementById('lr-status').dataset.state), null, { timeout: 120000 });
+    ['ready', 'partial', 'error'].includes(document.getElementById('lr-status').dataset.state) &&
+    document.getElementById('lr-runes')?.dataset.state !== 'working', null, { timeout: 120000 });
   const seen = await page.evaluate(readAcross);
   seen.hash = await page.evaluate(() => location.hash);
   return seen;
@@ -639,16 +810,18 @@ async function checkRaids({ browser, base, api, code, folder }) {
       }
       const loot = await (await fetch(`${m.base}loot.json`)).json();
       const manifest = await (await fetch(`${m.base}manifest.json`)).json();
+      const classes = manifest.classes ? await (await fetch(`${m.base}classes.json`)).json() : null;
       const stored = {
         kinds: loot.kinds,
         notLooted: (loot.notLooted ?? []).map((n) => [n.time, n.player, n.item, n.count, n.method, n.source].join('|')),
         settles: (loot.groups ?? []).flatMap((g) => g.items ?? []).filter((x) => x.settles > 0)
           .map((x) => [x.time, x.player, x.item, x.settles].join('|')),
-        roster: manifest.roster
+        roster: manifest.roster,
+        classes
       };
       r[`stored${m.raid.name.toUpperCase()}`] = stored;
-      problems.push(...compare(stored, { kinds: { spellRunes: RUNES, keys: KEYS, keySuffix: ' Key' }, ...STORED[m.raid.name] },
-        `raid ${m.raid.name.toUpperCase()}'s stored files`));
+      problems.push(...compare(stored, { kinds: { spellRunes: RUNES, keys: KEYS, keySuffix: ' Key', runeRewards: REWARDS },
+        ...STORED[m.raid.name] }, `raid ${m.raid.name.toUpperCase()}'s stored files`));
     }
     const [a, b] = made;
 
@@ -663,6 +836,9 @@ async function checkRaids({ browser, base, api, code, folder }) {
       await lootShown(page);
       r.raidPage = await page.evaluate(readLoot);
       problems.push(...compare(r.raidPage, VIEW_A, 'raid.html, raid A'));
+      const classesA = await checkStoredClasses(page, r.storedA?.classes);
+      r.raidPageClasses = classesA.r;
+      problems.push(...classesA.problems.map((p) => `raid A's stored classes.json: ${p}`));
       await setLimit(page, 1);
       const limited = await page.evaluate(readLoot);
       r.raidPageLimited = limited.players;
@@ -680,6 +856,29 @@ async function checkRaids({ browser, base, api, code, folder }) {
       r.raidPageOld = await old.evaluate(readLoot);
       problems.push(...compare(r.raidPageOld, OLD_A, 'raid.html, raid A merged before'));
       await shootLoot(old, path.join(folder, 'loot-raid-old.png'));
+
+      // Raid A's loot.json with a Cleric given a single Lesser reward line, then without the reward lines.
+      for (const [name, change, want] of [
+        ['over', (json) => { json.kinds.runeRewards.lines.Cleric = [6, 1, 6, 6, 6]; }, OVER_A],
+        ['nolines', (json) => { delete json.kinds.runeRewards; }, NOLINES_A]]) {
+        const changed = await context.newPage();
+        watch(changed, problems, `raid.html, raid A (${name})`);
+        await changed.route((url) => url.href === `${a.base}loot.json`, async (route) => {
+          const response = await route.fetch();
+          const json = await response.json();
+          change(json);
+          await route.fulfill({ response, json });
+        });
+        await changed.goto(`${base}raid.html#${a.id}`);
+        await changed.waitForSelector('#report', { state: 'visible', timeout: 120000 });
+        await showView(changed, 'loot');
+        await lootShown(changed);
+        const seen = await changed.evaluate(readLoot);
+        r[`raidPage${name[0].toUpperCase()}${name.slice(1)}`] = seen.players;
+        problems.push(...compare({ players: seen.players, junk: seen.junk }, want, `raid.html, raid A (${name})`));
+        if (name === 'over') await shootLoot(changed, path.join(folder, 'loot-raid-over.png'));
+        await changed.close();
+      }
       await context.close();
     }
 
@@ -688,6 +887,7 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
       const page = await context.newPage();
       watch(page, problems, 'loot.html');
+      const asked = catalogReads(page);
       await page.goto(`${base}loot.html`);
       r.across = {};
       for (const [name, hash, want] of ACROSS_VIEWS) {
@@ -720,6 +920,8 @@ async function checkRaids({ browser, base, api, code, folder }) {
       if (failed.length) problems.push(`loot.html (any date): ${failed.length} raids couldn't be read`);
       if (!r.across.all.status.startsWith('ready|')) problems.push(`loot.html (any date) says ${r.across.all.status}`);
       problems.push(...compare(r.across.all, {}, 'loot.html (any date)'));
+      r.across.catalogPieces = asked.length;
+      problems.push(...noCatalog(asked, 'loot.html'));
       await context.close();
     }
 
@@ -728,6 +930,7 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
       const page = await context.newPage();
       watch(page, problems, `loot.html (${name})`, noLoot ? /status of 404/ : null);
+      const asked = catalogReads(page);
       await page.route((url) => url.href === `${a.base}loot.json`, (route) => mergedBefore(route));
       if (noLoot) {
         await page.route((url) => url.href === `${b.base}loot.json`, (route) =>
@@ -737,7 +940,53 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const seen = await across(page, null);
       r.across[name] = seen;
       problems.push(...compare(seen, want, `loot.html (${name})`));
+      problems.push(...noCatalog(asked, `loot.html (${name})`));
       await page.screenshot({ path: path.join(folder, `loot-across-${name}.png`), fullPage: true });
+      await context.close();
+    }
+
+    // loot.html with raid B's classes.json naming classes from a raid dump and its loot.json giving a Cleric a single
+    // Lesser reward line.
+    {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+      const page = await context.newPage();
+      watch(page, problems, 'loot.html (classes)');
+      const asked = catalogReads(page);
+      await page.route((url) => url.href === `${b.base}classes.json`, (route) =>
+        route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+          body: JSON.stringify(B_CLASSES) }));
+      await page.route((url) => url.href === `${b.base}loot.json`, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        json.kinds.runeRewards.lines.Cleric = [6, 1, 6, 6, 6];
+        await route.fulfill({ response, json });
+      });
+      await page.goto(`${base}loot.html${RANGE}`);
+      const seen = await across(page, null);
+      r.across.classes = seen;
+      problems.push(...compare(seen, ACROSS_CLASSES, 'loot.html (classes)'));
+      problems.push(...noCatalog(asked, 'loot.html (classes)'));
+      await page.locator('#lr-runes').screenshot({ path: path.join(folder, 'loot-across-classes.png') });
+      await context.close();
+    }
+
+    // loot.html with both raids' classes.json as kept before the raid server told classes: the spell catalog then.
+    {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+      const page = await context.newPage();
+      watch(page, problems, 'loot.html (early)');
+      const asked = catalogReads(page);
+      for (const m of made) {
+        await page.route((url) => url.href === `${m.base}classes.json`, (route) =>
+          route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            body: JSON.stringify(EARLY[m.raid.name]) }));
+      }
+      await page.goto(`${base}loot.html${RANGE}`);
+      const seen = await across(page, null);
+      r.across.early = { ...seen, catalogPieces: asked.length };
+      problems.push(...compare(seen, ACROSS_EARLY, 'loot.html (early)'));
+      if (!asked.length) problems.push('loot.html (early): the spell catalog wasn\'t read for the classes kept as spell names');
+      await page.locator('#lr-runes').screenshot({ path: path.join(folder, 'loot-across-early.png') });
       await context.close();
     }
   } catch (e) {
@@ -751,4 +1000,28 @@ async function checkRaids({ browser, base, api, code, folder }) {
   return { r, problems };
 }
 
-module.exports = { checkForge, checkRaids };
+// The classes a raid's classes.json holds (the raid server's, Core/RaidClasses.cs) against those classes.js works out on
+// its raid page for the whole raid, from the raid dumps and the spells cast: the same raiders, each with the same class
+// and, inferred, the same votes out of the same number of class spells.
+async function checkStoredClasses(page, stored) {
+  const problems = [];
+  if (!stored?.raiders) return { r: null, problems: ['the raid stored no classes.json with its raiders\' classes'] };
+  const told = (c) => c.dump || c.source === 'dump' ? `${c.code} from raid dump` : `${c.code} ${c.votes} of ${c.of}`;
+  const page0 = await page.evaluate(async () => {
+    const known = window.ForgeClasses?.of(window.ForgeViews.segments.breakdown());
+    if (!known) return null;
+    await known.promise;
+    return [...known.result].filter(([, c]) => c).map(([name, c]) => [name, c]);
+  });
+  if (!page0) return { r: null, problems: ['the raid page works out no classes'] };
+  const seen = Object.fromEntries(page0.map(([name, c]) => [name, told(c)]).sort((x, y) => x[0].localeCompare(y[0])));
+  const want = Object.fromEntries(Object.entries(stored.raiders).map(([name, c]) => [name.toLowerCase(), told(c)])
+    .sort((x, y) => x[0].localeCompare(y[0])));
+  for (const name of new Set([...Object.keys(seen), ...Object.keys(want)])) {
+    if (seen[name] !== want[name]) problems.push(`${name} is ${want[name] ?? 'not there'} in it, but ${seen[name] ?? 'not told'} on the raid page`);
+  }
+  return { r: { raiders: Object.keys(want).length, inferred: Object.values(want).filter((x) => !x.endsWith('raid dump')).length },
+    problems: problems.slice(0, 10) };
+}
+
+module.exports = { checkForge, checkRaids, checkStoredClasses };
