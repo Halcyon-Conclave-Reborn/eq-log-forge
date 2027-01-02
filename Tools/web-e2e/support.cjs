@@ -7,8 +7,9 @@
 // - countLog: each fight's exact proc damage a receiver got from others' buffs is at most what the master log's lines of
 //   those buffs' procs by the receiver (or their pets) come to ("X hit Y for N points of T damage by <proc>.").
 // - checkViews: the tab over the whole raid against the same numbers summed as support.js sums them; the top buffer and its
-//   top buff opened (its receivers, casts and hover); the Groups view and a group opened; screenshots support-1280.png,
-//   support-1920.png, support-groups-1280.png and support-groups-1920.png.
+//   top buff opened (its receivers, casts and hover); the Groups view and a group opened (its members' classes those the
+//   raid dump or classes.js gives); screenshots support-1280.png, support-1920.png, support-groups-1280.png and
+//   support-groups-1920.png.
 // - checkDumpDrop (merge page): a broken raid dump refused; a made-up one of the raid's own groups dropped beside the logs,
 //   placed on the raid's clock, its groups exact from then and its classes known; then removed, which gives the raid's
 //   groups back (support-dump-groups.png, dumps.png).
@@ -448,8 +449,18 @@ function sums(fights, overview) {
     let changes = 0;
     if (overview && g.id) {
       const start = seconds(overview.start) * 1000;
-      for (const [, group, from, to] of overview.stints) {
+      // A player's stints back to back in the group (its source changing, as at a raid dump) are one stay.
+      const stays = [], open = new Map();
+      for (const [p, group, from, to] of overview.stints) {
         if (group !== g.id) continue;
+        const s = open.get(p);
+        if (s && from - s.to <= 1) s.to = Math.max(s.to, to);
+        else {
+          open.set(p, { from, to });
+          stays.push(open.get(p));
+        }
+      }
+      for (const { from, to } of stays) {
         const joined = start + from * 1000, left = start + to * 1000;
         if (from > 0 && joined >= span[0] && joined <= span[1]) changes++;
         if (to < overview.seconds - 1 && left >= span[0] && left <= span[1]) changes++;
@@ -729,12 +740,18 @@ async function checkViews(page, folder, data) {
   r.sources = Object.fromEntries(SOURCES.map((s) => [s, want.grouped.filter((g) => g.id && g.source === s).length]));
   const known = want.grouped.find((g) => g.id);
   if (known) {
+    // Its members' classes: a raid dump's, else the spells' guesses (classes.js), once worked out.
+    const guessed = await classesOf(page);
     await page.locator(`${VIEW} tr.sp-group[data-group="${known.id}"] button.ac-link`).click();
     const members = page.locator(`${VIEW} tr.sp-detail-row table.sp-members tbody tr`);
     await members.first().waitFor({ timeout: 30000 }).catch(() => problems.push(`${known.name} didn't open`));
     const listed = await rowsOf(page, `${VIEW} tr.sp-detail-row table.sp-members tbody tr`);
     if (listed.map((x) => x.data.member).join('\n') !== known.members.map((m) => m.name).join('\n')) {
       problems.push(`${known.name}'s members are ${listed.map((x) => x.data.member).join(', ')}, not ${known.members.map((m) => m.name).join(', ')}`);
+    }
+    const wrong = listed.filter((x) => x.cells[1] !== (guessed[lower(x.data.member)] ?? '—'));
+    if (wrong.length) {
+      problems.push(`${known.name}'s classes ${JSON.stringify(wrong.slice(0, 3).map((x) => [x.data.member, x.cells[1]]))} aren't classes.js's`);
     }
     r.openedGroup = { name: known.name, members: listed.length, classes: listed.map((x) => x.titles[1]).filter(Boolean).length };
   } else {
@@ -1017,6 +1034,8 @@ async function checkDumpUpload({ page, id, folder, api, apiBase, blobs, server, 
   const r = {};
   const first = await api('GET', `raids/${id}`);
   if (!Array.isArray(first.dumps)) return { r, problems: ['the raid has no list of raid dumps'] };
+  // checkCase leaves the Support tab open; the raid dumps section is in the Logs tab.
+  await showView(page, 'logs');
   if (!await page.locator('#raid-dumps').isVisible()) problems.push('raid.html shows no Raid dumps section');
   const original = await (await fetch(`${first.results.base}support.json`)).json();
   const dump = roster(data, server, await classesOf(page));

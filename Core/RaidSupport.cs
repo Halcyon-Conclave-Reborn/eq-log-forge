@@ -6,7 +6,7 @@ namespace Forge;
 // Support, for the Support tab (WebForge/wwwroot/support.js): what raiders' group buffs and songs added to the others'
 // damage, and each group's members and numbers, per fight (Analysis.Periods, numbered as in FightViews.List). Two kinds of
 // numbers:
-// - Exact: the procs a group buff adds ("Kegroll hit a gnoll for 1100 points of magic damage by Tiger Maw III.") name
+// - Exact: the procs a group buff adds ("Orlen hit a gnoll for 1100 points of magic damage by Tiger Maw III.") name
 //   themselves, so their damage goes to whoever gave the buff: the caster whose landing on the holder it was, else the
 //   one raider who cast that rank of it within its duration (for a buff on the caster's own group, the one in the
 //   holder's group). A buffer's own procs, and their pets', stay theirs; self-only buffs aren't group spells.
@@ -14,7 +14,7 @@ namespace Forge;
 //   receiver's same attack (a melee verb, a spell) while they held the buffer's buff, against the two minutes around it
 //   when no one's was on them: more crits, bigger crits and bigger hits, with a standard error (1.96 of them either side
 //   is a 95% range). Burns and other buffs used at the same moment count in it too.
-// Who held a buff comes from its landings ("Kegroll growls with the spirit of the tiger."), each running for the spell's
+// Who held a buff comes from its landings ("Orlen growls with the spirit of the tiger."), each running for the spell's
 // duration or until the next; a buff whose landings the logs never show (most songs) reached its caster's group
 // (RaidGroups), and a heal over time's ticks show who had it too. A cast after Tranquil Blessings or Mass Group Buff reached
 // everyone nearby. Landings of one spell at once reaching more than a group otherwise were several casters' (the logs may

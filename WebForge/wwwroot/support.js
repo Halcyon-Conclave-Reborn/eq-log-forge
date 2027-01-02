@@ -1,7 +1,7 @@
 // EQ Log Forge page: the Support tab. What raiders' group buffs and songs added to the others' damage, and how each group
 // did. Two views of the fights picked in the segment picker (segments.js; a mob picked alone shows its whole fight):
 // - Buffers: each raider who gave group buffs or songs, each buff with its casts, the players it reached, the exact damage
-//   of the procs it added to the others' hits ("Kegroll hit a gnoll for 1100 points of magic damage by Tiger Maw III."), and
+//   of the procs it added to the others' hits ("Orlen hit a gnoll for 1100 points of magic damage by Tiger Maw III."), and
 //   an estimate of what its crit and damage effects added, with a 95% range, each as a share of the damage of those it
 //   reached. A buff opens to its receivers (the estimate's parts, their crits with and without it) and its casts.
 // - Groups: each group's members and classes, damage, DPS, healing and deaths, and the support its members gave and got.
@@ -391,6 +391,25 @@
     };
   }
 
+  // A group's stays: each player's stints in it ([player, group, from, to, source], in time order), those back to back (its
+  // source changing, as at a raid dump) as one, with the source it began and ended with: [player, { from, to, first, last }].
+  function stays(stints, id) {
+    const out = [], open = new Map();
+    for (const [p, group, from, to, src] of stints) {
+      if (group !== id) continue;
+      const s = open.get(p);
+      if (s && from - s.to <= 1) {
+        s.to = Math.max(s.to, to);
+        s.last = src;
+      } else {
+        const next = { from, to, first: src, last: src };
+        open.set(p, next);
+        out.push([p, next]);
+      }
+    }
+    return out;
+  }
+
   function finishGroups(groups, overviewData, span) {
     const list = [...groups.values()].filter((g) => g.members.size).map((g) => {
       const members = [...g.members.values()].sort((a, b) => b.damage - a.damage || byName(a.name, b.name));
@@ -399,12 +418,11 @@
       const changes = [];
       if (overviewData && g.id) {
         const start = parse(overviewData.start), names = overviewData.names;
-        for (const [p, group, from, to, src] of overviewData.stints) {
-          if (group !== g.id) continue;
-          const joined = start + from * 1000, left = start + to * 1000;
-          if (from > 0 && joined >= span[0] && joined <= span[1]) changes.push({ at: joined, name: names[p], joined: true, source: SOURCES[src] });
-          if (to < overviewData.seconds - 1 && left >= span[0] && left <= span[1]) {
-            changes.push({ at: left, name: names[p], joined: false, source: SOURCES[src] });
+        for (const [p, s] of stays(overviewData.stints, g.id)) {
+          const joined = start + s.from * 1000, left = start + s.to * 1000;
+          if (s.from > 0 && joined >= span[0] && joined <= span[1]) changes.push({ at: joined, name: names[p], joined: true, source: SOURCES[s.first] });
+          if (s.to < overviewData.seconds - 1 && left >= span[0] && left <= span[1]) {
+            changes.push({ at: left, name: names[p], joined: false, source: SOURCES[s.last] });
           }
         }
         changes.sort((a, b) => a.at - b.at || byName(a.name, b.name));
@@ -714,7 +732,7 @@
     if (g.changes.length) {
       box.append(el('h4', {}, 'Changes in these fights'), el('ul', { class: 'sp-list' }, g.changes.slice(0, CHANGE_ROWS).map((c) =>
         el('li', {}, `${clock(c.at)} `, el('b', {}, c.name), c.joined ? ' joined' : ' left',
-          el('span', { class: 'muted' }, ` (${SOURCE_LABEL[c.source] ?? c.source})`)))));
+          el('span', { class: 'muted' }, ` (${c.source === SOURCES[2] ? 'inferred, an estimate' : SOURCE_LABEL[c.source] ?? c.source})`)))));
     }
     return box;
   }
