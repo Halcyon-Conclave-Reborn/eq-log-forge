@@ -1,8 +1,12 @@
-// Reads a raider's own EverQuest spell files (spells_us.txt, spells_us_str.txt and, if present, dbstr_us.txt) and writes
+// Reads a raider's own EverQuest spell files (spells_us.txt, spells_us_str.txt, if present dbstr_us.txt, and
+// Resources/SpellStackingGroups.txt) and writes
 //   Core/SpellTable.bin: the spell messages Forge reads logs with, and each spell family's duration, cast time and
 //     whether it helps (embedded in Core, so every merge has it);
 //   Core/SupportSpells.bin: the group spells, the procs and extra damage they give and the mass buffs, for the Support
 //     tab and group finding (SupportSpells.cs; embedded in Core too);
+//   Core/SpellEffects.bin: the buffs' effects the Support tab measures (Stacking.Measures: crit, damage, haste, double
+//     attack), their stacking groups and the buffs auras and other spells grant, for telling which buffs count on one
+//     receiver (SpellEffects.cs; embedded in Core too);
 //   WebForge/wwwroot/spells/*.js: the catalog the web pages load one piece at a time when a view describes a spell
 //     (wwwroot/spells.js): classes and levels, duration, target, resist, messages and what each effect does;
 //   Core/MezSpells.txt: the mesmerize spells and the landing messages that are theirs, for the Crowd Control tab
@@ -11,8 +15,8 @@
 //     raider's pet (embedded in Core, read by Core/CharmSpells.cs).
 // The data is Daybreak Game Company's; the effect descriptions come from rumstil/eqspellparser's decoder (eqspellparser/).
 //   dotnet run -c Release --project Tools/SpellTable -- ["C:\Users\Public\EverQuest"] [--level 90] [--core Core/SpellTable.bin]
-//     [--support Core/SupportSpells.bin] [--catalog WebForge/wwwroot/spells] [--mez Core/MezSpells.txt]
-//     [--charm Core/CharmSpells.txt]
+//     [--support Core/SupportSpells.bin] [--effects Core/SpellEffects.bin] [--catalog WebForge/wwwroot/spells]
+//     [--mez Core/MezSpells.txt] [--charm Core/CharmSpells.txt]
 // --level is the server's level cap (Teek, on House of Thule: 90): durations and effects are worked out at it. Raise it
 // and rebuild when the cap rises.
 using System.Globalization;
@@ -26,6 +30,7 @@ using Forge;
 var folder = @"C:\Users\Public\EverQuest";
 var core = Path.Combine("Core", "SpellTable.bin");
 var support = Path.Combine("Core", "SupportSpells.bin");
+var effectsPath = Path.Combine("Core", "SpellEffects.bin");
 var catalog = Path.Combine("WebForge", "wwwroot", "spells");
 var mez = Path.Combine("Core", "MezSpells.txt");
 var charm = Path.Combine("Core", "CharmSpells.txt");
@@ -34,6 +39,7 @@ for (var i = 0; i < args.Length; i++)
 {
     if (args[i] == "--core" && i + 1 < args.Length) core = args[++i];
     else if (args[i] == "--support" && i + 1 < args.Length) support = args[++i];
+    else if (args[i] == "--effects" && i + 1 < args.Length) effectsPath = args[++i];
     else if (args[i] == "--catalog" && i + 1 < args.Length) catalog = args[++i];
     else if (args[i] == "--mez" && i + 1 < args.Length) mez = args[++i];
     else if (args[i] == "--charm" && i + 1 < args.Length) charm = args[++i];
@@ -42,7 +48,7 @@ for (var i = 0; i < args.Length; i++)
     else if (!args[i].StartsWith("--", StringComparison.Ordinal)) folder = args[i];
     else
     {
-        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--support file] [--catalog folder] [--mez file] [--charm file]");
+        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--support file] [--effects file] [--catalog folder] [--mez file] [--charm file]");
         return 1;
     }
 }
@@ -114,6 +120,90 @@ var supportBytes = SupportSpells.Build(supportSpells);
 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(support))!);
 File.WriteAllBytes(support, supportBytes);
 Console.WriteLine($"{supportSpells.Count:N0} group and mass buff spells -> {support} ({supportBytes.Length:N0} bytes)");
+
+// The buffs Stacking measures: beneficial spells that last (an aura's effect, while in range, too), with an effect it
+// measures (only those effects kept, each worked out at the level cap), their stacking groups, and the spells that put
+// such a buff on their receivers (an aura, a spell that always casts another, a familiar's summon) with what they grant
+// through any chain of them. Each name goes first to the spell the catalog picks for it, so SpellEffects finds by name
+// what SpellTable does.
+var stackingPath = Path.Combine(folder, "Resources", "SpellStackingGroups.txt");
+var stackingGroups = new Dictionary<int, List<StackingGroup>>();
+if (File.Exists(stackingPath))
+{
+    // SPELL_ID^SPELL_STACKING_GROUP^STACKING_RANK^SPELL_STACKING_TYPE^
+    foreach (var line in File.ReadLines(stackingPath, Encoding.Latin1))
+        if (!line.StartsWith('#') && line.Split('^') is [var sid, var sgroup, var srank, var stype, ..] &&
+            int.TryParse(sid, out var spellId) && int.TryParse(sgroup, out var group) && int.TryParse(srank, out var rank) &&
+            int.TryParse(stype, out var type))
+        {
+            if (!stackingGroups.TryGetValue(spellId, out var list)) stackingGroups[spellId] = list = [];
+            list.Add(new(group, rank, type));
+        }
+}
+else Console.Error.WriteLine($"No {stackingPath}: the spell effects are written without stacking groups.");
+// SPELL_GROUP_RANK as the file has it (the decoder renumbers some ranks), and the spells whose duration formula is 51:
+// an aura's effect, held while in its range (the decoder gives those no duration).
+var groupRanks = new Dictionary<int, int>();
+var whileInRange = new HashSet<int>();
+foreach (var line in File.ReadLines(spellsPath, Encoding.Latin1))
+    if (line.Split('^') is { Length: > 133 } fields && int.TryParse(fields[0], out var spellId))
+    {
+        groupRanks[spellId] = int.TryParse(fields[133], out var rank) ? rank : 0;
+        if (fields[11] == "51") whileInRange.Add(spellId);
+    }
+BuffEffect[] Measured(Spell spell) => [.. spell.Slots.Select((slot, i) => (Slot: slot, Number: i + 1)).Where(p => p.Slot != null)
+    .Select(p => new BuffEffect(p.Number, p.Slot.SPA, p.Slot.Base1, p.Slot.Base2, p.Slot.Max, p.Slot.Calc)
+        { Value = Spell.CalcValue(p.Slot.Calc, p.Slot.Base1, p.Slot.Max, 1, spell.ID, level) })
+    .Where(e => Stacking.Measures(e).Any())];
+var measured = spells.Where(s => s.Beneficial && (s.DurationTicks > 0 || whileInRange.Contains(s.ID)) && !string.IsNullOrWhiteSpace(s.Name))
+    .Select(s => (s.ID, Effects: Measured(s))).Where(p => p.Effects.Length > 0).ToDictionary(p => p.ID, p => p.Effects);
+IOrderedEnumerable<Spell> Preferred(IEnumerable<Spell> same) => same.OrderByDescending(s => !string.IsNullOrEmpty(s.ClassesLevels))
+    .ThenByDescending(s => Messages(s) != default).ThenByDescending(s => s.ID);
+var measuredByName = spells.Where(s => measured.ContainsKey(s.ID)).GroupBy(s => s.Name, names)
+    .ToDictionary(g => g.Key, g => Preferred(g).First().ID, names);
+// A familiar's summon names no spell: its buff is "X Familiar" for "Summon X Familiar", or listed here.
+var familiars = new Dictionary<int, int> { [11517] = 50616 }; // Summon Stoic Wolf Familiar: Stoic Wolf Familiar
+IEnumerable<int> Casts(Spell spell)
+{
+    var slots = spell.Slots.Where(s => s != null).ToList();
+    foreach (var slot in slots)
+        switch (slot.SPA)
+        {
+            case 351 when slot.Desc != null: // an aura: the decoder finds its effect
+                foreach (Match m in Spell.SpellRefExpr.Matches(slot.Desc)) yield return int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                break;
+            case 374 when slot.Base1 >= 100: // each always cast
+            case 340 when slot.Base1 >= 100 && slots.Count(s => s.SPA == 340) == 1: // one of several is cast
+                yield return slot.Base2;
+                break;
+            case 108:
+                if (familiars.TryGetValue(spell.ID, out var buff)) yield return buff;
+                if (Regex.Match(spell.Name, @"^Summon (.+ Familiar)$") is { Success: true } summon &&
+                    measuredByName.TryGetValue(summon.Groups[1].Value, out var familiar)) yield return familiar;
+                break;
+        }
+}
+var casts = spells.Where(s => s.Beneficial).ToDictionary(s => s.ID, s => Casts(s).Distinct().ToArray());
+int[] Grants(int id)
+{
+    var seen = new HashSet<int> { id };
+    var next = new Queue<int>(casts.GetValueOrDefault(id) ?? []);
+    while (next.TryDequeue(out var reached))
+        if (seen.Add(reached))
+            foreach (var further in casts.GetValueOrDefault(reached) ?? []) next.Enqueue(further);
+    return [.. seen.Where(s => s != id && measured.ContainsKey(s)).Order()];
+}
+var grants = casts.Keys.Select(id => (id, Grants: Grants(id))).Where(p => p.Grants.Length > 0).ToDictionary(p => p.id, p => p.Grants);
+var buffSpells = spells.Where(s => !string.IsNullOrWhiteSpace(s.Name) && (measured.ContainsKey(s.ID) || grants.ContainsKey(s.ID)))
+    .GroupBy(s => s.Name, names).OrderBy(g => g.Key, StringComparer.Ordinal).SelectMany(Preferred)
+    .Select(s => new BuffSpell(s.ID, s.Name, groupRanks.GetValueOrDefault(s.ID), BonusBucket.Spell, measured.GetValueOrDefault(s.ID) ?? [],
+        stackingGroups.GetValueOrDefault(s.ID) ?? [], grants.GetValueOrDefault(s.ID) ?? []))
+    .ToList();
+var effectsBytes = SpellEffects.Build(buffSpells);
+Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(effectsPath))!);
+File.WriteAllBytes(effectsPath, effectsBytes);
+Console.WriteLine($"{measured.Count:N0} buffs with measured effects, {grants.Count:N0} spells granting them -> {effectsPath} ({effectsBytes.Length:N0} bytes)");
+
 // The names a view may ask for that no spell has: a family without its rank, and the base Forge names numbered lines
 // by ("Abundant Healing" for "Abundant Healing I" .. "L").
 foreach (var spell in chosen.OrderByDescending(s => s.ID))
