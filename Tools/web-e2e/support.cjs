@@ -1294,22 +1294,15 @@ async function checkPrivate(browser, base, configPath, folder) {
     for (const width of [1280, 1920]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.waitForTimeout(300);
-      if (n === 0) await page.locator(VIEW).screenshot({ path: path.join(folder, `support-own-${width}.png`) });
+      if (n === 0) await pageShot(page, VIEW, path.join(folder, `support-own-${width}.png`));
       if (!buff) continue;
-      // The other buffers' rows hidden (through the style object: the page's CSP refuses style sheets added to it), from
-      // the page's top so the pinned fight picker doesn't cover the rows.
+      // The other buffers' rows hidden (through the style object: the page's CSP refuses style sheets added to it).
       await page.evaluate(({ sel, name }) => {
         for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer`)) {
           if (row.dataset.buffer !== name) row.style.display = 'none';
         }
-        window.scrollTo(0, 0);
       }, { sel: VIEW, name: mine.name });
-      await page.waitForTimeout(300);
-      const clip = await page.evaluate((sel) => {
-        const box = document.querySelector(`${sel} table.sp-buffers`)?.getBoundingClientRect();
-        return box ? { x: box.left + window.scrollX, y: box.top + window.scrollY, width: box.width, height: box.height } : null;
-      }, VIEW);
-      if (clip) await page.screenshot({ path: path.join(folder, `support-own-buff${n + 1}-${width}.png`), clip, fullPage: true });
+      await pageShot(page, `${VIEW} table.sp-buffers`, path.join(folder, `support-own-buff${n + 1}-${width}.png`));
       await page.evaluate((sel) => {
         for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer`)) row.style.display = '';
       }, VIEW);
@@ -1318,6 +1311,18 @@ async function checkPrivate(browser, base, configPath, folder) {
   r.screenshots = mine ? { buffer: mine.name, buffs: buffs.map((s) => s.spell) } : undefined;
   await context.close();
   return { r, problems };
+}
+
+// An element as it reads from the page's top: a screenshot of an element taller than the window catches the pinned fight
+// picker and tabs wherever the window was scrolled to, over its rows.
+async function pageShot(page, selector, file) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(300);
+  const clip = await page.evaluate((sel) => {
+    const box = document.querySelector(sel)?.getBoundingClientRect();
+    return box?.width && box.height ? { x: box.left + window.scrollX, y: box.top + window.scrollY, width: box.width, height: box.height } : null;
+  }, selector);
+  if (clip) await page.screenshot({ path: file, clip, fullPage: true });
 }
 
 module.exports = { gather, check, sums, countLog, checkViews, checkCase, checkDumpDrop, checkStored, checkDumpUpload, checkOld, checkPrivate };
