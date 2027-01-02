@@ -47,8 +47,9 @@ public sealed class BuffBlocks
 
 // The support JSON (RaidSupport, support.js) may carry these fields for blocks and overlaps. Each is optional, so pages
 // saved before them still load; their shapes are RaidSupport's to settle:
-// - recorded: on a buffer, true when that caster's own log keeps blocked-buff lines (Raid.RecordsBlocks). Absent or false
-//   shows "not recorded", never 0.
+// - recorded: on a buffer, true when that caster's own log keeps blocked-buff lines (Raid.RecordsBlocks; for a stretch of
+//   the raid, such as a fight or a hold, Raid.RecordsBlocks(caster, from, to), false where only an older clip of theirs
+//   covers it). Absent or false shows "not recorded", never 0.
 // - blocked: on a gift, how many of that buffer's applications of that spell on that receiver did not take hold, counted
 //   apart from those that reached. Blocks tied to no receiver count on the gift without one.
 // - blockedBy: beside blocked, what blocked them, with counts; the game sometimes names nothing.

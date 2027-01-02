@@ -91,9 +91,12 @@ public sealed record LogSource(string Path, string? Entry, string Character, str
 
 public sealed record Capture(LogSource Source, IReadOnlyList<Observation> Events)
 {
-    // What the log shows of keeping its owner's spells that did not take hold (Raid.BlockRecorders).
-    internal BlockEvidence BlockEvidence { get; init; }
-    internal bool KeepsBlocks => BlockEvidence.Keeps;
+    // What each file read shows of keeping its owner's spells that did not take hold (Raid.BlockRecorders).
+    internal IReadOnlyList<BlockEvidence> BlockFiles { get; init; } = [];
+    internal bool KeepsBlocks => BlockEvidence.Judge(BlockFiles).Contains(true);
+    // On this log's own clock, when some file keeps them: the times only files that don't keep them cover.
+    internal List<(DateTime From, DateTime To)> BlocksUnkept =>
+        BlockEvidence.Unkept(BlockFiles, BlockEvidence.Judge(BlockFiles));
     internal Observation? PriorZone { get; init; }
     internal DateTime? FirstStamp { get; init; }
     internal DateTime? LastStamp { get; init; }

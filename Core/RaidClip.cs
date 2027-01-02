@@ -69,7 +69,7 @@ public static class RaidClip
     // A clip's first line, with no timestamp, so log readers pass it by: "EQ Log Forge clip, version 2". Version 2 and
     // later clips keep the caster's "did not take hold" lines (BlockedBuff); a clip without it is older and never had
     // them. It is written only when the log it came from had them (BlockEvidence): a raw log, or a clip with this
-    // line.
+    // line. A clip of several files gets it only when they had them for all of its time.
     public const int Version = 2;
     public const string Header = "EQ Log Forge clip, version 2";
     private const string HeaderStart = "EQ Log Forge clip, version ";
@@ -135,7 +135,12 @@ public static class RaidClip
         foreach (var f in found)
             foreach (var (hash, n) in f.Seen!)
                 if (n > most.GetValueOrDefault(hash)) most[hash] = n;
-        var keepsBlocks = found.Aggregate(default(BlockEvidence), (sum, f) => sum + f.Evidence).Keeps;
+        // Each file is judged on its own: an older clip with a raw log or a newer clip of other times would leave the
+        // older clip's times without blocks, so the clip says it keeps them only when no file that doesn't covers any
+        // time the others don't (an older clip beside the raw log it came from adds nothing).
+        var evidence = found.Select(f => f.Evidence).ToList();
+        var keeps = BlockEvidence.Judge(evidence);
+        var keepsBlocks = keeps.Contains(true) && BlockEvidence.Unkept(evidence, keeps).Count == 0;
         return Part(lead, start, Name(lead, start) + ".txt", lines, most.Values.Sum(), zone, loading, sources: parts,
             keepsBlocks: keepsBlocks);
     }
@@ -160,7 +165,7 @@ public static class RaidClip
         speakers.Finish();
         var lines = Kept(found, source.Character, speakers, budget, found.Fought);
         return Part(source, start, entry, lines, found.Scanned, found.Zone?.Line, found.Loading?.Line, budget,
-            keepsBlocks: found.Evidence.Keeps);
+            keepsBlocks: BlockEvidence.Judge([found.Evidence])[0]);
     }
 
     private readonly record struct Candidate(int Number, DateTime Time, string Line, bool Combat);
@@ -169,8 +174,8 @@ public static class RaidClip
     // lines that may be a mob speaking. Zone: the last zone entered before the window, and Loading a loading screen
     // after it (the last one, when no zone was entered). Began: the file's first stamp. Seen: how many times each line
     // of the window (by Hash) is in the file, when counted. Marked: the file begins with a clip's Header. Dropped: lines
-    // of the window the allowlist does not keep, once Kept has decided mob speech and pets' reports. Blocks: spells that
-    // did not take hold.
+    // of the window the allowlist does not keep, once Kept has decided mob speech and pets' reports. Covered: the times
+    // the window's lines cover.
     private sealed class Gathered
     {
         public List<Candidate> Lines { get; } = [];
@@ -186,8 +191,8 @@ public static class RaidClip
         public Dictionary<ulong, int>? Seen { get; init; }
         public bool Marked { get; set; }
         public int Dropped { get; set; }
-        public int Blocks { get; set; }
-        public BlockEvidence Evidence => new(Marked, Blocks, Dropped, Scanned);
+        public Coverage Covered { get; } = new();
+        public BlockEvidence Evidence => new(Marked, Dropped, Scanned, Covered);
     }
 
     private static Gathered Gather(LogSource source, string character, DateTime start, DateTime end, DateTime from,
@@ -210,6 +215,7 @@ public static class RaidClip
             }
             if (time > to) return;
             found.Scanned++;
+            found.Covered.Add(time);
             if (found.Seen != null) CollectionsMarshal.GetValueRefOrAddDefault(found.Seen, Hash(line), out _)++;
             var text = action.ToString();
             var parsed = EqParser.Parse(time, number, character, text);
@@ -220,7 +226,6 @@ public static class RaidClip
                 else found.Dropped++;
                 return;
             }
-            if (parsed is { Kind: EventKind.Blocked }) found.Blocks++;
             if (parsed is { Kind: EventKind.Damage or EventKind.Defense, Actor.Length: > 0, Target.Length: > 0 })
             {
                 found.Fought.Add($"{parsed.Actor}\n{parsed.Target}");
