@@ -6,10 +6,11 @@ namespace Forge;
 //   "Your Shield of Dreams Rk. II spell did not take hold. (Blocked by Exigent Focusing.)"
 //   "Your Heart of Skyfire II spell did not take hold."
 // Time is on the reference clock. Caster is the log's owner. Spell is as the game wrote it, rank included. Target is the
-// name as written: a pet is itself, never its owner. For the game's line without "on ...", Target is the caster when the
-// spell can land only on its caster, and "" otherwise: counted, never tied to a receiver. BlockedBy is the blocking spell
-// as written, "" when the game names none. Blocked debuffs on mobs are kept too; views pick buffs with SpellBook. Text
-// is the line as written.
+// name as written: a pet is itself, never its owner. The game's line without "on ..." is the caster's own: a group spell
+// writes one line per member it named and this one for the caster, and a self-only spell always writes this one, so
+// Target is the caster. A Target of "" (no raid build makes one, but callers may) is counted, never tied to a receiver.
+// BlockedBy is the blocking spell as written, "" when the game names none. Blocked debuffs on mobs are kept too; views
+// pick buffs with SpellBook. Text is the line as written.
 public sealed record BlockedBuff(DateTime Time, string Caster, string Spell, string Target, string BlockedBy)
 {
     public string Text { get; init; } = "";

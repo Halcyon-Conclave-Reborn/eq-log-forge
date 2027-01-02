@@ -306,7 +306,7 @@ public static partial class EqParser
     private static bool Early(ReadOnlySpan<char> action) =>
         MaybeLoot(action) || MaybeTask(action) || RaidResets.RaidOf(action) is not null ||
         action.StartsWith("You regain ", StringComparison.OrdinalIgnoreCase) || ObserverSignal(action) is not null ||
-        MessageRule(action) is not null;
+        MaybeBlocked(action) || MessageRule(action) is not null;
 
     private static Observation? ParseEarly(DateTime time, int line, string character, string action)
     {
@@ -322,6 +322,7 @@ public static partial class EqParser
             return new(time, line, EventKind.Resurrection, character, "", 0, nameof(EventKind.Resurrection), action);
         if (ObserverSignal(action) is { } signal && Character.IsMatch(character))
             return new(time, line, signal, character, "", 0, signal.ToString(), action);
+        if (MaybeBlocked(action)) return ParseBlocked(time, line, character, action);
         return Message(time, line, character, action);
     }
 

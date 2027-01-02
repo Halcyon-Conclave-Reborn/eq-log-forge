@@ -13,7 +13,7 @@ public sealed record ClipResult(string Path, IReadOnlyList<ClipPart> Parts)
 public sealed class ClipPart
 {
     internal ClipPart(LogSource source, DateTime start, string entry, byte[] text, int kept, int scanned, int combat,
-        DateTime first, DateTime last, IReadOnlyList<LogSource>? sources = null)
+        DateTime first, DateTime last, IReadOnlyList<LogSource>? sources = null, bool keepsBlocks = false)
     {
         Source = source;
         Sources = sources ?? [source];
@@ -25,6 +25,7 @@ public sealed class ClipPart
         Combat = combat;
         First = first;
         Last = last;
+        KeepsBlocks = keepsBlocks;
     }
 
     public LogSource Source { get; }
@@ -40,6 +41,8 @@ public sealed class ClipPart
     public int Combat { get; }
     public DateTime First { get; }
     public DateTime Last { get; }
+    // The clip begins with RaidClip.Header: its log showed the spells that did not take hold, so this keeps them.
+    public bool KeepsBlocks { get; }
 }
 
 // Copies one raid from character logs into a small archive for sharing. This is an allowlist: a line is kept
@@ -54,21 +57,29 @@ public sealed class ClipPart
 // ended or left (later expansions' raids are shared tasks), or a raid event's reset message (RaidResets), each matched
 // as the game's whole sentence, or a spell message, exactly the game's text: a landing on someone else (a name followed
 // by the spell's message), a landing on you, a spell wearing off you or one of your own spells wearing off someone ("Your
-// Mesmerize spell has worn off of a gnoll.", Core/SpellMessages.cs). It also keeps the game's own
-// ability, interrupt, unconscious, taunt and mez break ("A gnoll has been awakened by Bob.") messages, and what a mob
-// says, shouts or emotes when MobSpeech finds the speaker is a mob in this span of the log and never a player in the
-// file (a charmed raider could pass for one).
-// Tells, /em emotes (which the game starts with ":"), guild, group, raid and channel chat are
-// never copied. Kept lines are byte-for-byte the original text.
+// Mesmerize spell has worn off of a gnoll.", Core/SpellMessages.cs), or one of your own spells that did not take hold
+// ("Your Mammoth's Force Rk. III spell did not take hold on Nova. (Blocked by Arcane Distillect Effect.)"). It also
+// keeps the game's own ability, interrupt, unconscious, taunt and mez break ("A gnoll has been awakened by Bob.")
+// messages, and what a mob says, shouts or emotes when MobSpeech finds the speaker is a mob in this span of the log and
+// never a player in the file (a charmed raider could pass for one). Tells, /em emotes (which the game starts with ":"),
+// guild, group, raid and channel chat are never copied. Kept lines are byte-for-byte the original text, after the
+// clip's Header.
 public static class RaidClip
 {
     // A clip's first line, with no timestamp, so log readers pass it by: "EQ Log Forge clip, version 2". Version 2 and
     // later clips keep the caster's "did not take hold" lines (BlockedBuff); a clip without it is older and never had
-    // them. It is written only when the log it came from had them: a raw log, or a clip with this line.
+    // them. It is written only when the log it came from had them (BlockEvidence): a raw log, or a clip with this
+    // line.
     public const int Version = 2;
     public const string Header = "EQ Log Forge clip, version 2";
+    private const string HeaderStart = "EQ Log Forge clip, version ";
     public static readonly TimeSpan Lead = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan Tail = TimeSpan.FromMinutes(5);
+
+    internal static bool IsHeader(ReadOnlySpan<char> line) =>
+        line.StartsWith(HeaderStart, StringComparison.Ordinal) &&
+        int.TryParse(line[HeaderStart.Length..], System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var version) && version >= Version;
 
     public static string Name(LogSource source, DateTime start) =>
         $"eqlog_{source.Character}_{source.Server}_raid_{start:yyyy-MM-dd_HHmm}";
@@ -124,11 +135,14 @@ public static class RaidClip
         foreach (var f in found)
             foreach (var (hash, n) in f.Seen!)
                 if (n > most.GetValueOrDefault(hash)) most[hash] = n;
-        return Part(lead, start, Name(lead, start) + ".txt", lines, most.Values.Sum(), zone, loading, sources: parts);
+        var keepsBlocks = found.Aggregate(default(BlockEvidence), (sum, f) => sum + f.Evidence).Keeps;
+        return Part(lead, start, Name(lead, start) + ".txt", lines, most.Values.Sum(), zone, loading, sources: parts,
+            keepsBlocks: keepsBlocks);
     }
 
     // The whole log through the same allowlist, for the shared-raid server: whatever someone uploads, only these lines
-    // are kept. A clip made by Collect passes through unchanged. entry is the file name to give it in an archive.
+    // are kept. A clip made by Collect passes through unchanged, its Header too; an older clip gets none, and a raw log
+    // gets one. entry is the file name to give it in an archive.
     // budget, shared by every log of one upload, stops a small zip that expands to gigabytes.
     public static ClipPart Filter(LogSource source, string entry, CancellationToken token = default, ClipBudget? budget = null)
     {
@@ -144,8 +158,9 @@ public static class RaidClip
         var speakers = new MobSpeech(source.Character);
         var found = Gather(source, source.Character, start, end, from, to, speakers, token, budget);
         speakers.Finish();
-        return Part(source, start, entry, Kept(found, source.Character, speakers, budget, found.Fought), found.Scanned,
-            found.Zone?.Line, found.Loading?.Line, budget);
+        var lines = Kept(found, source.Character, speakers, budget, found.Fought);
+        return Part(source, start, entry, lines, found.Scanned, found.Zone?.Line, found.Loading?.Line, budget,
+            keepsBlocks: found.Evidence.Keeps);
     }
 
     private readonly record struct Candidate(int Number, DateTime Time, string Line, bool Combat);
@@ -153,7 +168,9 @@ public static class RaidClip
     // What one file holds for a clip. Lines: the lines kept as they were read, before mob speech is decided. Said:
     // lines that may be a mob speaking. Zone: the last zone entered before the window, and Loading a loading screen
     // after it (the last one, when no zone was entered). Began: the file's first stamp. Seen: how many times each line
-    // of the window (by Hash) is in the file, when counted.
+    // of the window (by Hash) is in the file, when counted. Marked: the file begins with a clip's Header. Dropped: lines
+    // of the window the allowlist does not keep, once Kept has decided mob speech and pets' reports. Blocks: spells that
+    // did not take hold.
     private sealed class Gathered
     {
         public List<Candidate> Lines { get; } = [];
@@ -167,13 +184,17 @@ public static class RaidClip
         public int Scanned { get; set; }
         public DateTime? Began { get; set; }
         public Dictionary<ulong, int>? Seen { get; init; }
+        public bool Marked { get; set; }
+        public int Dropped { get; set; }
+        public int Blocks { get; set; }
+        public BlockEvidence Evidence => new(Marked, Blocks, Dropped, Scanned);
     }
 
     private static Gathered Gather(LogSource source, string character, DateTime start, DateTime end, DateTime from,
         DateTime to, MobSpeech speakers, CancellationToken token, ClipBudget? budget = null, bool count = false)
     {
         var found = new Gathered { Seen = count ? [] : null };
-        LogReader.ScanLines(source, token, (time, number, line, action) =>
+        found.Marked = LogReader.ScanLines(source, token, (time, number, line, action) =>
         {
             found.Began ??= time;
             if (time < from || time > to) speakers.SeeElsewhere(time, number, action);
@@ -196,8 +217,10 @@ public static class RaidClip
             if (parsed == null && !SessionFinder.IsRaidNotice(action, character))
             {
                 if (MobSpeech.MaybeSpeech(text)) found.Said.Add((number, time, line.ToString(), text));
+                else found.Dropped++;
                 return;
             }
+            if (parsed is { Kind: EventKind.Blocked }) found.Blocks++;
             if (parsed is { Kind: EventKind.Damage or EventKind.Defense, Actor.Length: > 0, Target.Length: > 0 })
             {
                 found.Fought.Add($"{parsed.Actor}\n{parsed.Target}");
@@ -228,6 +251,7 @@ public static class RaidClip
                 lines.Add(new(number, time, line, false));
                 added = true;
             }
+            else found.Dropped++;
         foreach (var (number, time, line, fight) in found.Reports)
             if (fought.Contains(fight))
             {
@@ -235,16 +259,24 @@ public static class RaidClip
                 lines.Add(new(number, time, line, false));
                 added = true;
             }
+            else found.Dropped++;
         if (added) lines.Sort((a, b) => a.Number.CompareTo(b.Number));
         return lines;
     }
 
     private static ClipPart Part(LogSource source, DateTime start, string entry, List<Candidate> lines, int scanned,
-        string? zone, string? loading, ClipBudget? budget = null, IReadOnlyList<LogSource>? sources = null)
+        string? zone, string? loading, ClipBudget? budget = null, IReadOnlyList<LogSource>? sources = null,
+        bool keepsBlocks = false)
     {
+        keepsBlocks &= lines.Count > 0;
         using var buffer = new MemoryStream();
         using (var writer = new StreamWriter(buffer, LogReader.LegacyEncoding, leaveOpen: true) { NewLine = "\r\n" })
         {
+            if (keepsBlocks)
+            {
+                budget?.Keep(Header.Length + 2);
+                writer.WriteLine(Header);
+            }
             if (lines.Count > 0)
             {
                 if (zone != null) budget?.Keep(zone.Length + 2);
@@ -256,7 +288,7 @@ public static class RaidClip
         }
         DateTime first = lines.Count > 0 ? lines[0].Time : default, last = lines.Count > 0 ? lines[^1].Time : default;
         return new(source, start == DateTime.MinValue ? first : start, entry, buffer.ToArray(), lines.Count, scanned,
-            lines.Count(l => l.Combat), first, last, sources);
+            lines.Count(l => l.Combat), first, last, sources, keepsBlocks);
     }
 
     // Lists of lines, each in its own file's order, as one list in time order. A list's line waits for any earlier time

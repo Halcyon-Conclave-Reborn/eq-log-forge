@@ -13,11 +13,14 @@ namespace Forge;
 // - Speech: a mob, Actor, said, shouted or emoted Text; Target is the raider it named, if any. Never a player's chat.
 // - MezBreak: Target, a mesmerized mob, was woken by Actor ("A gnoll has been awakened by Dara."; Actor is empty when
 //   the game names no one). A pet's break names the pet. Everyone nearby sees it, so logs share its Signature.
+// - Blocked: the log owner's (Actor's) Spell did not take hold on Target, BlockedBy what blocked it ("Your Mammoth's Force
+//   Rk. III spell did not take hold on Nova. (Blocked by Arcane Distillect Effect.)"). Only the caster sees it (Local): it
+//   reaches the views through Raid.BlockedBuffs.
 public enum EventKind
 {
     Damage, Heal, Defense, Death, Cast, Identity, Zone, Loading, Fear, ControlLost, FearEnd, ControlEnd,
     Release, Resurrection, Charm, CharmEnd, Loot, Task, Reset,
-    Ability, Effect, Interrupt, Unconscious, Taunt, Speech, MezBreak
+    Ability, Effect, Interrupt, Unconscious, Taunt, Speech, MezBreak, Blocked
 }
 
 // Time is the observer's local wall clock, never converted to the machine's timezone.
@@ -30,8 +33,11 @@ public sealed record Observation(DateTime Time, int Line, EventKind Kind, string
         EventKind.MezBreak || (Kind == EventKind.Identity && Actor.Length > 0));
     // An Effect only the log's owner saw (a wear-off, or a landing with no message for others): kept out of the master
     // log, it reaches the views through Raid.OwnEffects. That includes their own spell wearing off someone else. Also a
-    // pet's report to its owner ("Fennix told you, 'Attacking a gnoll Master.'"), which reaches them through Raid.PetOwners.
+    // pet's report to its owner ("Fennix told you, 'Attacking a gnoll Master.'"), which reaches them through Raid.PetOwners,
+    // and a spell of the owner's that did not take hold (Blocked), through Raid.BlockedBuffs.
     public bool Local { get; init; }
+    // What a Blocked spell was blocked by, as the game spells it; "" when the game names nothing.
+    public string? BlockedBy { get; init; }
     // The spell, ability or effect a Cast, Ability, Effect or Interrupt names, as the game spells it.
     public string? Spell { get; init; }
     // A heal's bracketed number, what it could have healed ("for 0 (4359) hit points": Amount 0, Asked 4359), so its
@@ -85,6 +91,9 @@ public sealed record LogSource(string Path, string? Entry, string Character, str
 
 public sealed record Capture(LogSource Source, IReadOnlyList<Observation> Events)
 {
+    // What the log shows of keeping its owner's spells that did not take hold (Raid.BlockRecorders).
+    internal BlockEvidence BlockEvidence { get; init; }
+    internal bool KeepsBlocks => BlockEvidence.Keeps;
     internal Observation? PriorZone { get; init; }
     internal DateTime? FirstStamp { get; init; }
     internal DateTime? LastStamp { get; init; }

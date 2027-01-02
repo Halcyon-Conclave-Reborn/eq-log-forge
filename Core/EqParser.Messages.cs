@@ -17,6 +17,29 @@ public static partial class EqParser
         $@"(?<improved>{Target} is focused on attacking {Actor} due to an improved taunt\.)");
     // A mesmerized mob woken, and by whom when the game says: everyone nearby sees it, the breaker's pet named as the pet.
     private static readonly Regex Awakened = Rule($@"{Target} has been awakened(?: by {Actor})?\.");
+    // The caster's own spell that did not take hold, and on whom: the game names everyone it reached but the caster, whose
+    // line has no " on ...". What blocked it, when the game says.
+    private static readonly Regex Block = Rule($@"Your {Spell} spell did not take hold(?: on {Target})?\." +
+        @"(?: \(Blocked by (?<by>[a-z][a-z0-9 '`,:-]{0,95}?(?: Rk\. ?[IVX]+)?)\.\))?");
+
+    private static bool MaybeBlocked(ReadOnlySpan<char> action) =>
+        action.StartsWith("Your ", StringComparison.Ordinal) && action.Contains(" spell did not take hold", StringComparison.Ordinal);
+
+    private static Observation? ParseBlocked(DateTime time, int line, string character, string action)
+    {
+        if (!Character.IsMatch(character) || Block.Match(action) is not { Success: true } match) return null;
+        var spell = match.Groups["spell"].Value;
+        var target = match.Groups["target"].Success ? match.Groups["target"].Value : character;
+        var by = match.Groups["by"].Value;
+        if (spell != spell.Trim() || target != target.Trim() || by != by.Trim()) return null;
+        return new(time, line, EventKind.Blocked, character, target, 0,
+            FormattableString.Invariant($"{EventKind.Blocked}|{character}|{target}|{spell}|{by}").ToUpperInvariant(), action)
+        {
+            Spell = spell,
+            BlockedBy = by,
+            Local = true
+        };
+    }
 
     private static Regex? MessageRule(ReadOnlySpan<char> action) =>
         action.EndsWith(" is interrupted.", StringComparison.OrdinalIgnoreCase) ? Interrupt :

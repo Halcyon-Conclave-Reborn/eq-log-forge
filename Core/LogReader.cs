@@ -5,6 +5,19 @@ using System.Text.RegularExpressions;
 
 namespace Forge;
 
+// What a log's lines in a window say about whether it keeps its owner's spells that did not take hold. Keeps: it has
+// some, it is a clip that says so (Marked: it begins with RaidClip.Header), or it is the game's own log. A clip holds
+// only lines Forge reads, so a log where a share of the Lines are ones no clip keeps (Dropped: chat, most system
+// messages) is raw: a raid night's raw log drops a few in a hundred, a clip of it read again next to none. A short
+// stretch of nothing but combat can't tell, and counts as not keeping them. One log in several files is judged as one.
+internal readonly record struct BlockEvidence(bool Marked, int Blocks, int Dropped, int Lines)
+{
+    public bool Keeps => Marked || Blocks > 0 || Dropped >= 3 && Dropped * 200L >= Lines;
+
+    public static BlockEvidence operator +(BlockEvidence a, BlockEvidence b) =>
+        new(a.Marked || b.Marked, a.Blocks + b.Blocks, a.Dropped + b.Dropped, a.Lines + b.Lines);
+}
+
 public static partial class LogReader
 {
     private const long MaxInflatedBytes = 1L << 30;
@@ -76,10 +89,11 @@ public static partial class LogReader
     {
         var events = new List<Observation>();
         var speakers = new MobSpeech(source.Character);
-        var said = new List<(DateTime Time, int Number, string Action)>();
+        var said = new List<(DateTime Time, int Number, string Action, bool Notice)>();
         Observation? priorZone = null;
         DateTime? first = null, last = null;
-        Scan(source, token, (time, number, action) =>
+        int lines = 0, dropped = 0, blocks = 0;
+        var marked = Scan(source, token, (time, number, action) =>
         {
             if (!first.HasValue || time < first) first = time;
             if (!last.HasValue || time > last) last = time;
@@ -92,8 +106,13 @@ public static partial class LogReader
             var e = EqParser.Parse(time, number, source.Character, text);
             if (time >= start)
             {
+                lines++;
                 speakers.See(text, e);
-                if (e is null && MobSpeech.MaybeSpeech(text)) said.Add((time, number, text));
+                // What a clip would leave out (RaidClip's allowlist), telling a raw log from a clip.
+                var notice = e is null && SessionFinder.IsRaidNotice(action, source.Character);
+                if (e is null && MobSpeech.MaybeSpeech(text)) said.Add((time, number, text, notice));
+                else if (e is null && !notice) dropped++;
+                else if (e is { Kind: EventKind.Blocked }) blocks++;
             }
             if (e is null) return;
             if (time >= start) events.Add(e);
@@ -102,8 +121,10 @@ public static partial class LogReader
         SpellTable.Game.AttributeCasters(events);
         // Mob speech is decided once the whole window is known, then put back in line order.
         speakers.Finish();
-        var speech = said.Select(s => EqParser.Parse(s.Time, s.Number, source.Character, s.Action, speakers))
-            .OfType<Observation>().ToList();
+        var heard = said.Select(s => (s.Notice, Speech: EqParser.Parse(s.Time, s.Number, source.Character, s.Action, speakers)))
+            .ToList();
+        dropped += heard.Count(h => h.Speech is null && !h.Notice);
+        var speech = heard.Select(h => h.Speech).OfType<Observation>().ToList();
         if (speech.Count > 0)
         {
             var merged = new List<Observation>(events.Count + speech.Count);
@@ -112,17 +133,22 @@ public static partial class LogReader
                 merged.Add(j == speech.Count || i < events.Count && events[i].Line < speech[j].Line ? events[i++] : speech[j++]);
             events = merged;
         }
-        return new Capture(source, events) { PriorZone = priorZone, FirstStamp = first, LastStamp = last };
+        return new Capture(source, events)
+        {
+            PriorZone = priorZone, FirstStamp = first, LastStamp = last,
+            BlockEvidence = new(marked, blocks, dropped, lines)
+        };
     }
 
     internal delegate void Visit(DateTime time, int number, ReadOnlySpan<char> action);
     internal delegate void VisitLine(DateTime time, int number, ReadOnlySpan<char> line, ReadOnlySpan<char> action);
 
-    internal static void Scan(LogSource source, CancellationToken token, Visit visit, long remaining = long.MaxValue) =>
+    // Both return whether the file begins with a clip's header (RaidClip.Header, version 2 or later).
+    internal static bool Scan(LogSource source, CancellationToken token, Visit visit, long remaining = long.MaxValue) =>
         ScanLines(source, token, (time, number, _, action) => visit(time, number, action), remaining);
 
     // Same records as Scan, plus the verbatim timestamped line for callers that copy it unchanged.
-    internal static void ScanLines(LogSource source, CancellationToken token, VisitLine visit, long remaining = long.MaxValue,
+    internal static bool ScanLines(LogSource source, CancellationToken token, VisitLine visit, long remaining = long.MaxValue,
         Action<int>? read = null)
     {
         token.ThrowIfCancellationRequested();
@@ -145,7 +171,7 @@ public static partial class LogReader
         int stampLength = 0;
         DateTime time = default;
         int length = 0, number = 0;
-        bool previousCr = false;
+        bool previousCr = false, marked = false;
         while (remaining > 0)
         {
             token.ThrowIfCancellationRequested();
@@ -165,6 +191,7 @@ public static partial class LogReader
             }
         }
         if (length != 0) FinishLine();
+        return marked;
 
         void FinishLine()
         {
@@ -172,6 +199,7 @@ public static partial class LogReader
             number++;
             int size = length;
             length = 0;
+            if (number == 1 && size <= line.Length && RaidClip.IsHeader(line.AsSpan(0, size))) marked = true;
             if (size < 27 || size > line.Length || line[0] != '[') return;
             ReadOnlySpan<char> text = line.AsSpan(0, size);
             int close = text.IndexOf(']');

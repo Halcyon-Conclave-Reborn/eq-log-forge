@@ -71,7 +71,32 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
         var boundaries = GetBoundaries(captures, result, start, end);
         (result, var own) = GetOwnEffects(captures, result, start, end, SpellTable.Game);
         return new(primary.First().Server, primary.Key, start, end, sources.ToArray(), result, boundaries)
-        { FileSpans = spans, OwnEffects = own, PetOwners = GetPetOwners(captures, result, start, end) };
+        {
+            FileSpans = spans, OwnEffects = own, PetOwners = GetPetOwners(captures, result, start, end),
+            BlockedBuffs = GetBlockedBuffs(captures, result, start, end),
+            BlockRecorders = [.. captures.Where(c => c.KeepsBlocks &&
+                result.Alignments.Single(a => a.Character == c.Source.Character).Offset is int).Select(c => c.Source.Character)]
+        };
+    }
+
+    // Each observer's own spells that did not take hold within the window, on the reference clock.
+    internal static BlockedBuff[] GetBlockedBuffs(IEnumerable<Capture> captures, Reconstruction result, DateTime start,
+        DateTime end)
+    {
+        var blocks = new List<BlockedBuff>();
+        foreach (var capture in captures)
+        {
+            var character = capture.Source.Character;
+            if (result.Alignments.Single(a => a.Character == character).Offset is not int shift) continue;
+            foreach (var e in capture.Events)
+            {
+                if (e.Kind != EventKind.Blocked) continue;
+                var time = e.Time.AddSeconds(shift);
+                if (time < start || time > end) continue;
+                blocks.Add(new(time, character, e.Spell ?? "", e.Target, e.BlockedBy ?? "") { Text = e.Text });
+            }
+        }
+        return [.. blocks.OrderBy(b => b.Time)];
     }
 
     // The pets that reported to an observer within the window, on the reference clock, with how often.
@@ -190,7 +215,8 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
         {
             PriorZone = ordered.Select(p => p.PriorZone).OfType<Observation>().MaxBy(e => e.Time),
             FirstStamp = ordered.Select(p => p.FirstStamp).Min(),
-            LastStamp = ordered.Select(p => p.LastStamp).Max()
+            LastStamp = ordered.Select(p => p.LastStamp).Max(),
+            BlockEvidence = ordered.Aggregate(default(BlockEvidence), (sum, p) => sum + p.BlockEvidence)
         };
     }
 
@@ -204,7 +230,8 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
             if (result.Alignments.Single(a => a.Character == character).Offset is not int shift) continue;
             var prior = capture.PriorZone;
             var boundaryAtStart = false;
-            foreach (var e in capture.Events.Where(e => !e.Exportable && e.Kind is not (EventKind.Identity or EventKind.Effect)))
+            foreach (var e in capture.Events.Where(e => !e.Exportable &&
+                e.Kind is not (EventKind.Identity or EventKind.Effect or EventKind.Blocked)))
             {
                 var time = e.Time.AddSeconds(shift);
                 // Other observers were read with clock padding. Resolve the last zone only after alignment.
