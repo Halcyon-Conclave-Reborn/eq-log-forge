@@ -11,9 +11,10 @@ namespace Forge;
 //   one raider who cast that rank of it within its duration (for a buff on the caster's own group, the one in the
 //   holder's group). A buffer's own procs, and their pets', stay theirs; self-only buffs aren't group spells.
 // - Estimated: a buff that raises critical chance or damage, or damage (SupportSpells' effect letters), is measured on each
-//   receiver's same attack (a melee verb, a spell) while they held the buffer's buff, against the two minutes around it
-//   when no one's was on them: more crits, bigger crits and bigger hits, with a standard error (1.96 of them either side
-//   is a 95% range). Burns and other buffs used at the same moment count in it too.
+//   receiver's same attack (a melee verb, a spell) while they held the buffer's buff, against the two minutes around it in
+//   the same fight when no one's was on them: more crits, bigger crits and bigger hits, with a standard error (1.96 of them
+//   either side is a 95% range). Burns and other buffs used at the same moment count in it too; a buff held all fight has
+//   nothing to compare with, so no estimate.
 // Who held a buff comes from its landings ("Orlen growls with the spirit of the tiger."), each running for the spell's
 // duration or until the next; a buff whose landings the logs never show (most songs) reached its caster's group
 // (RaidGroups), and a heal over time's ticks show who had it too. A cast after Tranquil Blessings or Mass Group Buff reached
@@ -21,7 +22,8 @@ namespace Forge;
 // show only one of them begin it): each goes to the caster in the receiver's group, else to no one known.
 public static class RaidSupport
 {
-    // Swings this long before and after a buffer's buff on a receiver, while no one's was on them, are those without it.
+    // Swings this long before and after a buffer's buff on a receiver, in the same fight, while no one's was on them, are
+    // those without it.
     public const int AroundSeconds = 120;
     // The page shows no estimate made from fewer swings with the buff than this: too few to tell.
     public const int MinSwings = 30;
@@ -610,8 +612,10 @@ public static class RaidSupport
                     t.Add(s);
                     with[s.Skill] = t;
                 }
+                // Only the same fight's: another fight's swings were at other mobs, with other buffs and burns, and after
+                // deaths and rezzes, which say nothing about this buff. A buff held all fight has none to compare with.
                 foreach (var (a, b) in new[] { (hold.Start - Around, hold.Start), (hold.End + Tick, hold.End + Tick + Around) })
-                    for (var i = First(own, a); i < own.Count && own[i].Time <= b; i++)
+                    for (var i = First(own, a > period.Start ? a : period.Start); i < own.Count && own[i].Time <= b && own[i].Time <= period.End; i++)
                         if (Changes(parts, own[i].Kind) && Covering(all, own[i].Time, Tick) is null) outside.Add(i);
             }
             foreach (var i in outside)
@@ -722,7 +726,7 @@ public sealed record SupportGift(int Buffer, int Spell, int Cast, int Receiver, 
 
 // An estimate (RaidSupport): Gain = MoreCrits + BiggerCrits + BiggerHits, Error its standard error. Swings, Crits and their
 // damage (crits', other hits') are the receiver's with the buff in the fight, the Without ones in the two minutes around
-// it, over the attacks the estimate counts.
+// it in the same fight, over the attacks the estimate counts.
 public sealed record SupportEstimate(long Gain, long Error, long MoreCrits, long BiggerCrits, long BiggerHits, int Swings,
     int Crits, long CritDamage, long HitDamage, int Without, int CritsWithout, long CritDamageWithout, long HitDamageWithout);
 

@@ -23,7 +23,7 @@
   const UNKNOWN = '(not known)';
   // RaidSupport.MinSwings and AroundSeconds; how a cast's reach is known (RaidSupport.ByLandings, ByGroup, ByMass).
   const MIN_SWINGS = 30;
-  const AROUND = 'the two minutes around it';
+  const AROUND = 'the two minutes around it in the same fight';
   const REACH = ['its landings', "the caster's group", 'everyone nearby'];
   const REACH_TITLE = [
     'The logs show it landing on each of them.',
@@ -505,9 +505,10 @@
       stat('Casts', count(all.reduce((n, b) => n + b.casts, 0)), 'of group buffs and songs'),
       stat('Players reached', count(reached.size), 'by at least one')));
     parts.push(el('p', { class: 'hint sp-caveat' }, `Estimates compare each receiver's same attack with the buff and in ${AROUND} ` +
-      `without it, and leave out those from fewer than ${MIN_SWINGS} swings with it. Burns and other buffs used at the same ` +
-      'moment count in them too, and buffs held at the same time overlap, so a buffer\'s estimates aren\'t added up: their row ' +
-      'shows the largest. Shares are of the damage of those each buff reached, in the fights it reached them.'));
+      `without it, and leave out those from fewer than ${MIN_SWINGS} swings with it. A buff held through a whole fight (long ` +
+      'buffs often are) has nothing to compare with there, so it gets no estimate in that fight. Burns and other buffs ' +
+      'used at the same moment count in them too, and buffs held at the same time overlap, so a buffer\'s estimates aren\'t ' +
+      'added up: their row shows the largest. Shares are of the damage of those each buff reached, in the fights it reached them.'));
 
     const rows = [];
     for (const b of view.all ? all : all.slice(0, BUFFER_ROWS)) {

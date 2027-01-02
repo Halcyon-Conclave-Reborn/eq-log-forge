@@ -205,6 +205,24 @@ public sealed class RaidSupportTests
     }
 
     [TestMethod]
+    public void SwingsWithoutTheBuffInAnotherFightDontCount()
+    {
+        var events = new List<UnionEvent>();
+        // An earlier fight, within two minutes of the landing: 25 slashes, 5 of them crits.
+        for (var i = 0; i < 25; i++)
+            events.Add(Line(620 + i * 3, i % 5 == 0 ? "Dara slashes a gnoll for 2000 points of damage. (Critical)" : "Dara slashes a gnoll for 1000 points of damage."));
+        // Nearly a minute without combat, then the buff and the next fight, all of it with the buff.
+        events.Add(Line(739, "Cleo begins casting Hunter's Focus."));
+        events.AddRange(Lands(740, "Hunter's Focus", "Cleo", "Dara"));
+        for (var i = 0; i < 20; i++)
+            events.Add(Line(741 + i * 2, i % 2 == 0 ? "Dara slashes a gnoll for 3000 points of damage. (Critical)" : "Dara slashes a gnoll for 1000 points of damage."));
+        var fights = Build(events, Groups(["Cleo", "Dara"]));
+        Assert.AreEqual(2, fights.Length);
+        Assert.AreEqual(0, fights.Sum(f => f.Gifts.Length));
+        Assert.AreEqual(1, fights[1].Casts.Length);
+    }
+
+    [TestMethod]
     public void TheRaidsOverviewHasTheDumpNotesTheDumpsAndEveryonesGroups()
     {
         var raid = Raid([Line(600, "Outputfile Complete: RaidRoster_teek-20261217-171000.txt"), .. Fight(590, 700)]);
