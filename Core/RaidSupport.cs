@@ -45,9 +45,10 @@ public static class RaidSupport
     // How a cast's reach is known (SupportFight.Casts): its landings, its caster's group (the logs show none of its
     // landings), or everyone nearby (after Tranquil Blessings or Mass Group Buff).
     public const int ByLandings = 0, ByGroup = 1, ByMass = 2;
-    // How an aura came down (SupportAura.End): the logs don't show it, its caster died, it faded in its caster's own log, or
-    // its caster invoked it again.
-    public const int AuraEndNotSeen = 0, AuraDied = 1, AuraFaded = 2, AuraInvokedAgain = 3;
+    // How an aura came down (SupportAura.End): the logs don't show it, its caster died, it faded in its caster's own log, its
+    // caster invoked it again, or (a short-term aura only) its caster zoned in their own log, or the raid moved to another
+    // zone when the logs have none of its caster's zoning.
+    public const int AuraEndNotSeen = 0, AuraDied = 1, AuraFaded = 2, AuraInvokedAgain = 3, AuraZoned = 4, AuraRaidMoved = 5;
     // For each attack, the swings either side, and crits and other hits either side, each part of an estimate needs.
     private const int MinSide = 10, MinCrits = 5, MinHits = 5;
     // Procs and heal ticks a buff's measured duration needs (Reader.Durations).
@@ -64,11 +65,18 @@ public static class RaidSupport
 
     // An aura the Support tab shows as coverage only (SupportAura): its invoke as shown (Key), the effects it puts on its
     // caster's group (the spell catalog's "Aura Effect:" line; their fading in the caster's own log ends it too), the procs
-    // that effect adds (a receiver's own line of one shows they had it), whether it's for their pets instead, and the
-    // effects only its caster gets (Self; the others are its group's).
-    private sealed record AuraKind(string Invoke, string[] Effects, string[] Procs, bool Pets = false, string[]? Self = null);
+    // that effect adds (a receiver's own line of one shows they had it), whether it's for their pets instead, the effects
+    // only its caster gets (Self; the others are its group's), and whether it's short-term (Short: it drops when its caster
+    // zones, and runs out after a while the game's files and the logs don't give).
+    private sealed record AuraKind(string Invoke, string[] Effects, string[] Procs, bool Pets = false, string[]? Self = null,
+        bool Short = false);
 
-    // Checked in the logs and the game's spell files; item circles and stationary traps are left out.
+    // Checked in the logs and the game's spell files; item circles and stationary traps are left out. Most auras last through
+    // zoning: after zoning with one up, casters invoked it again within ten minutes 2 times in 248 (Pact of the Wolf, its
+    // caster's own log) and 5 in 371 (Arcane Distillect), against 30 in 34 and 11 in 12 after dying, and other classes' auras
+    // seen from others' logs were invoked again after zoning as seldom (5-14%). The short-term ones, the druid's fire and ice
+    // proc auras and the enchanter's reiteration line, drop on zoning (players on the EverQuest forums: "The short term auras
+    // have never lasted through zoning"; "Enchanter reiterate line of auras always drops when zoning").
     private static readonly AuraKind[] Auras =
     [
         new("Invoke Pact of the Wolf", ["Pact of the Wolf", "Group Pact of the Wolf"], [], Self: ["Pact of the Wolf"]),
@@ -77,10 +85,10 @@ public static class RaidSupport
         new("Aura of the Pious", ["Aura of the Pious Effect"], []),
         new("Circle of Divinity", ["Divinity Effect"], []),
         new("Aura of Life", ["Aura of Life Effect"], []),
-        new("Frostfell Aura", ["Frostfell Aura Effect"], ["Frostfell Strike"]),
-        new("Wildfire Aura", ["Wildfire Aura Effect"], ["Wildfire Aura Strike"]),
+        new("Frostfell Aura", ["Frostfell Aura Effect"], ["Frostfell Strike"], Short: true),
+        new("Wildfire Aura", ["Wildfire Aura Effect"], ["Wildfire Aura Strike"], Short: true),
         new("Twincast Aura", ["Twincast Effect"], []),
-        new("Mana Reiteration Aura", ["Mana Reiteration"], ["Mana Reiteration Strike", "Mana Re-Reiteration"]),
+        new("Mana Reiteration Aura", ["Mana Reiteration"], ["Mana Reiteration Strike", "Mana Re-Reiteration"], Short: true),
         new("Arcane Distillect", ["Arcane Distillect Effect"], [], Pets: true),
         new("Champion's Aura", ["Champion's Aura Effect"], []),
         new("Master's Aura", ["Master's Aura Effect"], []),
@@ -765,8 +773,10 @@ public static class RaidSupport
         }
 
         // Every aura put up (Auras): from its invoke to its caster's death, its fading in the caster's own log or their next
-        // invoke of it, whichever comes first; zoning doesn't end one, and an end the logs don't show stays unknown. A cast
-        // start isn't a landing: an invoke its caster's interrupt of it cancels puts none up, and one within AuraRepeat of
+        // invoke of it, whichever comes first; most last through zoning, but a short-term one also comes down when its caster
+        // zones (their own log's zone lines; with none of theirs, when the raid moves to another zone: either they went too
+        // and it dropped, or they stayed and it's out of the raid's reach), and an end the logs don't show stays unknown. A
+        // cast start isn't a landing: an invoke its caster's interrupt of it cancels puts none up, and one within AuraRepeat of
         // the last is a second press of it.
         private void Up()
         {
@@ -804,6 +814,7 @@ public static class RaidSupport
                 }
                 var died = deaths.GetValueOrDefault(caster) ?? [];
                 var faded = auraFades.GetValueOrDefault((caster, key)) ?? [];
+                var zoned = kinds[key].Short ? Zoned(caster) : [];
                 for (var i = 0; i < starts.Count; i++)
                 {
                     var from = starts[i].Time;
@@ -817,10 +828,38 @@ public static class RaidSupport
                     // A fade just after an invoke is the aura it replaced.
                     Sooner(faded.Where(t => t > from + AuraRepeat).Select(t => (DateTime?)t).FirstOrDefault(), AuraFaded);
                     if (i + 1 < starts.Count) Sooner(starts[i + 1].Time, AuraInvokedAgain);
+                    var zone = zoned.FindIndex(z => from < z.Began);
+                    if (zone >= 0) Sooner(zoned[zone].Time, zoned[zone].Own ? AuraZoned : AuraRaidMoved);
                     auras.Add(new(caster, kinds[key], starts[i].Spell, from, end, how));
                 }
             }
             auras.Sort((a, b) => a.Start.CompareTo(b.Start));
+        }
+
+        // When a caster left a zone, in time order: their own log's loading and zone lines (Own), and after their own logs end
+        // (or with none of theirs) the raid's moves to another zone (Raid.Zones, which a raider's death run doesn't move).
+        // A move counts from when the raid's zone changed (most logs there), but ends only an aura invoked before it began
+        // (Began: the first arrival, of the logs there then, that stayed: someone who looked in and came back doesn't count),
+        // since a caster who went ahead may have invoked theirs there.
+        private List<(DateTime Time, DateTime Began, bool Own)> Zoned(string caster)
+        {
+            var own = raid.Boundaries.Where(b => Names.Equals(b.Character, caster) && b.Kind is EventKind.Zone or EventKind.Loading)
+                .Select(b => (b.Time, Began: b.Time, Own: true)).ToList();
+            var spans = raid.FileSpans.Where(p => Names.Equals(p.Key, caster)).Select(p => p.Value).ToArray();
+            DateTime? lastOwn = spans.Length > 0 ? spans.Max(s => s.Last) : null;
+            var zones = raid.Zones;
+            for (var i = 1; i < zones.Count; i++)
+            {
+                var (before, move) = (zones[i - 1], zones[i]);
+                if (lastOwn is { } last && move.Time <= last) continue;
+                var there = new HashSet<string>(move.Observers, Names);
+                var began = raid.Boundaries.Where(b => b.Kind == EventKind.Zone && b.Time > before.Time && b.Time <= move.Time &&
+                        there.Contains(b.Character) && Names.Equals(b.Text, move.Text))
+                    .GroupBy(b => b.Character, Names).Select(g => (DateTime?)g.Max(b => b.Time)).Min() ?? move.Time;
+                own.Add((move.Time, began, false));
+            }
+            own.Sort((a, b) => a.Time.CompareTo(b.Time));
+            return own;
         }
 
         private static List<TValue> Entry<TKey, TValue>(Dictionary<TKey, List<TValue>> map, TKey key) where TKey : notnull
@@ -966,7 +1005,8 @@ public static class RaidSupport
                 .Select(r => new SupportReach(table.Name(r.Player), r.Seconds, r.Confirmed, Covered(r.Player)))
                 .ToArray();
             return new(table.Name(aura.Caster), table.Text(aura.Kind.Invoke), table.Text(aura.Spell), At(aura.Start),
-                aura.End is { } e ? At(e) : null, aura.How, (int)Math.Round((to - from).TotalSeconds), aura.Kind.Pets ? true : null, reach);
+                aura.End is { } e ? At(e) : null, aura.How, (int)Math.Round((to - from).TotalSeconds), aura.Kind.Pets ? true : null, reach,
+                aura.Kind.Short ? true : null);
         }
 
         // Whether a proc line of an aura's effect was this aura's: not its caster's own, and the only one of it up then, else
@@ -1149,7 +1189,15 @@ public static class RaidSupport
                 .ToArray();
             return new(number, period.Start.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
                 (int)(period.End - period.Start).TotalSeconds + 1, table.ToArray(), rows, fightGroups, [.. rowsOut], castRows, up,
-                recordedRows, others.Length > 0 ? others : null);
+                recordedRows, others.Length > 0 ? others : null, ProcsOnly(all.Select(k => k.Key), table));
+        }
+
+        // The buffs here (as shown) whose only damage the game's files give is a proc (Talisman of the Tiger's Tiger Maw, a
+        // song's): their procs are all they add, counted exactly, so there's nothing to estimate. Null with none.
+        private int[]? ProcsOnly(IEnumerable<string> keys, Breakdowns.Table table)
+        {
+            var only = keys.Distinct(Names).Where(k => lookup.Find(k) is { Effects.Length: 0, Procs.Length: > 0 }).Select(table.Text).Order().ToArray();
+            return only.Length > 0 ? only : null;
         }
 
         // What covered a buffer's holds (mine) of a buff on a receiver in a fight (Covers), by component and what covered
@@ -1387,18 +1435,21 @@ public static class RaidSupport
 // recorded", never none. OtherBlocks: those recorded casters' applications of buffs other than the group buffs
 // listed (a single-target buff, say) that didn't take hold, each in the fight it would have buffed first, as a cast is:
 // [caster, spell as written, what blocked it (-1 when the game names none), whom the line names (-1 no one), count], by
-// caster, then count (null with none).
+// caster, then count (null with none). ProcsOnly: the buffs here (as shown) whose only damage effect is a proc, so all they
+// add is their exact procs and there's nothing to estimate (null with none, and in support built before it was kept).
 public sealed record SupportFight(int Number, string Start, int Seconds, string[] Names, SupportPlayer[] Players,
     SupportGroup[] Groups, SupportGift[] Gifts, int[][] Casts, SupportAura[]? Auras = null, int[]? Recorded = null,
-    int[][]? OtherBlocks = null);
+    int[][]? OtherBlocks = null, int[]? ProcsOnly = null);
 
 // An aura up in a fight (RaidSupport): Caster, Spell (its invoke as shown) and Cast (as cast), From and To the seconds after
 // the fight's Start it went up and came down (below zero before it, past its Seconds after; To null when the logs don't show
 // it come down, so within the fight it ran to the fight's end), End how it came down (RaidSupport.AuraEndNotSeen, AuraDied,
-// AuraFaded or AuraInvokedAgain), Seconds how long it was up in the fight, Pets true when its effect is for the group's pets,
-// and Reach whom it likely reached. Receivers log nothing of most auras, so it has no damage estimate.
+// AuraFaded, AuraInvokedAgain, AuraZoned or AuraRaidMoved), Seconds how long it was up in the fight, Pets true when its effect
+// is for the group's pets, Reach whom it likely reached, and Short true for a short-term aura (it drops when its caster
+// zones, and runs out after a while the logs don't show, so its time up may be too long). Receivers log nothing of most
+// auras, so it has no damage estimate.
 public sealed record SupportAura(int Caster, int Spell, int Cast, int From, int? To, int End, int Seconds, bool? Pets,
-    SupportReach[] Reach);
+    SupportReach[] Reach, bool? Short = null);
 
 // A player an aura likely reached in a fight: Seconds in its caster's group while it was up, neither of them dead or known to
 // be elsewhere (likely, same group); Confirmed the lines of its effect's procs they made then, the only sign receivers log of

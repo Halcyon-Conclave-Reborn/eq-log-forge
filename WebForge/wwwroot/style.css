@@ -2095,6 +2095,11 @@ button.sp-go:hover:not(:disabled) { background: rgba(127, 209, 199, 0.1); }
 /* A buffer's other buffs that didn't take hold: a muted line under their row that wraps without widening the table. */
 .ac-table tr.sp-others > td { white-space: normal; padding: 0 12px 6px 26px; font-size: 0.84rem; color: var(--muted); cursor: help; }
 .ac-table tr.sp-others > td > .sp-others-text { display: block; width: 0; min-width: 100%; }
+/* A buffer's auras: the same muted line, each aura a link to its row under Auras. */
+.ac-table tr.sp-buffer-auras > td { white-space: normal; padding: 0 12px 6px 26px; font-size: 0.84rem; color: var(--muted); }
+.ac-table tr.sp-buffer-auras > td > .sp-buffer-auras-text { display: block; width: 0; min-width: 100%; }
+.ac-table tr.sp-buffer-auras button.sp-aura-link { font-size: inherit; }
+.ac-table td.sp-procs-only, .sp-short { cursor: help; }
 
 .dumps { margin-top: 8px; }
 .source.dump { border-color: rgba(127, 209, 199, 0.5); }

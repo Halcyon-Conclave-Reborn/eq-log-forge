@@ -44,14 +44,23 @@
     "The logs show none of its landings (most songs), so it reached the caster's group as the Groups view has it.",
     'Cast after Tranquil Blessings or Mass Group Buff, or it landed on more than a group: it reached everyone nearby.'
   ];
-  // How an aura came down (RaidSupport.AuraEndNotSeen, AuraDied, AuraFaded, AuraInvokedAgain).
-  const AURA_END = ['not seen', 'caster died', 'faded', 'invoked again'];
+  // How an aura came down (RaidSupport.AuraEndNotSeen, AuraDied, AuraFaded, AuraInvokedAgain, AuraZoned, AuraRaidMoved).
+  const AURA_END = ['not seen', 'caster died', 'faded', 'invoked again', 'caster zoned', 'raid moved'];
   const AURA_END_TITLE = [
-    'The logs don\'t show it come down, so it counts as up to the end of each fight after it went up. Zoning doesn\'t end an aura.',
+    'The logs don\'t show it come down, so it counts as up to the end of each fight after it went up. Most auras last ' +
+      'through zoning.',
     'Its caster died.',
     'It faded in its caster\'s own log.',
-    'Its caster invoked it again.'
+    'Its caster invoked it again.',
+    'A short-term aura drops when its caster zones, and its caster\'s own log shows them zoning.',
+    'A short-term aura drops when its caster zones. The logs have none of its caster\'s zoning, and the raid moved to another ' +
+      'zone: either they went too and it dropped, or they stayed and it was out of the raid\'s reach.'
   ];
+  const SHORT_TITLE = 'Short-term: it drops when its caster zones, and it also runs out after a while the logs don\'t show, so ' +
+    'its time up may be too long.';
+  // A buff whose only damage effect is a proc (Talisman of the Tiger's Tiger Maw, a song's).
+  const PROCS_ONLY = 'procs only';
+  const PROCS_ONLY_TITLE = 'Its only damage effect is its proc, counted exactly under Procs (exact): nothing else to estimate.';
   // RaidGroups' sources, surest first.
   const SOURCES = ['raid dump', 'group messages', 'inferred from group buffs'];
   const SOURCE_LABEL = { 'raid dump': 'raid dump', 'group messages': 'group messages', 'inferred from group buffs': 'inferred (estimate)' };
@@ -358,7 +367,8 @@
     const spellOf = (buffer, key) => entry(entry(buffers, buffer || UNKNOWN, () => ({ key: buffer || UNKNOWN, name: buffer,
       spells: new Map() })).spells, key, () => ({ key, spellings: new Map(), giftCast: '', proc: 0, procs: 0, receivers: new Map(),
       casts: [], reached: new Set(), seen: new Set(), touched: new Set(), fights: new Set(), kept: new Set(), blocked: 0,
-      blockedBy: new Map(), blockedOn: new Map(), coverage: new Map(), held: 0, covered: 0, coveredBy: new Set(), likely: false }));
+      blockedBy: new Map(), blockedOn: new Map(), coverage: new Map(), held: 0, covered: 0, coveredBy: new Set(), likely: false,
+      procsOnly: false }));
     const groupOf = (id) => entry(groups, id, () => ({ id, numbers: new Map(), sources: new Set(), members: new Map(),
       given: new Map(), received: new Map() }));
     const tally = (map, buffer, key, add) => {
@@ -396,9 +406,12 @@
       }
       // Whose logs keep block lines here (none in support built before they were read).
       const keeps = new Set((d.recorded ?? []).map((i) => lower(names[i])));
+      // The buffs whose only damage effect is a proc (none in support built before they were marked).
+      const procsOnly = new Set((d.procsOnly ?? []).map((i) => lower(names[i])));
       const kept = (s, buffer) => {
         s.fights.add(f.number);
         if (buffer && keeps.has(lower(buffer))) s.kept.add(f.number);
+        if (procsOnly.has(lower(s.key))) s.procsOnly = true;
       };
       for (const gift of d.gifts) {
         const buffer = gift.buffer >= 0 ? names[gift.buffer] : '';
@@ -472,7 +485,7 @@
       for (const a of d.auras ?? []) {
         const caster = names[a.caster], key = names[a.spell];
         const x = entry(auras, `${caster}\n${key}`, () => ({ id: `${caster} / ${key}`, caster, key, spellings: new Map(), ups: new Map(),
-          seconds: 0, pets: false, receivers: new Map() }));
+          seconds: 0, pets: false, short: false, receivers: new Map() }));
         x.spellings.set(names[a.cast], (x.spellings.get(names[a.cast]) ?? 0) + 1);
         // One invoke can be up in several picked fights: it's the same one where it went up at the same moment.
         const at = f.start + a.from * 1000;
@@ -481,6 +494,7 @@
         up.fights.push(f);
         x.seconds += a.seconds;
         if (a.pets) x.pets = true;
+        if (a.short) x.short = true;
         for (const r of a.reach) {
           const name = names[r.receiver];
           const t = entry(x.receivers, name, () => ({ name, seconds: 0, confirmed: 0, coverage: new Map() }));
@@ -518,7 +532,7 @@
     const receivers = [...x.receivers.values()].map((r) => ({ ...r, coverage: coverList(r.coverage) }))
       .sort((a, b) => b.seconds - a.seconds || b.confirmed - a.confirmed || byName(a.name, b.name));
     return { id: x.id, caster: x.caster, key: x.key, cast: [...x.spellings].sort((a, b) => b[1] - a[1])[0]?.[0] || x.key, ups, ends,
-      seconds: x.seconds, pets: x.pets, receivers, confirmed: receivers.reduce((n, r) => n + r.confirmed, 0) };
+      seconds: x.seconds, pets: x.pets, short: x.short, receivers, confirmed: receivers.reduce((n, r) => n + r.confirmed, 0) };
   }
 
   function finishBuffer(b, damageOf, others) {
@@ -548,7 +562,7 @@
         gain, range: spread, clear: estimated > 0 && clearGain(gain, spread), swings, few, more, crits, hits, estimated,
         damage: damageOf(s.touched), recorded, partial: recorded && s.kept.size < s.fights.size, blocked: s.blocked,
         blockedBy: blockedList(s.blockedBy), blockedOn: s.blockedOn, coverage: coverList(s.coverage), held: s.held, covered: s.covered,
-        coveredBy: s.coveredBy, likely: s.likely };
+        coveredBy: s.coveredBy, likely: s.likely, procsOnly: s.procsOnly };
     }).sort((x, y) => y.proc - x.proc || y.casts.length - x.casts.length || byName(x.key, y.key));
     // At most the largest clear estimate, labelled as one; never added to the procs.
     const best = spells.filter((s) => s.clear).sort((x, y) => y.gain - x.gain)[0] ?? null;
@@ -652,12 +666,12 @@
           damage: s.damage, receivers: [...s.receivers.keys()], seen: s.seen.size,
           blocked: s.recorded ? s.blocked : null, blockedBy: s.blockedBy, covered: s.covered,
           coverage: s.coverage.map((c) => ({ by: c.by, component: c.component, confidence: c.confidence, seconds: c.seconds })),
-          held: s.held })) })),
+          held: s.held, procsOnly: s.procsOnly })) })),
       groups: got.groups.map((g) => ({ id: g.id, name: g.name, number: g.number, source: g.source, members: g.members.map((m) => m.name),
         damage: g.damage, healing: g.healing, deaths: g.deaths, changes: g.changes.length })),
       aura: view.aura,
       auras: got.recorded ? got.auras.map((a) => ({ caster: a.caster, spell: a.key, cast: a.cast, invokes: a.ups.length,
-        seconds: a.seconds, ends: a.ends, pets: a.pets, confirmed: a.confirmed,
+        seconds: a.seconds, ends: a.ends, pets: a.pets, short: a.short, confirmed: a.confirmed,
         ups: a.ups.map((u) => ({ at: stamp(u.at), to: u.to == null ? null : stamp(u.to), end: u.end, seconds: u.seconds })),
         receivers: a.receivers.map((r) => ({ name: r.name, seconds: r.seconds, confirmed: r.confirmed,
           coverage: r.coverage.map((c) => ({ by: c.by, component: c.component, confidence: c.confidence, seconds: c.seconds })) })) })) : null
@@ -671,7 +685,8 @@
 
   // An estimate's cell: "≈2,443,059 ± 405,324", with its share; "no clear uplift" when its 95% range reaches zero, its
   // numbers on hover; "covered by Eagle Eye" (or "likely covered by") when something else covered its every effect the
-  // whole time it was held, so there's nothing to estimate; "too few swings" when every estimate had too few.
+  // whole time it was held, so there's nothing to estimate; "procs only" when its only damage effect is its proc (counted
+  // exactly beside it); "too few swings" when every estimate had too few.
   function estimateCell(gain, spread, estimated, few, damage, cover) {
     const left = few ? `${plural(few, 'estimate')} from fewer than ${MIN_SWINGS} swings with the buff left out: too few to tell.` : '';
     if (!estimated) {
@@ -681,6 +696,7 @@
           `else they held had each of its effects, at least as high, the whole time${cover.covered > 1 ? ` (${plural(cover.covered,
             'time')})` : ''}, so it added nothing on top there and gets no estimate.${all}${left ? ` ${left}` : ''}`);
       }
+      if (cover?.procsOnly) return td(PROCS_ONLY, 'num muted sp-procs-only', PROCS_ONLY_TITLE);
       return few ? td('too few swings', 'num muted', left) : td('—', 'num muted');
     }
     if (!clearGain(gain, spread)) {
@@ -726,7 +742,11 @@
         `The largest clear estimate: ${b.best.key}. An association, not proof; buffs held at the same time overlap, so ` +
         'estimates aren\'t added up.');
     }
-    if (!b.estimated) return td('—', 'num muted');
+    if (!b.estimated) {
+      return b.spells.length && b.spells.every((s) => s.procsOnly) ? td(PROCS_ONLY, 'num muted sp-procs-only',
+        'Each of their buffs here adds damage only by its proc, counted exactly under Procs (exact): nothing else to estimate.')
+        : td('—', 'num muted');
+    }
     const top = b.spells.filter((s) => s.estimated).sort((x, y) => y.gain - x.gain)[0];
     return td(UNCLEAR, 'num muted sp-unclear', `None of their estimates is clear: each 95% range reaches zero. The largest, ` +
       `${top.key}: ${rawEstimate(top.gain, top.range)}.`);
@@ -791,6 +811,15 @@
         rows.push(el('tr', { class: 'sp-others', 'data-buffer': b.key }, el('td', { colspan: '6',
           title: othersTitle(b.name, b.others, b.partial) }, el('span', { class: 'sp-others-text' }, othersText(b.others)))));
       }
+      // Their auras, open or not: coverage only, each a link to its row under Auras.
+      const mine = b.name && got.recorded ? got.auras.filter((a) => lower(a.caster) === lower(b.name)) : [];
+      if (mine.length) {
+        rows.push(el('tr', { class: 'sp-buffer-auras', 'data-buffer': b.key }, el('td', { colspan: '6' },
+          el('span', { class: 'sp-buffer-auras-text' }, `${mine.length === 1 ? 'Aura' : 'Auras'} (coverage only, no estimate): `,
+            ...mine.flatMap((a, i) => [i ? '; ' : '', el('button', { type: 'button', class: 'ac-link sp-aura-link', 'data-aura-link': a.id,
+              title: `Show ${a.caster}'s ${a.key} under Auras: whom it likely reached and its invokes`, onclick: () => openAura(a.id) }, a.key),
+            ` up ${lasted(a.seconds)}, reached ${count(a.receivers.length)}${a.short ? ' (short-term)' : ''}`])))));
+      }
       if (!open) continue;
       for (const s of b.spells) {
         const on = view.buffer === b.key && view.spell === s.key;
@@ -813,9 +842,11 @@
         th('Reached', 'num', 'Players its casts reached, the caster not counted: seen (its landings or procs) or likely (same group)'),
         th('Blocked', 'num', 'Applications of the group buffs listed that didn\'t take hold, from the caster\'s own log; "not ' +
           'recorded" when that log isn\'t here. A buffer\'s other buffs that didn\'t take hold are on a line under them'),
-        th('Procs (exact)', 'num', 'The damage of the procs it added to the others\' hits, and its share of their damage'),
-        th('Estimated gain', 'num', 'What its crit and damage effects added, with a 95% range; "no clear uplift" when that range ' +
-          'reaches zero; "covered by" when something else they held had its effects the whole time'))),
+        th('Procs (exact)', 'num', 'The damage of the procs it added to the others\' hits, counted line by line from the damage ' +
+          'lines naming them ("… by Tiger Maw III."), and its share of their damage. Never an estimate'),
+        th('Estimated gain', 'num', 'What its crit and damage effects added on top of the procs, with a 95% range; "procs only" when ' +
+          'its only damage effect is its proc; "no clear uplift" when that range reaches zero; "covered by" when something else ' +
+          'they held had its effects the whole time'))),
       el('tbody', {}, rows))));
     if (!view.all && all.length > BUFFER_ROWS) {
       parts.push(el('button', { type: 'button', class: 'more', onclick: () => { view.all = true; render(shown); } },
@@ -825,6 +856,14 @@
   }
 
   // ---------- Auras: coverage only ----------
+
+  // An aura opened under Auras (from a buffer's line), scrolled to.
+  function openAura(id) {
+    go({ view: 'buffers', buffer: view.buffer, spell: view.spell, aura: id });
+    const row = [...root.querySelectorAll('tr.sp-aura')].find((x) => x.dataset.aura === id);
+    row?.scrollIntoView({ block: 'center' });
+    row?.querySelector('button.ac-link')?.focus({ preventScroll: true });
+  }
 
   // An aura invoke's effects as the spell catalog names them ("Aura Effect: Pact of the Wolf IV (Self) - Group Pact of the
   // Wolf IV (Group) (AAIO…)" is two), each spell worked out once.
@@ -856,10 +895,14 @@
     }
     parts.push(el('p', { class: 'hint sp-caveat' }, 'Who had an aura up and whom it likely reached, with ',
       el('b', {}, 'no damage estimate'), ': receivers log nothing of most auras. An aura is up from its caster\'s invoke until ' +
-      'they die, it fades in their own log or they invoke it again; zoning doesn\'t end it, and when the logs don\'t show it ' +
-      'come down it counts as up to the end of each fight. ', el('b', {}, 'Likely'), ': in its caster\'s group (the Groups ' +
-      'view) while it was up, neither of them dead or known to be elsewhere. ', el('b', {}, 'Confirmed'), ': a receiver\'s own ' +
-      'lines of the procs its effect adds (Frostfell Strike, Mana Reiteration Strike).'));
+      'they die, it fades in their own log or they invoke it again. Most last through zoning (their casters seldom invoke ' +
+      'them again after zoning, but nearly always after dying). ', el('b', {}, 'Short-term'), ' ones (the druid\'s Frostfell ' +
+      'and Wildfire, the enchanter\'s Mana Reiteration) also drop when their caster zones, or when the raid moves where the ' +
+      'logs have none of the caster\'s zoning, and run out after a while the logs don\'t show, so their time up may be too ' +
+      'long. When the logs don\'t show one come down it counts as up to the end of each fight. ', el('b', {}, 'Likely'),
+      ': in its caster\'s group (the Groups view) while it was up, neither of them dead or known to be elsewhere. ',
+      el('b', {}, 'Confirmed'), ': a receiver\'s own lines of the procs its effect adds (Frostfell Strike, Mana Reiteration ' +
+      'Strike).'));
     const rows = [];
     for (const a of got.auras) {
       const on = view.aura === a.id;
@@ -870,13 +913,14 @@
           title: `${on ? 'Hide' : 'Show'} whom it likely reached and its invokes`,
           onclick: () => go({ view: 'buffers', buffer: view.buffer, spell: view.spell, aura: on ? '' : a.id }) },
         `${on ? '▾' : '▸'} ${a.caster}`), classTag(got, a.caster)),
-        el('td', { class: 'name' }, spell(a.key, a.cast), a.pets ? el('span', { class: 'muted' }, ' (pets)') : null),
+        el('td', { class: 'name' }, spell(a.key, a.cast), a.pets ? el('span', { class: 'muted' }, ' (pets)') : null,
+          a.short ? el('span', { class: 'muted sp-short', title: SHORT_TITLE }, ' (short-term)') : null),
         td(count(a.ups.length), 'num'),
         td(lasted(a.seconds), 'num', `Up ${lasted(a.seconds)} of these fights' ${lasted(got.seconds)}`),
         td(count(a.receivers.length), 'num', a.receivers.map((r) => r.name).sort(byName).join(', ') || null),
         td(a.confirmed ? count(a.confirmed) : '—', a.confirmed ? 'num' : 'num muted',
           a.confirmed ? 'Receivers\' own proc lines of its effect' : 'No receiver\'s proc line of it here (most auras add no procs)'),
-        td(ended, 'muted', a.ends[0] ? AURA_END_TITLE[0] : null)));
+        td(ended, 'muted', a.ends.map((n, i) => n ? `${AURA_END[i]}: ${AURA_END_TITLE[i]}` : null).filter(Boolean).join('\n') || null)));
       if (on) rows.push(el('tr', { class: 'sp-detail-row' }, el('td', { colspan: '7' }, auraDetail(got, a))));
     }
     parts.push(el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-auras' },
@@ -1001,7 +1045,8 @@
         for (const k of Object.keys(e)) if (k !== 'variance') e[k] += x[k] ?? 0;
         e.variance += x.error ** 2;
       }
-      return { ...r, e, estimated: r.estimates.length > 0, clear: r.estimates.length > 0 && clearGain(e.gain, range(e.variance)) };
+      return { ...r, e, estimated: r.estimates.length > 0, clear: r.estimates.length > 0 && clearGain(e.gain, range(e.variance)),
+        procsOnly: s.procsOnly };
     }).sort((x, y) => y.proc - x.proc || byName(x.name, y.name));
     if (receivers.length) {
       const rate = (crits, swings) => swings ? `${Math.round((100 * crits) / swings)}%` : '—';

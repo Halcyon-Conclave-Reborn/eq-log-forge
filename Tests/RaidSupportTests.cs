@@ -88,6 +88,8 @@ public sealed class RaidSupportTests
         var cast = fight.Casts.Single();
         Assert.AreEqual("Cleo Talisman of Claws 10 0 Dara,Eno",
             $"{Name(fight, cast[0])} {Name(fight, cast[1])} {cast[3]} {cast[4]} {string.Join(",", cast[5..].Select(i => Name(fight, i)))}");
+        // All the talisman adds is its proc, counted exactly.
+        CollectionAssert.AreEqual(new[] { "Talisman of Claws" }, fight.ProcsOnly!.Select(i => Name(fight, i)).ToArray());
     }
 
     [TestMethod]
@@ -176,6 +178,8 @@ public sealed class RaidSupportTests
         var gift = fight.Gifts.Single();
         Assert.AreEqual("Cleo Hunter's Focus Dara 0/0", Gifts(fight).Single());
         var estimate = gift.Estimate!;
+        // A crit buff has something to estimate.
+        Assert.IsNull(fight.ProcsOnly);
         // More crits: 20 swings x (0.5 - 0.2) x (2000 - 1000); bigger crits: 10 x (3000 - 2000). The error is the crit rate's.
         Assert.AreEqual((16000L, 6000L, 10000L, 0L), (estimate.Gain, estimate.MoreCrits, estimate.BiggerCrits, estimate.BiggerHits));
         Assert.AreEqual(2750L, estimate.Error);
@@ -230,7 +234,7 @@ public sealed class RaidSupportTests
         string.Join(", ", aura.Reach.Select(r => $"{Name(fight, r.Receiver)} {r.Seconds}/{r.Confirmed}"));
 
     [TestMethod]
-    public void AnAuraReachesItsCastersGroupWhileNeitherIsDeadOrElsewhereAndEndsWithItsCastersDeathNotZoning()
+    public void AnAuraReachesItsCastersGroupWhileNeitherIsDeadOrElsewhereAndEndsWithItsCastersDeath()
     {
         Boundary Zone(int second, string who, string zone) => new(who, Start.AddSeconds(second), $"You have entered {zone}.", EventKind.Zone);
         var fight = RaidSupport.Build(new Analysis(Raid([
@@ -244,12 +248,71 @@ public sealed class RaidSupportTests
             Line(800, "Cleo has been slain by a gnoll!"),
             // After the aura came down.
             Proc(810, "Dara", "Frostfell Strike II")
-        ], Zone(650, "Dara", "Guild Lobby"), Zone(700, "Dara", "The Grounds"), Zone(700, "Cleo", "The Grounds"))),
+        ], Zone(650, "Dara", "Guild Lobby"), Zone(700, "Dara", "The Grounds"))),
             Groups(["Cleo", "Dara", "Eno"], ["Fay"]), Spells).Single();
         Assert.AreEqual("Cleo Frostfell Aura 10 210 1 200: Dara 150/1, Eno 150/0", Aura(fight, fight.Auras!.Single()));
         Assert.AreEqual(RaidSupport.AuraDied, fight.Auras![0].End);
         Assert.AreEqual("Frostfell Aura Rk. II", Name(fight, fight.Auras[0].Cast));
         Assert.IsNull(fight.Auras[0].Pets);
+        Assert.IsTrue(fight.Auras[0].Short);
+    }
+
+    [TestMethod]
+    public void MostAurasLastThroughTheirCastersZoningButAShortTermOneComesDownThen()
+    {
+        var fight = RaidSupport.Build(new Analysis(Raid([
+            .. Fight(590, 900),
+            Line(600, "Cleo begins casting Frostfell Aura Rk. II."),
+            Line(605, "Cleo begins casting Aura of the Pious Rk. II."),
+            Line(800, "Cleo has been slain by a gnoll!")
+        ], new Boundary("Cleo", Start.AddSeconds(700), "LOADING, PLEASE WAIT...", EventKind.Loading),
+            new Boundary("Cleo", Start.AddSeconds(705), "You have entered The Grounds.", EventKind.Zone))),
+            Groups(["Cleo", "Dara"]), Spells).Single();
+        var ends = fight.Auras!.ToDictionary(a => Name(fight, a.Spell), a => $"{a.To?.ToString() ?? "-"} {a.End} {a.Short}");
+        Assert.AreEqual($"110 {RaidSupport.AuraZoned} True", ends["Frostfell Aura"]);
+        Assert.AreEqual($"210 {RaidSupport.AuraDied} ", ends["Aura of the Pious"]);
+    }
+
+    [TestMethod]
+    public void AShortTermAuraWhoseCastersOwnLogHasEndedComesDownWhenTheRaidMoves()
+    {
+        Boundary Zone(int second, string zone) => new("Aria", Start.AddSeconds(second), $"You have entered {zone}.", EventKind.Zone);
+        var raid = Raid([
+            .. Fight(590, 900),
+            Line(600, "Cleo begins casting Frostfell Aura Rk. II."),
+            Line(605, "Cleo begins casting Aura of the Pious Rk. II.")
+        ], Zone(620, "The Force of Eternity"), Zone(700, "At World's End")) with
+        {
+            // Cleo's own log has no zone line when the raid first moves, so she stayed; it ends before the second move.
+            FileSpans = new Dictionary<string, FileSpan>(StringComparer.OrdinalIgnoreCase) { ["Cleo"] = new(Start, Start.AddSeconds(650)) }
+        };
+        var auras = RaidSupport.Build(new Analysis(raid), Groups(["Cleo", "Dara"]), Spells)
+            .SelectMany(f => f.Auras!.Select(a => (Spell: Name(f, a.Spell),
+                End: a.To is { } to ? DateTime.Parse(f.Start, System.Globalization.CultureInfo.InvariantCulture).AddSeconds(to) : (DateTime?)null, How: a.End)))
+            .GroupBy(a => a.Spell).ToDictionary(g => g.Key, g => g.Last());
+        Assert.AreEqual(((DateTime?)Start.AddSeconds(700), RaidSupport.AuraRaidMoved), (auras["Frostfell Aura"].End, auras["Frostfell Aura"].How));
+        Assert.AreEqual(((DateTime?)null, RaidSupport.AuraEndNotSeen), (auras["Aura of the Pious"].End, auras["Aura of the Pious"].How));
+    }
+
+    [TestMethod]
+    public void ARaidMoveEndsOnlyTheShortTermAurasInvokedBeforeItsFirstLogArrivedThere()
+    {
+        Boundary Zone(int second, string who, string zone) => new(who, Start.AddSeconds(second), $"You have entered {zone}.", EventKind.Zone);
+        var raid = Raid([
+            .. Fight(590, 900),
+            Line(610, "Dara begins casting Mana Reiteration Aura Rk. II."),
+            // Cleo went ahead with Aria and invoked hers there, before most logs (the raid's zone) arrived; Borin only looked in
+            // before Dara's.
+            Line(620, "Cleo begins casting Frostfell Aura Rk. II.")
+        ], Zone(0, "Borin", "The Grounds"), Zone(605, "Borin", "The Force of Eternity"), Zone(608, "Borin", "The Grounds"),
+            Zone(615, "Aria", "The Force of Eternity"), Zone(645, "Borin", "The Force of Eternity"),
+            Zone(700, "Aria", "At World's End"), Zone(705, "Borin", "At World's End"));
+        var auras = RaidSupport.Build(new Analysis(raid), Groups(["Cleo", "Dara", "Eno"]), Spells)
+            .SelectMany(f => f.Auras!.Select(a => (Spell: Name(f, a.Spell),
+                End: a.To is { } to ? DateTime.Parse(f.Start, System.Globalization.CultureInfo.InvariantCulture).AddSeconds(to) : (DateTime?)null, How: a.End)))
+            .GroupBy(a => a.Spell).ToDictionary(g => g.Key, g => g.Last());
+        Assert.AreEqual(((DateTime?)Start.AddSeconds(645), RaidSupport.AuraRaidMoved), (auras["Mana Reiteration Aura"].End, auras["Mana Reiteration Aura"].How));
+        Assert.AreEqual(((DateTime?)Start.AddSeconds(705), RaidSupport.AuraRaidMoved), (auras["Frostfell Aura"].End, auras["Frostfell Aura"].How));
     }
 
     [TestMethod]

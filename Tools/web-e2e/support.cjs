@@ -4,11 +4,12 @@
 //   auras) and the raid's groups (supportRaid / support.json: stints, numbers, classes, dumps, notes) against the engine's
 //   own rules (Core/RaidSupport.cs, Core/RaidGroups.cs): a player's group in a fight is where they were longest, a group's
 //   number is the nearest dump's, gifts are ordered, unique and never a buffer's own, a cast is in the first fight it could
-//   buff, an aura is coverage only (up from its invoke, never reaching its caster, no estimate; what else covered its
-//   effect on a receiver no longer than they had it); blocks only for a buffer whose own log has those lines (recorded),
-//   summed by what blocked them, and their other buffs' blocks (otherBlocks) only for them too, never a group buff listed
-//   there, each once; coverage by what covered which effect how surely, no longer than the buff was held, and
-//   "covered" only with no estimate and every effect covered the whole time.
+//   buff, an aura is coverage only (up from its invoke, never reaching its caster, no estimate, coming down by zoning only
+//   when short-term; what else covered its effect on a receiver no longer than they had it); blocks only for a buffer whose
+//   own log has those lines (recorded), summed by what blocked them, and their other buffs' blocks (otherBlocks) only for them
+//   too, never a group buff listed there, each once; coverage by what covered which effect how surely, no longer than the buff
+//   was held, and "covered" only with no estimate and every effect covered the whole time; procs only (procsOnly) only for
+//   buffs given there, never with an estimate.
 // - countLog: each fight's exact proc damage a receiver got from others' buffs is at most what the master log's lines of
 //   those buffs' procs by the receiver (or their pets) come to ("X hit Y for N points of T damage by <proc>.").
 // - checkViews: the tab over the whole raid against the same numbers summed as support.js sums them (buffers and buffs
@@ -16,12 +17,13 @@
 //   clear uplift" otherwise, the rule checked on its own too; Blocked a count, 0, "not recorded", or "—" for no one named,
 //   what blocked them on hover, its heading saying it counts the group buffs listed; the line under a buffer for their other
 //   buffs blocked, its top three and every one with whom on hover; "covered by" where something else covered every effect
-//   the whole time); the top buffer and its top buff opened (its receivers and what covered them, its blocks, its coverage,
-//   whom it was seen or likely to reach, casts and hover, and its first cast's Events button marking that cast's line in
-//   the Events tab); the Auras section (checkAuras: a row for each caster's aura, no estimate, the one that reached the
-//   most opened, what covered it on each receiver); the Groups view and a group opened (its members' classes those the
-//   raid dump or classes.js gives); screenshots support-1280.png, support-1920.png, support-groups-1280.png and
-//   support-groups-1920.png.
+//   the whole time; "procs only" where a buff's only damage effect is its proc); the top buffer and its top buff opened (its
+//   receivers and what covered them, its blocks, its coverage, whom it was seen or likely to reach, casts and hover, and its
+//   first cast's Events button marking that cast's line in the Events tab); the Auras section (checkAuras: a row for each
+//   caster's aura, short-term ones tagged, no estimate, the one that reached the most opened, what covered it on each
+//   receiver; the line under a buffer for their auras, its button opening one and scrolling to it); the Groups view and a
+//   group opened (its members' classes those the raid dump or classes.js gives); screenshots support-1280.png,
+//   support-1920.png, support-groups-1280.png and support-groups-1920.png.
 // - checkDumpDrop (merge page): a broken raid dump refused; a made-up one of the raid's own groups dropped beside the logs,
 //   placed on the raid's clock, its groups exact from then and its classes known; then removed, which gives the raid's
 //   groups back (support-dump-groups.png, dumps.png).
@@ -29,12 +31,13 @@
 // - checkDumpUpload (raid.html): a raid dump from another server refused; one added, merged in and placed, its rows stored;
 //   not removable without the edit link; removed by the raid's creator, which gives the first merge back (raid-dumps.png).
 // - checkOld: a raid merged before the tab (its manifest without "support") says so (support-old.png); one merged before
-//   auras, blocks and coverage were kept (support-N.json without "auras", "recorded" or "otherBlocks", its gifts without
-//   blocks or coverage) shows its buffers, their blocks "not recorded", and says its auras weren't recorded.
+//   auras, blocks and coverage were kept (support-N.json without "auras", "recorded", "otherBlocks" or "procsOnly", its
+//   gifts without blocks or coverage) shows its buffers, their blocks "not recorded", no auras lines or "procs only", and says
+//   its auras weren't recorded.
 // - checkPrivate: a raider's own case (local-data/support.json beside the config: files, reference, start, end, report:
-//   buffers to report, expect: { buffers: { name: { buff: { exact, gain } } }, otherBlocks: { name: { spell as written:
-//   count } } }), against what it expects; screenshots support-own-1280.png and support-own-1920.png, and
-//   support-own-buffN-<width>.png: the first reported buffer's two largest buffs opened in turn;
+//   buffers to report, expect: { buffers: { name: { buff: { exact, gain, procsOnly } } }, otherBlocks: { name: { spell as
+//   written: count } }, auras: { caster: { aura: { short } } } }), against what it expects; screenshots support-own-1280.png
+//   and support-own-1920.png, and support-own-buffN-<width>.png: the first reported buffer's two largest buffs opened in turn;
 //   support-own-auras-<width>.png: their aura opened (else the one that reached the most).
 'use strict';
 const fs = require('fs');
@@ -65,7 +68,11 @@ const count = (n) => Math.round(n).toLocaleString('en-US').replace('-', '−');
 // support.js's stretch of seconds, "1:05:09" or "5:09"; and how an aura came down (RaidSupport.AuraEnd…).
 const lasted = (s) => s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}` :
   `${Math.floor(s / 60)}:${pad(s % 60)}`;
-const AURA_END = ['not seen', 'caster died', 'faded', 'invoked again'];
+const AURA_END = ['not seen', 'caster died', 'faded', 'invoked again', 'caster zoned', 'raid moved'];
+// RaidSupport.AuraZoned and AuraRaidMoved: only a short-term aura comes down by zoning.
+const ZONING_ENDS = [4, 5];
+// support.js: a buff whose only damage effect is its proc has nothing to estimate.
+const PROCS_ONLY = 'procs only';
 // 'yyyy-MM-dd HH:mm:ss' as seconds, as if UTC, and back.
 const seconds = (stamp) => {
   const m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/.exec(stamp ?? '');
@@ -213,7 +220,8 @@ function check({ raid, fights }) {
   const problems = [];
   const r = { fights: fights.length, players: 0, stints: { dump: 0, messages: 0, inferred: 0 }, groups: 0, numbered: 0, gifts: 0,
     procs: 0, exact: 0, estimates: 0, few: 0, casts: { landings: 0, group: 0, mass: 0 }, classes: 0, dumps: 0, notes: 0, auras: 0,
-    aurasConfirmed: 0, recorded: 0, blocked: 0, otherBlocks: 0, coverage: 0, covered: 0, auraCoverage: 0 };
+    aurasConfirmed: 0, recorded: 0, blocked: 0, otherBlocks: 0, coverage: 0, covered: 0, auraCoverage: 0, auraEnds: AURA_END.map(() => 0),
+    shortAuras: 0, procsOnly: [] };
   if (!raid) return { r, problems: ['the raid has no support overview'] };
   const names = raid.names ?? [];
   const valid = (i, list) => Number.isInteger(i) && i >= 0 && i < list.length;
@@ -472,6 +480,23 @@ function check({ raid, fights }) {
       }
     }
 
+    // Procs only: the buffs given here whose only damage effect is their proc, so nothing to estimate: each once, in order,
+    // never one with an estimate.
+    if (s.procsOnly != null) {
+      const given = new Set((s.gifts ?? []).map((g) => lower(fn[g.spell])));
+      if (!Array.isArray(s.procsOnly) || !s.procsOnly.length || s.procsOnly.some((i) => !valid(i, fn))) {
+        problems.push(`${where}: procsOnly is ${JSON.stringify(s.procsOnly)}`);
+      } else {
+        for (let i = 1; i < s.procsOnly.length; i++) if (s.procsOnly[i] <= s.procsOnly[i - 1]) problems.push(`${where}: procsOnly is out of order`);
+        for (const i of s.procsOnly) {
+          const key = lower(fn[i]);
+          if (!given.has(key)) problems.push(`${where}: ${fn[i]} is procs only, but it isn't given here`);
+          if ((s.gifts ?? []).some((g) => lower(fn[g.spell]) === key && g.estimate)) problems.push(`${where}: ${fn[i]} is procs only, with an estimate`);
+          if (!r.procsOnly.includes(fn[i])) r.procsOnly.push(fn[i]);
+        }
+      }
+    }
+
     // Casts: [caster, key, cast, at, how, ...reached], in the first fight they could buff, never reaching their caster.
     for (const c of s.casts ?? []) {
       const [caster, key, cast, at, how, ...reached] = c;
@@ -499,15 +524,18 @@ function check({ raid, fights }) {
     let prior = null;
     for (const a of s.auras ?? []) {
       if (!valid(a.caster, fn) || !valid(a.spell, fn) || !valid(a.cast, fn) || !Number.isInteger(a.from) ||
-        !(a.to == null || Number.isInteger(a.to)) || ![0, 1, 2, 3].includes(a.end) || !Number.isInteger(a.seconds) ||
-        !(a.pets == null || a.pets === true) || !Array.isArray(a.reach)) {
+        !(a.to == null || Number.isInteger(a.to)) || !AURA_END.some((_, i) => i === a.end) || !Number.isInteger(a.seconds) ||
+        !(a.pets == null || a.pets === true) || !(a.short == null || a.short === true) || !Array.isArray(a.reach)) {
         problems.push(`${where}: the aura ${JSON.stringify(a)} isn't one`);
         continue;
       }
       const said = `${fn[a.caster]}'s ${fn[a.cast]} from ${a.from} s`;
-      if (Object.keys(a).some((k) => !['caster', 'spell', 'cast', 'from', 'to', 'end', 'seconds', 'pets', 'reach'].includes(k))) {
+      if (Object.keys(a).some((k) => !['caster', 'spell', 'cast', 'from', 'to', 'end', 'seconds', 'pets', 'reach', 'short'].includes(k))) {
         problems.push(`${where}: ${said} has ${Object.keys(a).join(', ')}, more than coverage`);
       }
+      if (ZONING_ENDS.includes(a.end) && !a.short) problems.push(`${where}: ${said} came down by zoning (${AURA_END[a.end]}), yet it isn't short-term`);
+      r.auraEnds[a.end]++;
+      if (a.short) r.shortAuras++;
       if (a.to != null && a.from > a.to) problems.push(`${where}: ${said} came down before it went up, at ${a.to} s`);
       if ((a.to == null) !== (a.end === 0)) problems.push(`${where}: ${said} came down at ${a.to} s, as end ${a.end}`);
       if (a.from > s.seconds - 1 || (a.to != null && a.to < 1)) problems.push(`${where}: ${said} wasn't up in the fight`);
@@ -559,7 +587,7 @@ function sums(fights, overview) {
   const spellOf = (buffer, key) => entry(entry(buffers, buffer || UNKNOWN, () => ({ key: buffer || UNKNOWN, name: buffer, spells: new Map() })).spells,
     key, () => ({ key, spellings: new Map(), giftCast: '', proc: 0, procs: 0, receivers: new Map(), casts: [], reached: new Set(), seen: new Set(),
       touched: new Set(), fights: new Set(), kept: new Set(), blocked: 0, blockedBy: new Map(), coverage: new Map(), held: 0, covered: 0,
-      coveredBy: new Set(), likely: false }));
+      coveredBy: new Set(), likely: false, procsOnly: false }));
   const groupOf = (id) => entry(groups, id, () => ({ id, numbers: new Map(), sources: new Set(), members: new Map(), given: new Map(), received: new Map() }));
   const tally = (map, buffer, key, add) => {
     const t = entry(map, `${buffer}\n${key}`, () => ({ buffer, key, proc: 0, procs: 0, gain: 0, variance: 0, estimated: 0 }));
@@ -594,9 +622,11 @@ function sums(fights, overview) {
       g.sources.add(sg.source);
     }
     const keeps = new Set((d.recorded ?? []).map((i) => lower(names[i])));
+    const procsOnly = new Set((d.procsOnly ?? []).map((i) => lower(names[i])));
     const kept = (s, buffer) => {
       s.fights.add(f.number);
       if (buffer && keeps.has(lower(buffer))) s.kept.add(f.number);
+      if (procsOnly.has(lower(s.key))) s.procsOnly = true;
     };
     for (const gift of d.gifts) {
       const buffer = gift.buffer >= 0 ? names[gift.buffer] : '';
@@ -669,13 +699,14 @@ function sums(fights, overview) {
     for (const a of d.auras ?? []) {
       const caster = names[a.caster], key = names[a.spell];
       const x = entry(auras, `${caster}\n${key}`, () => ({ caster, key, spellings: new Map(), ups: new Map(), seconds: 0, pets: false,
-        receivers: new Map() }));
+        short: false, receivers: new Map() }));
       x.spellings.set(names[a.cast], (x.spellings.get(names[a.cast]) ?? 0) + 1);
       const at = f.start + a.from * 1000;
       const up = entry(x.ups, at, () => ({ at, end: a.end, to: a.to == null ? null : f.start + a.to * 1000, seconds: 0 }));
       up.seconds += a.seconds;
       x.seconds += a.seconds;
       if (a.pets) x.pets = true;
+      if (a.short) x.short = true;
       for (const r of a.reach) {
         const t = entry(x.receivers, names[r.receiver], () => ({ name: names[r.receiver], seconds: 0, confirmed: 0, coverage: new Map() }));
         t.seconds += r.seconds;
@@ -711,14 +742,14 @@ function sums(fights, overview) {
       const cast = [...s.spellings].sort((x, y) => y[1] - x[1])[0]?.[0] || s.giftCast || s.key;
       const receivers = [...s.receivers.values()].map((r) => {
         const gain = r.estimates.reduce((n, e) => n + e.gain, 0), variance = r.estimates.reduce((n, e) => n + e.error ** 2, 0);
-        return { ...r, gain, variance, estimated: r.estimates.length > 0, coverage: coverList(r.coverage) };
+        return { ...r, gain, variance, estimated: r.estimates.length > 0, coverage: coverList(r.coverage), procsOnly: s.procsOnly };
       }).sort((x, y) => y.proc - x.proc || byName(x.name, y.name));
       const recorded = s.kept.size > 0;
       return { key: s.key, cast, casts: s.casts, receivers, receiverNames: [...s.receivers.keys()], reached, seen, touched: s.touched, proc: s.proc,
         procs: s.procs, gain, range: range(variance), clear: estimated > 0 && gain - range(variance) > 0, few, estimated,
         damage: damageOf(s.touched), recorded, partial: recorded && s.kept.size < s.fights.size, blocked: s.blocked,
         blockedBy: blockedList(s.blockedBy), coverage: coverList(s.coverage), held: s.held, covered: s.covered, coveredBy: s.coveredBy,
-        likely: s.likely, fights: s.fights, kept: s.kept };
+        likely: s.likely, fights: s.fights, kept: s.kept, procsOnly: s.procsOnly };
     }).sort((x, y) => y.proc - x.proc || y.casts.length - x.casts.length || byName(x.key, y.key));
     // Only a clear estimate is shown on the buffer's row, and never orders the buffers.
     const best = spells.filter((s) => s.clear).sort((x, y) => y.gain - x.gain)[0] ?? null;
@@ -728,6 +759,7 @@ function sums(fights, overview) {
     const by = new Map();
     for (const s of spells) for (const [k, n] of s.blockedBy) by.set(k, (by.get(k) ?? 0) + n);
     return { key: b.key, name: b.name, spells, best, exact, estimated: spells.some((s) => s.estimated),
+      procsOnly: spells.length > 0 && spells.every((s) => s.procsOnly),
       casts: spells.reduce((n, s) => n + s.casts.length, 0), reached: new Set(spells.flatMap((s) => [...s.reached])),
       recorded, partial: recorded && kept.size < fights.size, blocked: spells.reduce((n, s) => n + s.blocked, 0), blockedBy: blockedList(by),
       others: b.name ? [...others.get(lower(b.name))?.values() ?? []].map((o) => ({ spell: o.spell, count: o.count, by: blockedList(o.by),
@@ -775,8 +807,8 @@ function sums(fights, overview) {
     const receivers = [...x.receivers.values()].map((r) => ({ ...r, coverage: coverList(r.coverage) }))
       .sort((a, b) => b.seconds - a.seconds || b.confirmed - a.confirmed || byName(a.name, b.name));
     return { id: `${x.caster} / ${x.key}`, caster: x.caster, spell: x.key, cast: [...x.spellings].sort((a, b) => b[1] - a[1])[0]?.[0] || x.key,
-      invokes: ups.length, seconds: x.seconds, ends: [0, 1, 2, 3].map((i) => ups.filter((u) => u.end === i).length), pets: x.pets,
-      confirmed: receivers.reduce((n, r) => n + r.confirmed, 0),
+      invokes: ups.length, seconds: x.seconds, ends: AURA_END.map((_, i) => ups.filter((u) => u.end === i).length), pets: x.pets,
+      short: x.short, confirmed: receivers.reduce((n, r) => n + r.confirmed, 0),
       ups: ups.map((u) => ({ at: stampAt(u.at), to: u.to == null ? null : stampAt(u.to), end: u.end, seconds: u.seconds })),
       receivers };
   }).sort((a, b) => byName(a.caster, b.caster) || byName(a.spell, b.spell));
@@ -792,7 +824,7 @@ function sums(fights, overview) {
       spells: b.spells.map((s) => ({ spell: s.key, cast: s.cast, casts: s.casts.length, reached: s.reached.size, exact: s.proc, procs: s.procs,
         gain: s.estimated ? s.gain : null, range: s.estimated ? Math.round(s.range) : null, clear: s.estimated ? s.clear : null, few: s.few,
         damage: s.damage, receivers: s.receiverNames, seen: s.seen.size, blocked: s.recorded ? s.blocked : null, blockedBy: s.blockedBy,
-        covered: s.covered, coverage: s.coverage.map(coverShot), held: s.held })) })),
+        covered: s.covered, coverage: s.coverage.map(coverShot), held: s.held, procsOnly: s.procsOnly })) })),
     groups: grouped.map((g) => ({ id: g.id, name: g.name, number: g.number, source: g.source, members: g.members.map((m) => m.name),
       damage: g.damage, healing: g.healing, deaths: g.deaths, changes: g.changes })),
     recorded, aurasDone,
@@ -948,8 +980,8 @@ async function checkAuras(page, want, r) {
     if (!a) return;
     const ended = a.ends.map((n, k) => n ? `${AURA_END[k]}${a.ends.filter(Boolean).length > 1 || n > 1 ? ` ${count(n)}` : ''}` : null)
       .filter(Boolean).join(', ');
-    const cells = [`▸ ${a.caster}`, `${a.spell}${a.pets ? ' (pets)' : ''}`, count(a.invokes), lasted(a.seconds), count(a.receivers.length),
-      a.confirmed ? count(a.confirmed) : '—', ended];
+    const cells = [`▸ ${a.caster}`, `${a.spell}${a.pets ? ' (pets)' : ''}${a.short ? ' (short-term)' : ''}`, count(a.invokes), lasted(a.seconds),
+      count(a.receivers.length), a.confirmed ? count(a.confirmed) : '—', ended];
     if (row.data.aura !== a.id || !row.cells[0].startsWith(cells[0]) || differ(row.cells.slice(1), cells.slice(1))) {
       problems.push(`aura row ${i + 1} says ${JSON.stringify(row.cells)}, not ${JSON.stringify(cells)}`);
     }
@@ -993,6 +1025,36 @@ async function checkAuras(page, want, r) {
   if (!said.includes('No damage estimate') || /[≈±]|no clear uplift/.test(said)) problems.push(`${a.id} opened shows an estimate, or doesn't say it has none`);
   r.aura = { id: a.id, cast: a.cast, effect, invokes: a.invokes, seconds: a.seconds, ends: a.ends, confirmed: a.confirmed,
     receivers: a.receivers.slice(0, 8).map((x) => `${x.name} ${x.seconds}/${x.confirmed}`) };
+
+  // A buffer's auras: a line under their row, open or not, each a button that opens it under Auras and scrolls to it.
+  const lines = await page.locator(`${VIEW} tr.sp-buffer`).evaluateAll((list) => list.map((row) => {
+    let next = row.nextElementSibling;
+    while (next && !next.classList.contains('sp-buffer') && !next.classList.contains('sp-buffer-auras')) next = next.nextElementSibling;
+    return next?.classList.contains('sp-buffer-auras') && next.dataset.buffer === row.dataset.buffer ? next.innerText.replace(/\s+/g, ' ').trim() : null;
+  }));
+  const linked = [];
+  lines.forEach((line, i) => {
+    const b = want.finished[i];
+    if (!b) return;
+    const mine = b.name ? want.aurasDone.filter((x) => lower(x.caster) === lower(b.name)) : [];
+    const text = mine.length ? `${mine.length === 1 ? 'Aura' : 'Auras'} (coverage only, no estimate): ` + mine.map((x) =>
+      `${x.spell} up ${lasted(x.seconds)}, reached ${count(x.receivers.length)}${x.short ? ' (short-term)' : ''}`).join('; ') : null;
+    if (line !== text) problems.push(`the auras' line under ${b.name || 'Not known'} says ${JSON.stringify(line)}, not ${JSON.stringify(text)}`);
+    linked.push(...mine);
+  });
+  r.bufferAuras = linked.map((x) => x.id);
+  const link = linked.find((x) => x.id !== a.id) ?? linked[0];
+  if (link) {
+    await page.locator(`${VIEW} button.sp-aura-link[data-aura-link="${link.id}"]`).click();
+    const where = await page.waitForFunction(({ sel, id }) => {
+      if (window.ForgeViews.support.current()?.aura !== id) return false;
+      const row = [...document.querySelectorAll(`${sel} tr.sp-aura.on`)].find((x) => x.dataset.aura === id);
+      const box = row?.getBoundingClientRect();
+      return box ? { top: box.top, bottom: box.bottom, height: window.innerHeight } : false;
+    }, { sel: VIEW, id: link.id }, { timeout: 30000 }).then((h) => h.jsonValue(), () => null);
+    if (!where) problems.push(`the auras' line button for ${link.id} didn't open it`);
+    else if (where.top < 0 || where.bottom > where.height) problems.push(`the auras' line button for ${link.id} left its row out of view (${JSON.stringify(where)})`);
+  }
   return problems;
 }
 
@@ -1039,7 +1101,7 @@ async function checkViews(page, folder, data) {
     const b = want.finished[i];
     if (!b) return;
     const cells = [`▸ ${b.name || 'Not known'}`, count(b.casts), count(b.reached.size), blockedOf(b, !!b.name), b.exact ? count(b.exact) : '—',
-      b.best ? `≈${count(b.best.gain)} ± ${count(b.best.range)}` : b.estimated ? UNCLEAR : '—'];
+      b.best ? `≈${count(b.best.gain)} ± ${count(b.best.range)}` : b.estimated ? UNCLEAR : b.procsOnly ? PROCS_ONLY : '—'];
     const bad = row.data.buffer !== b.key || !row.cells[0].startsWith(cells[0]) || row.cells[1] !== cells[1] || row.cells[2] !== cells[2] ||
       row.cells[3] !== cells[3] || !row.cells[4].startsWith(cells[4]) || row.cells[5] !== cells[5];
     if (bad) problems.push(`buffer row ${i + 1} says ${JSON.stringify(row.cells)}, not ${JSON.stringify(cells)}`);
@@ -1089,7 +1151,7 @@ async function checkViews(page, folder, data) {
       cells: [...row.cells].map((c) => c.innerText.replace(/\s+/g, ' ').trim())
     })));
     const estimateOf = (x) => x.estimated ? estimateText(x.gain, x.range ?? range(x.variance)) : x.covered ? coveredText(x.coveredBy, x.likely)
-      : x.few ? 'too few swings' : '—';
+      : x.procsOnly ? PROCS_ONLY : x.few ? 'too few swings' : '—';
     spells.forEach((row, i) => {
       const s = top.spells[i];
       if (!s) return;
@@ -1644,6 +1706,7 @@ async function checkOld(browser, url, stored, folder) {
     delete json.auras;
     delete json.recorded;
     delete json.otherBlocks;
+    delete json.procsOnly;
     json.gifts = json.gifts.filter((g) => g.procs || g.estimate).map(({ blocked, blockedBy, coverage, held, covered, ...g }) => g);
     await route.fulfill({ response, json });
   });
@@ -1663,6 +1726,9 @@ async function checkOld(browser, url, stored, folder) {
   const wrong = blocked.filter(([, text], i) => text !== (state?.buffers?.[i]?.name ? 'not recorded' : '—'));
   r.notRecorded = blocked.filter(([, text]) => text === 'not recorded').length;
   if (!blocked.length || wrong.length) problems.push(`without blocks kept the Blocked cells say ${JSON.stringify(wrong.slice(0, 3))}`);
+  // Nor any buffer's auras line, nor "procs only" (not known then).
+  const later = await before.locator(`${VIEW} tr.sp-buffer-auras, ${VIEW} .sp-procs-only`).count();
+  if (later || (state?.buffers ?? []).some((b) => b.spells.some((s) => s.procsOnly))) problems.push(`without auras kept the tab shows ${later} auras lines or "procs only" cells`);
   await before.close();
   return { r, problems };
 }
@@ -1733,7 +1799,7 @@ async function checkPrivate(browser, base, configPath, folder) {
         }
       }
       return [s.spell, { cast: s.cast, casts: s.casts, reached: s.reached, exact: s.exact, procs: s.procs,
-        gain: s.gain === null ? null : Math.round(s.gain), range: s.range, few: s.few, damage: s.damage,
+        gain: s.gain === null ? null : Math.round(s.gain), range: s.range, few: s.few, damage: s.damage, procsOnly: s.procsOnly,
         byReceiver: Object.keys(byReceiver).length ? byReceiver : undefined }];
     })) };
   }
@@ -1747,6 +1813,21 @@ async function checkPrivate(browser, base, configPath, folder) {
       if ('exact' in want && s.exact !== want.exact) problems.push(`${name}'s ${key} shows ${s.exact} of procs, the case expects ${want.exact}`);
       if ('gain' in want && (s.gain === null) !== (want.gain === null)) problems.push(`${name}'s ${key} shows an estimate of ${s.gain}, the case expects ${want.gain}`);
       else if ('gain' in want && want.gain !== null && Math.abs(s.gain - want.gain) > 1) problems.push(`${name}'s ${key} shows ≈${s.gain}, the case expects ≈${want.gain}`);
+      if ('procsOnly' in want && !!s.procsOnly !== want.procsOnly) problems.push(`${name}'s ${key} is${s.procsOnly ? '' : 'n\'t'} procs only, the case expects otherwise`);
+    }
+  }
+  // Their auras, whole raid ({ caster: { aura: { short } } } when the case expects some): under Auras, and on the line under
+  // the caster's buffer row.
+  r.auraEnds = Object.fromEntries((got.auras ?? []).map((a) => [`${a.caster} / ${a.spell}${a.short ? ' (short-term)' : ''}`,
+    Object.fromEntries(a.ends.map((n, i) => [AURA_END[i], n]).filter(([, n]) => n))]));
+  for (const [name, list] of Object.entries(c.expect?.auras ?? {})) {
+    const line = await page.locator(`${VIEW} tr.sp-buffer-auras`).evaluateAll((rows, who) =>
+      rows.find((x) => x.dataset.buffer.toLowerCase() === who)?.innerText ?? '', lower(name));
+    for (const [spell, want] of Object.entries(list)) {
+      const a = got.auras?.find((x) => lower(x.caster) === lower(name) && x.spell === spell);
+      if (!a) problems.push(`${name}'s ${spell} isn't under Auras`);
+      else if ('short' in want && !!a.short !== want.short) problems.push(`${name}'s ${spell} is${a.short ? '' : 'n\'t'} short-term, the case expects otherwise`);
+      if (!line.includes(spell)) problems.push(`the auras' line under ${name} says ${JSON.stringify(line)}, without ${spell}`);
     }
   }
   // Their other buffs that didn't take hold, whole raid ({ buffer: { spell as written: count } } when the case expects some).
@@ -1790,13 +1871,13 @@ async function checkPrivate(browser, base, configPath, folder) {
       if (!buff) continue;
       // The other buffers' rows hidden (through the style object: the page's CSP refuses style sheets added to it).
       await page.evaluate(({ sel, name }) => {
-        for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer, ${sel} table.sp-buffers tr.sp-others`)) {
+        for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer, ${sel} table.sp-buffers tr.sp-others, ${sel} table.sp-buffers tr.sp-buffer-auras`)) {
           if (row.dataset.buffer !== name) row.style.display = 'none';
         }
       }, { sel: VIEW, name: mine.name });
       await pageShot(page, `${VIEW} table.sp-buffers`, path.join(folder, `support-own-buff${n + 1}-${width}.png`));
       await page.evaluate((sel) => {
-        for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer, ${sel} table.sp-buffers tr.sp-others`)) row.style.display = '';
+        for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer, ${sel} table.sp-buffers tr.sp-others, ${sel} table.sp-buffers tr.sp-buffer-auras`)) row.style.display = '';
       }, VIEW);
     }
   }
