@@ -18,3 +18,5 @@ Tools/local.json
 Tools/local-data/
 # The Functions host's local settings (Server\local.settings.example.json shows them)
 Server/local.settings.json
+# Private notes for this PC and the work in progress (see AGENTS.md)
+/local/
