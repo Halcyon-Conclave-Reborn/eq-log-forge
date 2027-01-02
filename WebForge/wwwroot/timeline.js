@@ -299,7 +299,7 @@
     data.zones.forEach((zone, i) => {
       const x = X(zone.start), size = X(zone.end + 1) - x;
       rect(area, x, 21, Math.max(1, size - 1), 20, INK.zone[i % 2], { rx: 3 });
-      const text = fit(zone.zone, size - 12, 11, false);
+      const text = fit(window.ForgeZones?.short(zone.zone) ?? zone.zone, size - 12, 11, false);
       if (text) label(area, x + 6, 35, text, { fill: INK.text });
     });
     if (data.zones.length === 0) label(area, left + 6, 35, 'No zone recorded in this window');

@@ -148,6 +148,12 @@ public class EqParserTests
     [DataRow("Bob says out of character, 'My leader is Orlen.'")]
     [DataRow("Bob says, 'secret', Fennix says, 'My leader is Orlen.'")]
     [DataRow("You say, 'My leader is Orlen.'")]
+    [DataRow("Bob tells you, 'Attacking a gnoll Master.'")]
+    [DataRow("You told Bob, 'Attacking a gnoll Master.'")]
+    [DataRow("Fennix told you, 'Attacking a gnoll Master. secret'")]
+    [DataRow("Fennix told you, 'Attacking a gnoll Master.', Bob says, 'secret Master.'")]
+    [DataRow("Fennix told you, 'Following you, Master.'")]
+    [DataRow("Fennix told the raid, 'Attacking a gnoll Master.'")]
     [DataRow("Bob tells the raid, 'Al rolled a 5 on Sword.'")]
     [DataRow("Bob tells the raid,  '--Al has looted a Sword from a bat's corpse.--'")]
     [DataRow("Bob says, 'A Sword was given to Al.'")]
@@ -193,6 +199,19 @@ public class EqParserTests
         Assert.IsNull(EqParser.Parse(default, 7, "Aria", "Bob tells the group, 'Outputfile Complete: RaidRoster_teek-20261227-190014.txt'"));
         // Only a mercenary's or a player's one-word name joins; anyone else's words could be typed.
         Assert.IsNull(EqParser.Parse(default, 8, "Aria", "Candlefolk Mender has joined the group."));
+    }
+
+    [TestMethod]
+    [DataRow("Fennix told you, 'Attacking a gnoll Master.'", "Fennix", "a gnoll")]
+    [DataRow("Aria`s warder told you, 'Attacking Vexmora`s Broken Echo Master.'", "Aria`s warder", "Vexmora`s Broken Echo")]
+    public void APetsReportToItsOwnerNamesBothAndStaysInTheOwnersLog(string action, string pet, string mob)
+    {
+        var report = EqParser.Parse(default, 1, "Aria", action)!;
+        Assert.AreEqual((EventKind.Identity, pet, "Aria", true, false), (report.Kind, report.Actor, report.Target, report.Local, report.Exportable));
+        Assert.AreEqual($"{pet} told Aria, 'Attacking {mob} Master.'", report.Text);
+        Assert.IsTrue(EqParser.IsPetReport(report));
+        Assert.AreEqual(mob, EqParser.PetReportMob(report));
+        Assert.IsFalse(EqParser.IsPetReport(EqParser.Parse(default, 2, "Aria", "Fennix says, 'My leader is Aria.'")!));
     }
 
     [TestMethod]

@@ -4,7 +4,8 @@
 //   Home, the arrow keys and Enter move between the tabs; a tab no script fills yet says "coming soon", any other shows
 //   a view; the Deaths tab counts the pick's deaths (ForgeViews.segments.stats());
 // - checkDeathBadge: right after a fresh load, the Deaths tab's badge already counts what its list shows;
-// - each table lists the players and pets with the Summary's amounts (ForgeViews.segments.current()); clicking the top
+// - each table lists the players and pets with the Summary's amounts (ForgeViews.segments.current()), each pet's in its
+//   owner's row unless pets are shown separately (ForgeViews.pets.fold(), checked in full by pets.cjs); clicking the top
 //   row opens that actor's breakdown under it, with the row's amount as its total and ?actor= in the address; Damage
 //   Taken by source lists rows that open onto who they hit, and by ability adds up to the same total as by player;
 // - Back and Forward step through the tabs and the open row.
@@ -28,7 +29,8 @@ async function shot(page, file) {
   await page.screenshot({ path: file });
 }
 
-// A meter's rows ([name, amount]) after "Show all", and the ones the Summary's sums give.
+// A meter's rows ([name, amount]) after "Show all", and the ones the Summary's sums give, each pet's in its owner's
+// unless pets are shown separately (pets.js).
 function rows(page, key) {
   return page.evaluate(({ key, metric }) => {
     const root = document.getElementById(`${key}-view`);
@@ -37,8 +39,9 @@ function rows(page, key) {
       .map((tr) => [tr.dataset.name, Number(tr.dataset.amount)]);
     const segments = window.ForgeViews.segments;
     const mobs = segments.mobs();
-    const want = segments.current()[metric].filter((a) => a.union > 0 && a.actor && !mobs.has(a.actor.toLowerCase()))
-      .map((a) => [a.actor, a.union]);
+    const raw = segments.current()[metric].filter((a) => a.union > 0 && a.actor && !mobs.has(a.actor.toLowerCase()))
+      .map((a) => ({ name: a.actor, amount: a.union }));
+    const want = (window.ForgeViews.pets?.fold(raw) ?? raw).map((r) => [r.name, r.amount]);
     return { got, want };
   }, { key, metric: METERS[key] });
 }

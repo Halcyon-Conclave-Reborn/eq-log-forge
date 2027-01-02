@@ -102,13 +102,48 @@ public sealed class RaidSegmentsTests
         // A death goes with the mob that died, else the one that killed, else the whole fight. The raid's players and pets
         // are marked (Fennix is Aria's pet), not a mob or Cael, whom nobody fought or named in the raid, as in the Deaths
         // tab's timelines, so the tab can be counted before they load.
-        string Death(long[] d) => $"{d[0]} {segments.Actors[d[1]]} by {(d[2] < 0 ? "-" : segments.Actors[d[2]])} mob {d[3]}{(d[4] == 1 ? " raid" : "")}";
-        CollectionAssert.AreEqual(new[] { "41 Fennix by a decaying skeleton mob 1 raid", "50 Cael by - mob -1" }, trash.Deaths.Select(Death).ToArray());
+        string Death(long[] d) => $"{d[0]} {segments.Actors[d[1]]} by {(d[2] < 0 ? "-" : segments.Actors[d[2]])} mob {d[3]}" +
+            $"{(d[4] == 1 ? " raid" : "")}{(d[5] == 1 ? " pet" : "")}";
+        CollectionAssert.AreEqual(new[] { "41 Fennix by a decaying skeleton mob 1 raid pet", "50 Cael by - mob -1" }, trash.Deaths.Select(Death).ToArray());
         CollectionAssert.AreEqual(new[] { "100 Lord Nagafen by Borin mob 0" }, kill.Deaths.Select(Death).ToArray());
         CollectionAssert.AreEqual(new[] { "98 Corvin by Lord Nagafen mob 0 raid", "99 Dorn by Lord Nagafen mob 0 raid",
             "100 Borin by Lord Nagafen mob 0 raid" }, wipe.Deaths.Select(Death).ToArray());
         CollectionAssert.AreEqual(DeathTimelines.Build(Night(), segments, new SpellBook([])).SelectMany(f => f.Deaths).Select(d => d.Ours).ToArray(),
             segments.Fights.SelectMany(f => f.Deaths).Select(d => d[4] == 1).ToArray());
+        // Whose pets are whose, so a page can fold each into its owner.
+        CollectionAssert.AreEquivalent(new[] { "Fennix Aria", "Aria`s pet Aria" },
+            segments.Pets.Select(p => $"{segments.Actors[p[0]]} {segments.Actors[p[1]]}").ToArray());
+    }
+
+    [TestMethod]
+    public void ACharmedMobsClaimsToBeAPetMakeNoMobOfItsNameTheRaids()
+    {
+        // Aria charmed a gnoll: it names her its leader and reports to her what it attacks, and Borin healed it, while other
+        // gnolls fought the raid and one died.
+        UnionEvent[] night = [
+            .. Fight("Aria", "a gnoll", 0, 60),
+            Line(5, "Borin", "A gnoll hits Borin for 80 points of damage."),
+            Line(10, "Aria", "A gnoll hits an orc for 60 points of damage."),
+            Line(30, "Borin", "Borin healed a gnoll for 500 hit points by Remedy."),
+            Line(61, "Aria", "A gnoll was slain by Aria!")];
+        var plain = Build(night);
+        var charmed = new Analysis(Build([.. night, Line(20, "Aria", "A gnoll says, 'My leader is Aria.'")]).Raid with
+        {
+            PetOwners = [new("a gnoll", "Aria", 3)]
+        });
+
+        var side = RaidSide.Of(charmed.Raid);
+        Assert.AreEqual((false, false), (side.Ours("a gnoll"), side.Players.Contains("a gnoll")));
+        var segments = RaidSegments.Build(charmed);
+        Assert.AreEqual(0, segments.Pets.Length);
+        Assert.AreEqual("a gnoll", segments.Fights.Single().Mobs[0].Name);
+        var death = segments.Fights.Single().Deaths.Single();
+        Assert.AreEqual(("a gnoll", 0L, 0L), (segments.Actors[death[1]], death[4], death[5]));
+        // Everyone's totals are as if the gnoll had never spoken.
+        string Json(Analysis view) => System.Text.Json.JsonSerializer.Serialize(RaidSegments.Build(view), SegmentJson.Default.SegmentView) +
+            string.Concat(Breakdowns.Build(view).Select(f => System.Text.Json.JsonSerializer.Serialize(f, ViewJson.Default.BreakdownFight))) +
+            string.Concat(RaidGraphs.Build(view).Select(f => System.Text.Json.JsonSerializer.Serialize(f, GraphJson.Default.GraphFight)));
+        Assert.AreEqual(Json(plain), Json(charmed));
     }
 
     [TestMethod]

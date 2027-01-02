@@ -1,0 +1,458 @@
+# The game's charm spells and the landing messages that are theirs, so Forge never takes a charmed mob for a raider's pet
+# (Core/CharmSpells.cs). Daybreak Game Company's data, from a raider's own spells_us.txt and spells_us_str.txt, written by
+# Tools/SpellTable.
+# spell<TAB>family
+# message<TAB>message others see, most of whose spells are a charm
+spell	Absent Mind
+spell	Allure
+spell	Allure of Hatred
+spell	Allure of the Wild
+spell	Alluring Whispers
+spell	Amalithea's Demand
+spell	Ancient: Voice of Muram
+spell	Arachne's Command
+spell	Ascendant Traitor
+spell	Ayonae's Beckoning Ballad
+spell	Bad Trip
+spell	Banshee's Spite
+spell	Beast's Beckoning
+spell	Beast's Beckoning XVIII
+spell	Beast's Befriending
+spell	Beast's Beguiling
+spell	Beast's Behest
+spell	Beast's Bellowing
+spell	Beast's Beseeching
+spell	Beast's Bespelling
+spell	Beast's Bestowing
+spell	Beast's Bewitching
+spell	Beast's Bidding
+spell	Beckon
+spell	Beckon of the Tuffein
+spell	Befriend Animal
+spell	Beguile Animals
+spell	Beguile Plants
+spell	Beguile Undead
+spell	Beguilement
+spell	Beguiling Gaze
+spell	Beguiling Glance
+spell	Blessing of Anashti Sul
+spell	Bloodmoon Lycanthropy
+spell	Bloomed Hatred
+spell	Boiling Bloodrage
+spell	Boltran's Agacerie
+spell	Bomoda's Command
+spell	Brief Possession
+spell	Cajole
+spell	Cajole Undead
+spell	Cajoling Whispers
+spell	Call of Karana
+spell	Call of Rav
+spell	Call of the Arch Mage
+spell	Call of the Banshee
+spell	Call of the Domain
+spell	Call of the Pipes
+spell	Canticle of Captivation
+spell	Captivation
+spell	Captured Soul
+spell	Champion of the Triune God
+spell	Chaos Epidemic
+spell	Charm
+spell	Charm Animals
+spell	Charm XVII
+spell	Charm of Decay
+spell	Coax
+spell	Coerced Loyalty
+spell	Command of Druzzil
+spell	Command of Tunare
+spell	Command of the Queen
+spell	Commander's Call
+spell	Commanding Presence
+spell	Compel
+spell	Compelled By Force
+spell	Compelling Edict
+spell	Compelling Glance
+spell	Complete Control
+spell	Compulsion
+spell	Conductor's Will
+spell	Contagious Insanity
+spell	Control of the Worshipful
+spell	Conversion
+spell	Cooperation
+spell	Creeping Madness V
+spell	Crystal Egg
+spell	Curse of Sul
+spell	Curse of the Cauldron
+spell	Curse of the Ikaav
+spell	Dance of the Satyr
+spell	Dark Mania
+spell	Darkest Dominate
+spell	Dawnbreeze's Demand
+spell	Deadbone Dream
+spell	Deception
+spell	Delusional Misidentification
+spell	Delusions of Ice
+spell	Desirae's Demand
+spell	Despair's Gaze
+spell	Deviser's Command
+spell	Deviser's Demand
+spell	Diamond Glitter
+spell	Dictate
+spell	Dim Mania
+spell	Dire Charm I
+spell	Discipline Unbound
+spell	Discipline of Slaves
+spell	Dominate
+spell	Dominate Undead
+spell	Dominating Gaze
+spell	Draconic Mindslave
+spell	Dragon Charm
+spell	Dragon Dictate
+spell	Dreamcontrol
+spell	Dyn`leth's Whispers
+spell	Edict of Command
+spell	Edict of Command I
+spell	Edict of Command II
+spell	Edict of Command III
+spell	Edict of Command IV
+spell	Edict of Command IX
+spell	Edict of Command V
+spell	Edict of Command VI
+spell	Edict of Command VII
+spell	Edict of Command VIII
+spell	Edict of Command X
+spell	Edict of Command XI
+spell	Edict of Command XII
+spell	Edict of Command XIII
+spell	Edict of Command XIV
+spell	Edict of Command XIX
+spell	Edict of Command XL
+spell	Edict of Command XLI
+spell	Edict of Command XLII
+spell	Edict of Command XLIII
+spell	Edict of Command XV
+spell	Edict of Command XVI
+spell	Edict of Command XVII
+spell	Edict of Command XVIII
+spell	Edict of Command XX
+spell	Edict of Command XXI
+spell	Edict of Command XXII
+spell	Edict of Command XXIII
+spell	Edict of Command XXXIV
+spell	Edict of Command XXXIX
+spell	Edict of Command XXXV
+spell	Edict of Command XXXVI
+spell	Edict of Command XXXVII
+spell	Edict of Command XXXVIII
+spell	Empowered Rabies
+spell	Encasement
+spell	Enchanting Flame
+spell	Enforce
+spell	Enforced Recruitment
+spell	Enrapture
+spell	Enslave
+spell	Enslave Death
+spell	Enslave the Living
+spell	Ensorcel Psyche
+spell	Enticer's Command
+spell	Enticer's Command XV
+spell	Enticer's Demand
+spell	Enticer's Demand VI
+spell	Envenomed Touch
+spell	Esoteric Command
+spell	Evil Grin
+spell	Exultant Charm
+spell	Eye of Kessdona
+spell	Fabled Dictate
+spell	Fabled Dragon Charm
+spell	Fabled Mass Insanity
+spell	Fabled Phoenix Charm
+spell	Fascinating Eye
+spell	Fascinating Orb
+spell	Fellid's Command
+spell	Flame's Embrace
+spell	Foaming at the Mouth
+spell	Follow the Leader
+spell	Forced Labor
+spell	Forceful Sermon
+spell	Forsaken Thrall
+spell	Frothing Curse
+spell	Gaze of Tserrina
+spell	Gaze of the Beholder
+spell	Gaze of the Beholder I
+spell	Gaze of the Beholder II
+spell	Gaze of the Beholder III
+spell	Gaze of the Beholder IV
+spell	Gaze of the Beholder IX
+spell	Gaze of the Beholder V
+spell	Gaze of the Beholder VI
+spell	Gaze of the Beholder VII
+spell	Gaze of the Beholder VIII
+spell	Gaze of the Beholder X
+spell	Gaze of the Beholder XI
+spell	Gaze of the Beholder XII
+spell	Gaze of the Beholder XIII
+spell	Gaze of the Beholder XIV
+spell	Gaze of the Mindblight
+spell	Ghoulish Command
+spell	Grimling Possession
+spell	Halstor's Command
+spell	Harmonious Rhythms
+spell	Harpy Charm
+spell	Haunting Whispers
+spell	Hieros Burst
+spell	High Vizier's Charm
+spell	Hypnotic Eye
+spell	Hypnotizing Scales
+spell	Impose
+spell	Imprint
+spell	Infernal Cluster
+spell	Influence of Rage
+spell	Inveigle
+spell	Ivrikdal's Command
+spell	Kobold Charm
+spell	Loyal Subject
+spell	Lulling Waves
+spell	Lure of the Pipes
+spell	Lycanthropic Fury
+spell	Marvel's Command
+spell	Marvel's Demand
+spell	Mass Insanity
+spell	Master's Beckon
+spell	Mercenary Control
+spell	Mind Control
+spell	Mind Doesn't Matter
+spell	Mindless Servant
+spell	Mistmoore's Command
+spell	Monarch's Directive
+spell	Monkey Dance
+spell	Monologue of Command
+spell	Morell's Command
+spell	Nature's Beckon
+spell	Obedience
+spell	Obey
+spell	Obfuscation
+spell	Omiyad's Demand
+spell	Once Bitten
+spell	Ordinance
+spell	Persuade
+spell	Phoenix Charm
+spell	Plexipharia's Command
+spell	Poisoned Touch
+spell	Possession
+spell	Power of the Overseer
+spell	Presence of Ravenspire
+spell	Presence of Ravenspire 2
+spell	Prophet's Gaze
+spell	Pyrilen Charm
+spell	Rasvimun's Command
+spell	Reega Charm
+spell	Reflected Charm
+spell	Rejecting Your God
+spell	Reluctant Worshipper
+spell	Royal Command
+spell	Runes of Alliance
+spell	Samson's Charm
+spell	Scorn's Beckon
+spell	Seduction
+spell	Seductive Charm
+spell	Selo's Frenzy
+spell	Servant of Death
+spell	Servant of Death I
+spell	Servant of Death II
+spell	Servant of Death III
+spell	Servant of Death IV
+spell	Servant of Death IX
+spell	Servant of Death V
+spell	Servant of Death VI
+spell	Servant of Death VII
+spell	Servant of Death VIII
+spell	Servant of Death X
+spell	Servant of Death XI
+spell	Servant of Death XII
+spell	Servant of Death XIII
+spell	Servant of Nature
+spell	Servant of Nature I
+spell	Servant of Nature II
+spell	Servant of Nature III
+spell	Servant of Nature IV
+spell	Servant of Nature IX
+spell	Servant of Nature V
+spell	Servant of Nature VI
+spell	Servant of Nature VII
+spell	Servant of Nature VIII
+spell	Servant of Nature X
+spell	Servant of Nature XI
+spell	Servant of Nature XII
+spell	Servant of Nature XIII
+spell	Servant of the Eye
+spell	Shadow Born
+spell	Shadowed Word of Chaos
+spell	Silisia's Demand
+spell	Siren's Call
+spell	Slavemaster's Control
+spell	Slavish Worshipper
+spell	Snowtail's Rage
+spell	Solon's Bewitching Bravura
+spell	Solon's Song of the Sirens
+spell	Song of the Deep
+spell	Song of the Pipes
+spell	Spellbinding
+spell	Spiritual Possession
+spell	Strength of the Overseer
+spell	Stupefier's Demand
+spell	Subjugate
+spell	Subvert
+spell	Sway of the Council
+spell	Tainted Sting
+spell	Tamuik's Suggestion
+spell	Temptation
+spell	Thought Horror Charm
+spell	Thrall of Bones
+spell	Touch of Chaos
+spell	Touch of Madness
+spell	Touch of the Guardian
+spell	Touch of the Mindshear
+spell	Touch of the Phantom
+spell	Touch of the Riftpaw
+spell	Tranquilized
+spell	Transfixer's Command
+spell	Transfixer's Demand
+spell	Treachery
+spell	True Name
+spell	Tserrina's Command
+spell	Tunare's Request
+spell	Unrelenting Control
+spell	Unwilling Loyalty
+spell	Unwilling Pledge
+spell	Unyielding Compulsion
+spell	Unyielding Dominance
+spell	Vakk`dra's Command
+spell	Vampire Charm
+spell	Vampiric Gaze
+spell	Vision of Pain
+spell	Visions of Chaos
+spell	Visions of Veeshan
+spell	Visziaj's Command
+spell	Voice of Command
+spell	Voice of Jembel
+spell	Voice of Keftlik
+spell	Voice of Kolain
+spell	Voice of Motlak
+spell	Voice of Silisia
+spell	Voice of Sionachie
+spell	Voice of Suja
+spell	Voice of Zburator
+spell	Voice of the Diabo
+spell	Voice of the Mindshear
+spell	Voice of the Vampire
+spell	Waking Dream
+spell	Whistle
+spell	Will of the Queen
+spell	Word of Chaos
+spell	Word of Terris
+spell	Yaran's Demand
+spell	Yowl of the Bloodmoon
+spell	Zoraxmen's Command
+message	 %howls with rage.
+message	 acquires a taste for blood.
+message	 answers the call of scorn.
+message	 answers the call of the Arch Mage.
+message	 becomes a liege.
+message	 becomes a reluctant worshipper.
+message	 becomes a servant of death.
+message	 becomes a servant of nature.
+message	 becomes a thrall of the Forsaken
+message	 becomes an enemy of the gods.
+message	 begins to act very strangely.
+message	 begins to laugh maniacally.
+message	 begins to snarl.
+message	 bends to the will of its followers.
+message	 blinks.
+message	 body moves on its own.
+message	 bows to the Cliknar Queen.
+message	 comes under the sway of the royal jelly.
+message	 dances with unbridled joy.
+message	 declares allegiance to the Monarch.
+message	 falls into a dark dream.
+message	 falls under command of the Queen.
+message	 falls under control of another.
+message	 falls under the command of another.
+message	 feels the cold gaze of Snowtail.
+message	 follows the Damsel of Decay.
+message	 follows the leader.
+message	 goes mad.
+message	 has become possessed by a hostile spirit.
+message	 has been beguiled.
+message	 has been bound by an unbreakable pact.
+message	 has been captivated by the chanting of a Grimling Possessor.
+message	 has been caught in a dominating gaze.
+message	 has been charmed.
+message	 has been enslaved.
+message	 has been struck with the power of the dawn.
+message	 has lost control of their mind.
+message	 has lost control of themself.
+message	 has lost control.
+message	 has lost their mind.
+message	 has succumbed to the enticing call.
+message	 has succumbed to the mindshear's call.
+message	 has succumbed to the satyr's charm.
+message	 has succumbed to the wereorc's call.
+message	 has switched sides!
+message	 heeds a request.
+message	 is being controlled by an unseen force.
+message	 is caught by the gaze of Despair.
+message	 is charmed by a dance and song.
+message	 is charmed by confusing visions.
+message	 is charmed by flames.
+message	 is charmed by visions of power.
+message	 is charmed!
+message	 is charmed.
+message	 is commanded by an unseen force.
+message	 is consumed by rabid power.
+message	 is consumed by the craze of battle.
+message	 is controlled by The Conductor.
+message	 is controlled by an enslaver!
+message	 is controlled by an unknown force.
+message	 is controlled by an unseen force.
+message	 is controlled.
+message	 is driven mad by whispers.
+message	 is enthralled by the siren's call.
+message	 is enticed by words of power.
+message	 is exalted by the Triunity.
+message	 is lost in the dance of the flurry of rocks.
+message	 is loyal to Droolbrood.
+message	 is loyal to King Itkari.
+message	 is loyal to Silandra.
+message	 is overcome with insane rage.
+message	 is overwhelmed by chaotic visions.
+message	 is overwhelmed by maddening influence.
+message	 is stung by an insect.
+message	 is surrounded by an entrancing, burning flame.
+message	 is swayed by the vampiric gaze.
+message	 is transformed into an infernal crystal cluster.
+message	 is trapped in a waking dream.
+message	 is under command of another.
+message	 is under control of another!
+message	 is under control of another.
+message	 looks different.
+message	 loses control.
+message	 loses their free will.
+message	 moans.
+message	 regains control.
+message	 snaps to attention.
+message	 snarls in rage!
+message	 starts going berserk!
+message	 succumbs to the enticing call.
+message	 succumbs to the slaver's commands.
+message	 succumbs to the stare of the soul gazer.
+message	 worships the Triunity.
+message	's body has been possessed.
+message	's body is consumed in the curse.
+message	's eyes glaze over as you hear a sharp whistle.
+message	's eyes glaze over.
+message	's eyes turn completely black.
+message	's mind falls under King Xorbb's control.
+message	's mind is clouded by corrupting venom.
+message	's mind is dominated.
+message	's mind is seized by the touch of the Mindshear.
+message	's spirit leaves their body.

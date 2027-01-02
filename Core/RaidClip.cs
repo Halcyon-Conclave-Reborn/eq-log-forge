@@ -47,6 +47,8 @@ public sealed class ClipPart
 // joined or left your raid or group, mercenaries included, and who leads it), the game's note that you saved a raid
 // roster ("Outputfile Complete: RaidRoster_teek-20261227-190014.txt", no other /outputfile note), a pet naming
 // its owner ("Fennix says, 'My leader is Orlen.'", exactly that sentence, which EQLogParser uses to assign the pet),
+// a pet telling its owner what it attacks ("Fennix told you, 'Attacking a gnoll Master.'", exactly the game's sentence,
+// and only when that pet fought that mob in the span: players' tells read "tells you", never "told you"),
 // a loot line: rolls and their results, looted items, hand-outs, /random results, master looter changes and
 // "has been defeated by a group of hardy adventurers" announcements, your own shared task being assigned, timed,
 // ended or left (later expansions' raids are shared tasks), or a raid event's reset message (RaidResets), each matched
@@ -97,7 +99,9 @@ public static class RaidClip
         // The file that begins first goes first, so one second's lines on both sides of a cut stay in order.
         var ranked = found.Select((f, i) => (Found: f, Index: i)).OrderBy(f => f.Found.Began ?? DateTime.MaxValue)
             .ThenBy(f => f.Index).Select(f => f.Found).ToList();
-        var lines = Merge(ranked.Select(f => Kept(f, lead.Character, speakers, null)).ToList(), l => l.Time, l => l.Line);
+        // A pet's report counts its fight in any of the files (a relog can come between the two).
+        var fought = found.SelectMany(f => f.Fought).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var lines = Merge(ranked.Select(f => Kept(f, lead.Character, speakers, null, fought)).ToList(), l => l.Time, l => l.Line);
         // The last zone entered before the raid in any of the files, and a loading screen after it.
         var before = new List<(DateTime Time, int Rank, bool Zone, string Line)>();
         for (var rank = 0; rank < ranked.Count; rank++)
@@ -135,7 +139,7 @@ public static class RaidClip
         var speakers = new MobSpeech(source.Character);
         var found = Gather(source, source.Character, start, end, from, to, speakers, token, budget);
         speakers.Finish();
-        return Part(source, start, entry, Kept(found, source.Character, speakers, budget), found.Scanned,
+        return Part(source, start, entry, Kept(found, source.Character, speakers, budget, found.Fought), found.Scanned,
             found.Zone?.Line, found.Loading?.Line, budget);
     }
 
@@ -149,6 +153,10 @@ public static class RaidClip
     {
         public List<Candidate> Lines { get; } = [];
         public List<(int Number, DateTime Time, string Line, string Action)> Said { get; } = [];
+        // Pets' reports to their owner, kept once the whole span shows whom each pet fought ("pet\nmob"; "\n" never joins
+        // names), and every pair that hit or tried to hit each other, both ways round.
+        public List<(int Number, DateTime Time, string Line, string Fight)> Reports { get; } = [];
+        public HashSet<string> Fought { get; } = new(StringComparer.OrdinalIgnoreCase);
         public (DateTime Time, string Line)? Zone { get; set; }
         public (DateTime Time, string Line)? Loading { get; set; }
         public int Scanned { get; set; }
@@ -185,23 +193,44 @@ public static class RaidClip
                 if (MobSpeech.MaybeSpeech(text)) found.Said.Add((number, time, line.ToString(), text));
                 return;
             }
+            if (parsed is { Kind: EventKind.Damage or EventKind.Defense, Actor.Length: > 0, Target.Length: > 0 })
+            {
+                found.Fought.Add($"{parsed.Actor}\n{parsed.Target}");
+                found.Fought.Add($"{parsed.Target}\n{parsed.Actor}");
+            }
+            if (parsed != null && EqParser.IsPetReport(parsed))
+            {
+                found.Reports.Add((number, time, line.ToString(), $"{parsed.Actor}\n{EqParser.PetReportMob(parsed)}"));
+                return;
+            }
             budget?.Keep(line.Length + 2);
             found.Lines.Add(new(number, time, line.ToString(), parsed is { IsCombat: true } && time >= start && time <= end));
         }, read: budget == null ? null : budget.Read);
         return found;
     }
 
-    // A file's kept lines in its own order, with what mobs said once MobSpeech has seen everything.
-    private static List<Candidate> Kept(Gathered found, string character, MobSpeech speakers, ClipBudget? budget)
+    // A file's kept lines in its own order, with what mobs said once MobSpeech has seen everything, and each pet's report
+    // when that pet fought that mob in the span (fought: Gathered.Fought of every file of the log).
+    private static List<Candidate> Kept(Gathered found, string character, MobSpeech speakers, ClipBudget? budget,
+        IReadOnlySet<string> fought)
     {
         var lines = found.Lines;
+        var added = false;
         foreach (var (number, time, line, action) in found.Said)
             if (EqParser.Parse(time, number, character, action, speakers) is { Kind: EventKind.Speech })
             {
                 budget?.Keep(line.Length + 2);
                 lines.Add(new(number, time, line, false));
+                added = true;
             }
-        if (found.Said.Count > 0) lines.Sort((a, b) => a.Number.CompareTo(b.Number));
+        foreach (var (number, time, line, fight) in found.Reports)
+            if (fought.Contains(fight))
+            {
+                budget?.Keep(line.Length + 2);
+                lines.Add(new(number, time, line, false));
+                added = true;
+            }
+        if (added) lines.Sort((a, b) => a.Number.CompareTo(b.Number));
         return lines;
     }
 

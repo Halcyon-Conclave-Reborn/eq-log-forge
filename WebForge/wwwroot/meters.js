@@ -10,6 +10,10 @@
 // row of classes to show just one, kept in the address too (classes.js).
 // The open row is in the address (tabs.js): { tab: 'damageDone', actor }, { tab: 'damageTaken', by: 'source', source }
 // or { tab: 'damageTaken', by: 'ability', ability }.
+// Pets are counted in their owners' rows (pets.js): an owner's open row lists its pets' rows under it, and a pet's
+// (actor=<pet>) opens its owner's row at the pet's breakdown; by source and by ability, the players a mob hit count their
+// pets' damage taken. "Show pets separately" gives each pet its own row again. Every pet's row, folded in or apart,
+// keeps its owner: the row's owner and the table row's data-owner.
 (function () {
   'use strict';
 
@@ -59,7 +63,21 @@
 
   const segments = () => window.ForgeViews?.segments;
   const breakdowns = () => window.ForgeViews?.breakdown;
+  const pets = () => window.ForgeViews?.pets;
+  // Pets counted in their owners' rows: when the raid names them (pets.js) and they aren't shown apart.
+  const folded = () => !!pets()?.known() && !pets().separate();
   const open = (detail) => document.dispatchEvent(new CustomEvent('forge:open', { detail }));
+  // The rows ({ name, amount }) with each pet's in its owner's (pets.js fold()).
+  const fold = (rows) => pets()?.fold(rows) ?? rows.map((r) => ({ ...r, own: r.amount, pets: [], owner: null }));
+  // Who a player or pet's amounts are counted under: a folded pet's owner, else themselves.
+  const under = (name) => pets()?.owner(name) ?? name;
+  function counted(targets, via, name, amount) {
+    const who = under(name);
+    targets.set(who, (targets.get(who) ?? 0) + amount);
+    if (who === name) return;
+    if (!via.has(who)) via.set(who, new Set());
+    via.get(who).add(name);
+  }
 
   // Each meter's state: its root, the open row, the mode (Damage Taken), mobs shown, all rows shown.
   const state = Object.fromEntries(METERS.map((m) => [m.key, { root: null, open: null, mode: 'player', mobs: false, more: false, ticket: 0 }]));
@@ -105,6 +123,7 @@
 
   document.addEventListener('forge:select-segments', () => draw());
   document.addEventListener('forge:segments-ready', () => draw());
+  document.addEventListener('forge:pets', () => draw());
 
   // The open row and mode, from the tab shell (a click here, a link or Back/Forward).
   document.addEventListener('forge:open', (event) => {
@@ -133,7 +152,8 @@
         box.checked = s.mobs;
         box.addEventListener('change', () => { s.mobs = box.checked; s.more = false; draw(m.key); s.root.querySelector('.meter-mobs input')?.focus(); });
         return box;
-      })(), 'Show mobs too') : null);
+      })(), 'Show mobs too') : null,
+      pets()?.checkbox('separate') ?? null);
     const modes = m.key === 'damageTaken' ? el('div', { class: 'metric-tabs meter-modes', role: 'group', 'aria-label': 'Group by' },
       MODES.map((x) => el('button', { type: 'button', class: x.key === mode ? 'on' : null, 'aria-pressed': x.key === mode ? 'true' : 'false',
         'data-mode': x.key, onclick: () => open(x.key === 'player' ? { tab: m.key } : { tab: m.key, by: x.key }) }, x.label))) : null;
@@ -164,11 +184,13 @@
 
   const totalLine = (total, seconds, rate) => `${count(total)} · ${count(total / seconds)} ${rate} · ${duration(Math.round(seconds))} picked`;
 
-  // One row per player and pet (mobs too when asked), opening onto their breakdown.
+  // One row per player and pet (mobs too when asked), opening onto their breakdown; a folded pet's row is under its
+  // owner's.
   function byActor(m, s, now, seconds, isMob) {
-    const rows = now[m.metric].filter((a) => a.union > 0 && (s.mobs || !isMob(a.actor)))
-      .sort((a, b) => b.union - a.union || shown(a.actor).localeCompare(shown(b.actor)))
-      .map((a) => ({ key: a.actor, label: shown(a.actor), amount: a.union }));
+    const row = (r) => ({ key: r.name, label: shown(r.name), amount: r.amount, own: r.own, owner: r.owner });
+    const rows = fold(now[m.metric].filter((a) => a.union > 0 && (s.mobs || !isMob(a.actor))).map((a) => ({ name: a.actor, amount: a.union })))
+      .sort((a, b) => b.amount - a.amount || shown(a.name).localeCompare(shown(b.name)))
+      .map((r) => ({ ...row(r), pets: r.pets.map(row) }));
     const total = rows.reduce((n, r) => n + r.amount, 0);
     const classes = window.ForgeClasses?.meter(m.key, rows, () => draw(m.key));
     const late = [];
@@ -218,8 +240,10 @@
         node.title = why;
         continue;
       }
-      const a = sums.actors.get(lower(row.key));
-      const o = breakdowns().overheals(a ? a.healing.values() : []);
+      // An owner's row counts all their pets' heals too, as their breakdown does (a pet healing only for 0 has no row).
+      const theirs = folded() && !row.owner ? pets().petsOf(row.key) : [];
+      const heals = [row.key, ...theirs].flatMap((name) => [...sums.actors.get(lower(name))?.healing.values() ?? []]);
+      const o = breakdowns().overheals(heals);
       node.dataset.overheal = o.overheal;
       node.dataset.known = o.known;
       if (!o.known) {
@@ -239,21 +263,21 @@
     }
   }
 
-  // The raid's damage taken by who dealt it, opening onto the players and pets it hit.
+  // The raid's damage taken by who dealt it, opening onto the players and pets it hit (a folded pet's in its owner's).
   function bySource(m, s, seconds, isMob) {
     const sources = new Map();
     for (const p of segments().pairs()) {
       if (isMob(p.target) || p.amount <= 0) continue;
       let a = sources.get(lower(p.source));
-      if (!a) sources.set(lower(p.source), a = { key: p.source, label: shown(p.source), amount: 0, targets: new Map(), mob: isMob(p.source) });
+      if (!a) sources.set(lower(p.source), a = { key: p.source, label: shown(p.source), amount: 0, targets: new Map(), via: new Map(), mob: isMob(p.source) });
       a.amount += p.amount;
-      a.targets.set(p.target, (a.targets.get(p.target) ?? 0) + p.amount);
+      counted(a.targets, a.via, p.target, p.amount);
     }
     const rows = [...sources.values()].sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label));
     const total = rows.reduce((n, r) => n + r.amount, 0);
     const nodes = table(m, s, rows, total, seconds, [
       { label: 'Hit', title: 'Players and pets it hit', cell: (r) => count(r.targets.size) }
-    ], (row) => split(`Who ${row.label} hit`, row.targets, row.amount, seconds, m.rate), 'source');
+    ], (row) => split(`Who ${row.label} hit`, row.targets, row.amount, seconds, m.rate, row.via), 'source');
     return { nodes, total: totalLine(total, seconds, m.rate) };
   }
 
@@ -274,12 +298,12 @@
           let x = abilities.get(key);
           if (!x) {
             abilities.set(key, x = { key: `${ab.kind}|${ab.name ?? ''}`, label: shown(ab.name), kind: ab.kind, amount: 0, hits: 0, max: 0,
-              targets: new Map(), sources: new Set() });
+              targets: new Map(), via: new Map(), sources: new Set() });
           }
           x.amount += ab.amount;
           x.hits += ab.hits;
           x.max = Math.max(x.max, ab.max);
-          x.targets.set(a.name, (x.targets.get(a.name) ?? 0) + ab.amount);
+          counted(x.targets, x.via, a.name, ab.amount);
           x.sources.add(lower(source.name));
         }
       }
@@ -290,14 +314,14 @@
       { label: 'Hits', cell: (r) => count(r.hits) },
       { label: 'Max', cell: (r) => count(r.max) },
       { label: 'Hit', title: 'Players and pets it hit', cell: (r) => count(r.targets.size) }
-    ], (row) => split(`Who ${row.label} hit`, row.targets, row.amount, seconds, m.rate), 'ability',
+    ], (row) => split(`Who ${row.label} hit`, row.targets, row.amount, seconds, m.rate, row.via), 'ability',
     (r) => [el('span', { class: `bd-kind k${r.kind}` }, KINDS[r.kind] ?? ''),
       r.sources.size > 1 ? el('span', { class: 'bd-from' }, `${r.sources.size} sources`) : null]);
     return { nodes, total: totalLine(total, seconds, m.rate) };
   }
 
-  // A small table of who a source or ability hit.
-  function split(caption, targets, whole, seconds, rate) {
+  // A small table of who a source or ability hit; via: the pets counted in each (pets.js).
+  function split(caption, targets, whole, seconds, rate, via) {
     const rows = [...targets].sort((a, b) => b[1] - a[1]);
     const top = rows[0]?.[1] || 1;
     return el('div', { class: 'meter-split' },
@@ -305,37 +329,65 @@
         el('caption', {}, caption),
         el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Name'), el('th', { scope: 'col', class: 'num' }, 'Amount'),
           el('th', { scope: 'col', class: 'num' }, '%'), el('th', { scope: 'col', class: 'num' }, rate))),
-        el('tbody', {}, rows.map(([name, amount]) => el('tr', { 'data-name': name },
-          el('td', { class: 'who' }, shown(name)),
+        el('tbody', {}, rows.map(([name, amount]) => el('tr', { 'data-name': name, 'data-owner': pets()?.ownerOf(name) ?? null },
+          el('td', { class: 'who' }, shown(name), via?.has(name) ? withPets([...via.get(name)]) : null),
           el('td', { class: 'num amount' }, el('div', { class: 'meter-amount' }, bar(amount / top), el('span', {}, count(amount)))),
           el('td', { class: 'num muted' }, share(amount, whole)),
           el('td', { class: 'num' }, count(amount / seconds)))))));
   }
 
+  // The pets counted in an owner's row.
+  const withPets = (names) => el('span', { class: 'meter-with', title: `Counting ${names.map(shown).join(', ')}` },
+    names.length === 1 ? `+ ${shown(names[0])}` : `+ ${names.length} pets`);
+
   // The meter's table: rank, name, amount with its bar, share, per second and any extra columns; the open row has
-  // what detail() makes under it.
+  // what detail() makes under it. An owner's open row (pets.js) lists its pets' rows under it, each opening the pet's
+  // breakdown in place of the owner's.
   function table(m, s, rows, total, seconds, extra, detail, param, tags) {
     if (rows.length === 0) return [el('p', { class: 'seg-empty' }, 'None in the pick.')];
     const top = rows[0].amount || 1;
-    const at = s.open === null ? -1 : rows.findIndex((r) => lower(r.key) === lower(s.open));
+    const named = (key) => s.open !== null && lower(key) === lower(s.open);
+    const at = s.open === null ? -1 : rows.findIndex((r) => named(r.key) || r.pets?.some((p) => named(p.key)));
     const limit = s.more || at >= ROWS ? Infinity : ROWS;
     const columns = 5 + extra.length;
+    const cells = (row, rank, who) => [
+      el('td', { class: 'num rank' }, rank),
+      who,
+      el('td', { class: 'num amount' }, el('div', { class: 'meter-amount' },
+        bar(row.amount / top), el('span', { title: count(row.amount) }, count(row.amount)))),
+      el('td', { class: 'num muted' }, share(row.amount, total)),
+      extra.map((c) => el('td', { class: c.key ? `num ${c.key}` : 'num', title: c.title ?? null }, c.cell(row))),
+      el('td', { class: 'num rate' }, count(row.amount / seconds))];
     const body = [];
     rows.slice(0, limit).forEach((row, i) => {
       const opened = i === at;
-      const toggle = () => open(opened ? base(m, s) : { ...base(m, s), [param]: row.key });
-      body.push(el('tr', { class: `meter-row${opened ? ' open' : ''}`, 'data-name': row.label, 'data-amount': row.amount, onclick: toggle },
-        el('td', { class: 'num rank' }, String(i + 1)),
-        el('td', { class: 'who', title: row.label },
-          el('button', { type: 'button', class: 'meter-name', 'aria-expanded': opened ? 'true' : 'false',
-            onclick: (e) => { e.stopPropagation(); toggle(); } }, row.label),
-          tags ? tags(row) : null),
-        el('td', { class: 'num amount' }, el('div', { class: 'meter-amount' },
-          bar(row.amount / top), el('span', { title: count(row.amount) }, count(row.amount)))),
-        el('td', { class: 'num muted' }, share(row.amount, total)),
-        extra.map((c) => el('td', { class: c.key ? `num ${c.key}` : 'num', title: c.title ?? null }, c.cell(row))),
-        el('td', { class: 'num rate' }, count(row.amount / seconds))));
-      if (opened) body.push(el('tr', { class: 'meter-detail' }, el('td', { colspan: columns }, detail(row))));
+      const pet = opened ? row.pets?.find((p) => named(p.key)) ?? null : null;
+      // The open row closes; one open at a pet's breakdown goes to its own.
+      const toggle = () => open(opened && !pet ? base(m, s) : { ...base(m, s), [param]: row.key });
+      const kept = row.pets?.length ? row.pets.map((p) => p.label) : [];
+      // A pet's owner, unless its name says so already ("Fennix`s pet").
+      const of = row.owner && !lower(row.label).startsWith(lower(row.owner)) ? `${row.owner}'s pet` : null;
+      body.push(el('tr', { class: `meter-row${opened ? ' open' : ''}`, 'data-name': row.label, 'data-amount': row.amount,
+        'data-owner': row.owner ?? null, 'data-pets': kept.length || null, onclick: toggle },
+      cells(row, String(i + 1), el('td', { class: 'who', title: kept.length ? `${row.label}, with ${kept.join(', ')}`
+        : row.owner ? `${row.label}, ${row.owner}'s pet` : row.label },
+        el('button', { type: 'button', class: 'meter-name', 'aria-expanded': opened ? 'true' : 'false',
+          onclick: (e) => { e.stopPropagation(); toggle(); } }, row.label),
+        kept.length ? withPets(kept) : null,
+        of ? el('span', { class: 'meter-pet-of' }, of) : null,
+        tags ? tags(row) : null))));
+      if (!opened) return;
+      for (const p of row.pets ?? []) {
+        const mine = p === pet;
+        const choose = () => open({ ...base(m, s), [param]: mine ? row.key : p.key });
+        body.push(el('tr', { class: `meter-pet${mine ? ' open' : ''}`, 'data-name': p.label, 'data-amount': p.amount,
+          'data-owner': p.owner ?? row.key, onclick: choose },
+        cells(p, '', el('td', { class: 'who', title: `${p.label}, ${row.label}'s pet` },
+          el('button', { type: 'button', class: 'meter-name', 'aria-expanded': mine ? 'true' : 'false',
+            onclick: (e) => { e.stopPropagation(); choose(); } }, p.label),
+          el('span', { class: 'meter-pet-tag' }, 'pet')))));
+      }
+      body.push(el('tr', { class: 'meter-detail' }, el('td', { colspan: columns }, detail(pet ?? row))));
     });
     const missing = s.open !== null && at < 0
       ? el('p', { class: 'notice' }, `${shown(s.open)} isn't in this table for the pick.`) : null;

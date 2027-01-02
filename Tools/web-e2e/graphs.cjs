@@ -5,7 +5,8 @@
 // - each fight's graphs (graphs-N.json) add up, over the whole fight, exactly to every actor's row in the Fights view's
 //   detail of that fight, and mob by mob to the segment picker's rows;
 // - the table under the graph, unzoomed, equals the Summary (ForgeViews.segments.current()) for every metric, also for
-//   the Kills pick, and its rates use the Summary's seconds; with pets in their owners it still adds up to the same;
+//   the Kills pick, and its rates use the Summary's seconds; with pets in their owners (pets.js) it still adds up to the
+//   same, each owner's row holding its own pets (the raw checks run with the pets apart and their deaths shown);
 // - dragging over the graph announces a 'forge:select-range' from 'graphs', and the table then equals the buckets inside
 //   that range added up here from the raw files;
 // - a range another view announces (one fight) is followed: the table equals that fight's Fights detail; Clear zoom
@@ -118,6 +119,16 @@ async function checkGraphs(page, folder) {
   if (await page.evaluate(() => window.ForgeViews.graphs.isOld())) return { r, problems: ['the graphs say the raid was merged before them'] };
   // Start from everything, whatever another view picked before.
   if (await page.locator('#graphs-view .gr-clear').isVisible()) await page.locator('#graphs-view .gr-clear').click();
+  // The raw figures: every pet on its own line and every pet's death marked (pets.js), as the files have them; the
+  // reader's settings again at the end.
+  const petsWere = await page.evaluate(() => {
+    const p = window.ForgeViews.pets;
+    if (!p?.known()) return null;
+    const was = { separate: p.separate(), deaths: p.deaths() };
+    p.set({ separate: true, deaths: true });
+    return was;
+  });
+  if (petsWere) await ready(page);
 
   // At the top of each of its tabs, and the old Timeline tab opening the one its metric names.
   r.docking = {};
@@ -177,10 +188,9 @@ async function checkGraphs(page, folder) {
   problems.push(...files.problems);
   r.files = files.r;
 
-  // Include the mobs, as the Summary rows do, and leave the pets apart.
+  // Include the mobs, as the Summary rows do (the pets are apart, above).
   const option = (name) => page.locator(`#graphs-view input[data-option="${name}"]`);
   if (!await option('mobs').isChecked()) await option('mobs').check();
-  if (await option('pets').isChecked()) await option('pets').uncheck();
   problems.push(...await againstSummary(page, 'everything'));
 
   // The marks and folds.
@@ -239,14 +249,32 @@ async function checkGraphs(page, folder) {
     await page.locator('#graphs-view .gr-sum[data-sum="taken"]').click();
   }
 
-  // Pets with their owners: the same total.
+  // Pets in their owners' lines (pets.js, when the raid names them): the same total, and each row's pets its own.
   await metricTab(page, 'dealt');
-  const apart = await page.evaluate(() => window.ForgeViews.graphs.table().rows.reduce((n, x) => n + x.amount, 0));
-  await option('pets').check();
-  const together = await page.evaluate(() => window.ForgeViews.graphs.table());
-  if (together.rows.reduce((n, x) => n + x.amount, 0) !== apart) problems.push('with pets in their owners the damage done adds up differently');
-  r.petsFolded = (await page.evaluate(() => window.ForgeViews.graphs.table())).rows.length;
-  await option('pets').uncheck();
+  if (petsWere) {
+    const apart = await page.evaluate(() => window.ForgeViews.graphs.table());
+    await page.evaluate(() => window.ForgeViews.pets.set({ separate: false }));
+    await ready(page);
+    const together = await page.evaluate(() => {
+      const t = window.ForgeViews.graphs.table();
+      const p = window.ForgeViews.pets;
+      return { ...t, strays: t.rows.filter((x) => x.pets.some((pet) => p.ownerOf(pet) !== x.actor) || (x.pets.length && x.owner))
+        .map((x) => x.actor) };
+    });
+    const sum = (t) => t.rows.reduce((n, x) => n + x.amount, 0);
+    if (sum(together) !== sum(apart)) problems.push(`with pets in their owners the damage done adds up to ${sum(together)}, apart ${sum(apart)}`);
+    const folded = together.rows.reduce((n, x) => n + x.pets.length, 0);
+    // An owner who did none of it themselves has a row only for their pets.
+    const had = new Set(apart.rows.map((x) => x.actor));
+    const added = together.rows.filter((x) => x.pets.length && !had.has(x.actor)).length;
+    if (together.rows.length + folded - added !== apart.rows.length) {
+      problems.push(`with pets in their owners ${together.rows.length} rows hold ${folded} pets, apart ${apart.rows.length} rows`);
+    }
+    if (together.strays.length) problems.push(`graph rows holding pets not theirs: ${together.strays.slice(0, 5).join(', ')}`);
+    r.petsFolded = { rows: together.rows.length, pets: folded, apart: apart.rows.length };
+    await page.evaluate(() => window.ForgeViews.pets.set({ separate: true }));
+    await ready(page);
+  }
 
   // Screenshots at two widths, everything picked.
   const size = page.viewportSize();
@@ -380,6 +408,10 @@ async function checkGraphs(page, folder) {
   }
   await metricTab(page, 'dealt');
   await option('mobs').uncheck();
+  if (petsWere) {
+    await page.evaluate((was) => window.ForgeViews.pets.set(was), petsWere);
+    await ready(page);
+  }
   if (size) await page.setViewportSize(size);
   return { r, problems };
 }

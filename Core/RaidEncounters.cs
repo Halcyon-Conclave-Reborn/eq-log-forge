@@ -57,10 +57,14 @@ public sealed record RaidAttempt(IReadOnlyList<int> Fights, RaidOutcome Outcome,
 public sealed record RaidKill(string Name, DateTime Time);
 
 // The raid's side of a fight: its players and their pets. Players are the logs, everyone joining or leaving the raid,
-// targeted as a player or winning loot, and anyone a player or a player's pet healed for more than a few hit points (a
-// raider a boss mind-controlled is still a raider). Pets named a player their leader, or are named after one ("Orlen`s
-// warder"), or are called a pet, warder, ward or familiar ("Xyrin`s pet"); "Miragul`s Broken Body" is no one's pet but a
-// named NPC.
+// targeted as a player or winning loot, and anyone by a player's name (one word) a player or a player's pet healed for more
+// than a few hit points (a raider a boss mind-controlled is still a raider). Pets named a player their leader, or reported
+// to one what they attack (Raid.PetOwners: "Fennix told you, 'Attacking a gnoll Master.'"), or are named after one
+// ("Orlen`s warder"), or are called a pet, warder, ward or familiar ("Xyrin`s pet"); "Miragul`s Broken Body" is no one's
+// pet but a named NPC. A charmed mob names its leader and reports too, so a claim counts only for a summoned pet's name (one
+// word, or "Orlen`s warder"), never for "a gnoll", a name a charm landed on or wore off (CharmSpells), or one a raider
+// other than its leader hit (a charm that broke, or mobs of that name) unless a boss had mind-controlled that raider; and
+// whoever claimed is never a player.
 public sealed class RaidSide
 {
     private static readonly string[] PetWords = ["pet", "warder", "ward", "familiar"];
@@ -89,11 +93,12 @@ public sealed class RaidSide
         name.Length > 0 && char.IsUpper(name[0]) && !name.StartsWith("a ", StringComparison.OrdinalIgnoreCase) &&
         !name.StartsWith("an ", StringComparison.OrdinalIgnoreCase) && !Ours(name);
 
-    public static RaidSide Of(Raid raid)
+    public static RaidSide Of(Raid raid) => Of(raid, CharmSpells.Game);
+
+    internal static RaidSide Of(Raid raid, CharmSpells charms)
     {
-        var side = new RaidSide();
-        side.players.UnionWith(raid.Result.Alignments.Select(a => a.Character));
-        var leaders = new List<(string Pet, string Leader)>();
+        var known = new HashSet<string>(raid.Result.Alignments.Select(a => a.Character), Names);
+        var claims = new List<(string Pet, string Leader)>();
         var healed = new Dictionary<string, HashSet<string>>(Names);
         foreach (var row in raid.Result.Events)
         {
@@ -101,13 +106,13 @@ public sealed class RaidSide
             if (e.Kind == EventKind.Identity && e.Actor.Length > 0 &&
                 (e.Text.EndsWith(" joined the raid.", StringComparison.Ordinal) ||
                  e.Text.EndsWith(" has left the raid.", StringComparison.Ordinal)))
-                side.players.Add(e.Actor);
+                known.Add(e.Actor);
             else if (e.Kind == EventKind.Identity && e.Text.StartsWith("Targeted (Player): ", StringComparison.Ordinal))
-                side.players.Add(e.Target);
+                known.Add(e.Target);
             else if (e.Kind == EventKind.Identity && e.Actor.Length > 0 &&
                      e.Text.Contains(" says, 'My leader is ", StringComparison.Ordinal))
-                leaders.Add((e.Actor, e.Target));
-            else if (e.Loot is { Action: not LootAction.Defeated } loot) side.players.Add(loot.Player);
+                claims.Add((e.Actor, e.Target));
+            else if (e.Loot is { Action: not LootAction.Defeated } loot) known.Add(loot.Player);
             else if (e.Kind == EventKind.Heal && e.Amount >= MinHeal && e.Actor.Length > 0 && e.Target.Length > 0 &&
                      !Names.Equals(e.Actor, e.Target))
             {
@@ -115,20 +120,120 @@ public sealed class RaidSide
                 targets.Add(e.Target);
             }
         }
-        // Whoever the raid's side healed is on it too, and so is whoever they healed, and the pets of any of them.
+        claims.AddRange(raid.PetOwners.Select(report => (report.Pet, report.Owner)));
+        // Only pets, summoned or charmed, say these.
+        var claimants = claims.Select(c => c.Pet).ToHashSet(Names);
+        claims.RemoveAll(c => known.Contains(c.Pet) || !Summoned(c.Pet, c.Leader));
+        var rejected = new HashSet<string>(Names);
+        if (claims.Count == 0) return Build(known, claims, healed, claimants, rejected);
+        var (charmed, hitBy) = Watch(raid, claims.Select(c => c.Pet).ToHashSet(Names), charms);
+        rejected.UnionWith(charmed);
+        // Its leader hits it too, with spells trading its hit points for theirs ("Cerindar hit Fluffy for 2419 points of
+        // unresistable damage by Spectral Symbiosis Rk. II.").
+        var leaders = claims.ToLookup(c => c.Pet, c => c.Leader, Names);
+        HashSet<string>? controlled = null;
+        while (true)
+        {
+            var side = Build(known, claims, healed, claimants, rejected);
+            var hit = leaders.Where(pet => !rejected.Contains(pet.Key) && hitBy.ContainsKey(pet.Key))
+                .Select(pet => (Pet: pet.Key, By: hitBy[pet.Key].Where(a => side.players.Contains(a) && !pet.Contains(a, Names)).ToList()))
+                .Where(p => p.By.Count > 0).ToList();
+            if (hit.Count == 0) return side;
+            // Rejecting a pet only shrinks the raid, so these are all the raiders that will ever count.
+            controlled ??= Controlled(raid, hit.SelectMany(p => p.By).ToHashSet(Names), side, charms);
+            var struck = hit.Where(p => p.By.Any(a => !controlled.Contains(a))).Select(p => p.Pet).ToList();
+            if (struck.Count == 0) return side;
+            rejected.UnionWith(struck);
+        }
+    }
+
+    // The side from what the logs say, without the rejected claims: pets are claimed by a player, and whoever the raid's
+    // side healed is on it too, and so is whoever they healed, and the pets of any of them.
+    private static RaidSide Build(HashSet<string> known, List<(string Pet, string Leader)> claims,
+        Dictionary<string, HashSet<string>> healed, HashSet<string> claimants, HashSet<string> rejected)
+    {
+        var side = new RaidSide();
+        side.players.UnionWith(known);
         for (var changed = true; changed;)
         {
             changed = false;
-            foreach (var (pet, leader) in leaders)
-                if (side.players.Contains(leader)) changed |= side.pets.Add(pet);
+            foreach (var (pet, leader) in claims)
+                if (!rejected.Contains(pet) && side.players.Contains(leader)) changed |= side.pets.Add(pet);
             foreach (var (healer, targets) in healed)
             {
                 if (!side.Ours(healer)) continue;
                 foreach (var target in targets)
-                    if (!side.Ours(target)) changed |= side.players.Add(target);
+                    if (!side.Ours(target) && RaidRoster.Character(target) && !claimants.Contains(target))
+                        changed |= side.players.Add(target);
             }
         }
         return side;
+    }
+
+    // A name a summoned pet can have: one word ("Fennix"), or its leader's or a pet word's ("Orlen`s warder", "Xyrin`s
+    // pet"); not a mob's ("a gnoll", "Tunare`s Shrieker").
+    private static bool Summoned(string name, string leader)
+    {
+        if (RaidRoster.Character(name)) return true;
+        var at = name.IndexOf("`s ", StringComparison.Ordinal);
+        if (at < 0) at = name.IndexOf("'s ", StringComparison.Ordinal);
+        if (at <= 0 || !RaidRoster.Character(name[..at])) return false;
+        var what = name[(at + 3)..];
+        return Names.Equals(name[..at], leader) || PetWords.Contains(what[(what.LastIndexOf(' ') + 1)..], Names);
+    }
+
+    // Which of the claimed names a charm landed on or wore off, and who hit each.
+    private static (HashSet<string> Charmed, Dictionary<string, HashSet<string>> HitBy) Watch(Raid raid,
+        HashSet<string> claimed, CharmSpells charms)
+    {
+        var charmed = new HashSet<string>(Names);
+        var hitBy = new Dictionary<string, HashSet<string>>(Names);
+        foreach (var row in raid.Result.Events)
+        {
+            var e = row.Representative;
+            if (e.Target.Length == 0 || !claimed.Contains(e.Target)) continue;
+            if (e.Kind == EventKind.Damage && e.Actor.Length > 0)
+            {
+                if (!hitBy.TryGetValue(e.Target, out var by)) hitBy[e.Target] = by = new(Names);
+                by.Add(e.Actor);
+            }
+            else if (Charmed(row, charms)) charmed.Add(e.Target);
+        }
+        // The caster's "Your Allure spell has worn off of Grimfeather.", only in their own log.
+        foreach (var own in raid.OwnEffects)
+            if (own is { Amount: 0, Target.Length: > 0 } && claimed.Contains(own.Target) && charms.IsCharm(own.Spell))
+                charmed.Add(own.Target);
+        return (charmed, hitBy);
+    }
+
+    // Which of these raiders something mind-controlled: a charm landed on them, or they fought another raider.
+    private static HashSet<string> Controlled(Raid raid, HashSet<string> raiders, RaidSide side, CharmSpells charms)
+    {
+        var controlled = new HashSet<string>(Names);
+        foreach (var row in raid.Result.Events)
+        {
+            var e = row.Representative;
+            if (e.Kind == EventKind.Damage && e.Actor.Length > 0 && e.Target.Length > 0 && !Names.Equals(e.Actor, e.Target))
+            {
+                if (raiders.Contains(e.Actor) && side.players.Contains(e.Target)) controlled.Add(e.Actor);
+                if (raiders.Contains(e.Target) && side.players.Contains(e.Actor)) controlled.Add(e.Target);
+            }
+            else if (e.Target.Length > 0 && raiders.Contains(e.Target) && Charmed(row, charms)) controlled.Add(e.Target);
+        }
+        return controlled;
+    }
+
+    // A charm landing on the event's target: the message others see is mostly a charm's (" has been charmed."), or a log
+    // saw its caster begin casting a charm just before (SpellMessages.AttributeCasters). A spell named from its message
+    // alone says no more than the message: "'s form shimmers." is only a mob's Deception, which charms no one, unlike the
+    // raiders' spells of that name.
+    private static bool Charmed(UnionEvent row, CharmSpells charms)
+    {
+        var e = row.Representative;
+        return e.Kind == EventKind.Effect && e.Amount == 1 && e.Text.Length > e.Target.Length &&
+               e.Text.StartsWith(e.Target, StringComparison.OrdinalIgnoreCase) &&
+               (charms.IsCharmMessage(e.Text[e.Target.Length..].TrimEnd()) ||
+                row.Witnesses.Any(w => w.Event.Actor.Length > 0 && charms.IsCharm(w.Event.Spell)));
     }
 }
 

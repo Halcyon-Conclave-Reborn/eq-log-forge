@@ -12,6 +12,9 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
     // Spells landing on an observer that others had no message for, spells wearing off an observer, and an observer's own
     // spells wearing off someone else (OwnEffect.Target): each seen only by that observer's log, so never in the master log.
     public IReadOnlyList<OwnEffect> OwnEffects { get; init; } = [];
+    // Pets whose reports to their owner ("Fennix told you, 'Attacking a gnoll Master.'") only the owner's log holds, so
+    // never in the master log: how many times each told which observer, in the raid's window.
+    public IReadOnlyList<PetOwner> PetOwners { get; init; } = [];
     public int Observers => Sources.Select(s => s.Character).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
     public static Raid Build(IReadOnlyList<LogSource> sources, string reference, DateTime start, DateTime end,
@@ -60,7 +63,27 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
         var boundaries = GetBoundaries(captures, result, start, end);
         (result, var own) = GetOwnEffects(captures, result, start, end, SpellTable.Game);
         return new(primary.First().Server, primary.Key, start, end, sources.ToArray(), result, boundaries)
-        { FileSpans = spans, OwnEffects = own };
+        { FileSpans = spans, OwnEffects = own, PetOwners = GetPetOwners(captures, result, start, end) };
+    }
+
+    // The pets that reported to an observer within the window, on the reference clock, with how often.
+    internal static PetOwner[] GetPetOwners(IEnumerable<Capture> captures, Reconstruction result, DateTime start, DateTime end)
+    {
+        var counts = new Dictionary<string, PetOwner>(StringComparer.OrdinalIgnoreCase);
+        foreach (var capture in captures)
+        {
+            if (result.Alignments.Single(a => a.Character == capture.Source.Character).Offset is not int shift) continue;
+            foreach (var e in capture.Events)
+            {
+                if (!EqParser.IsPetReport(e)) continue;
+                var time = e.Time.AddSeconds(shift);
+                if (time < start || time > end) continue;
+                // Names never hold '|'.
+                var key = $"{e.Actor}|{e.Target}";
+                counts[key] = counts.TryGetValue(key, out var seen) ? seen with { Reports = seen.Reports + 1 } : new(e.Actor, e.Target, 1);
+            }
+        }
+        return [.. counts.Values.OrderBy(p => p.Pet, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Owner, StringComparer.OrdinalIgnoreCase)];
     }
 
     // Spell effects only their log's owner saw (Observation.Local), on the reference clock. An owner's landing whose
@@ -344,5 +367,8 @@ public sealed record OwnEffect(string Character, DateTime Time, string? Spell, l
 {
     public string Target { get; init; } = "";
 }
+
+// Pet reported to Owner, a log's character, this many times ("Fennix told you, 'Attacking a gnoll Master.'").
+public sealed record PetOwner(string Pet, string Owner, int Reports);
 
 public sealed record RaidZone(DateTime Time, string Text, IReadOnlyList<string> Observers);

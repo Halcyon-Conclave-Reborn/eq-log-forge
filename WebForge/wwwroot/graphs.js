@@ -93,8 +93,13 @@
   const loaded = new WeakMap();   // the merge's key -> Map(fight number -> Promise of its graphs)
   const parts = {};
   // open: the fold with the table, as the reader left it unzoomed; zoomOpen: the same while zoomed (opened by each zoom);
-  // off: the Summary's lines the reader switched off.
-  const view = { metric: 'dealt', smooth: 5, pets: false, total: true, mobs: false, chosen: {}, more: false, open: false, zoomOpen: true, off: {} };
+  // off: the Summary's lines the reader switched off. Pets are in their owners' lines unless shown apart (pets.js).
+  const view = { metric: 'dealt', smooth: 5, total: true, mobs: false, chosen: {}, more: false, open: false, zoomOpen: true, off: {} };
+  const pets = () => window.ForgeViews?.pets;
+  // Pets folded into their owners: only when the raid names them (pets.js), and the reader hasn't asked for them apart.
+  const folded = () => !!pets()?.known() && !pets().separate();
+  // A mark drawn: a pet's death only when pets' deaths are shown.
+  const drawnMark = (m) => m.kind !== DEATH || !pets()?.hideDeath(m.who);
 
   // The measure of the tab the graph is in (SUMMARY on the Summary tab).
   const docked = () => [...METRICS, SUMMARY].find((m) => m.tab === root?.closest('[data-panel]')?.dataset.panel) ?? null;
@@ -237,21 +242,25 @@
 
   const span = () => fights.reduce((n, f) => n + f.seconds, 0);
 
-  // The lines for the metric: every actor's amounts per bucket of each fight (pets in their owners' when asked), and
-  // the raid's total.
+  // The lines for the metric: every actor's amounts per bucket of each fight (a pet's in its owner's unless pets are
+  // shown apart), and the raid's total. Each actor's pet: its owner (pets.js; an older raid's, its fight's); pets: the
+  // pets in it.
   function series() {
     const actors = new Map();
     const totals = [];
+    const known = !!pets()?.known();
     fights.forEach((f, i) => {
       const total = new Float64Array(f.n);
       for (const r of f.rows[view.metric]) {
         const ours = f.raid.has(r.who);
         if (ours) for (let b = 0; b < f.n; b++) total[b] += r.amounts[b];
         if (!ours && !view.mobs) continue;
-        const name = view.pets && f.owners.has(r.who) ? f.owners.get(r.who) : r.who;
+        const into = folded() ? pets().owner(r.who) : null;
+        const name = into ?? r.who;
         let a = actors.get(name);
-        if (!a) actors.set(name, a = { name, ours: ours || f.raid.has(name), pet: !view.pets && f.owners.has(r.who) ? f.owners.get(r.who) : null,
-          fights: fights.map(() => null) });
+        if (!a) actors.set(name, a = { name, ours: ours || f.raid.has(name),
+          pet: into ? null : known ? pets().ownerOf(r.who) : f.owners.get(r.who) ?? null, pets: new Set(), fights: fights.map(() => null) });
+        if (into) a.pets.add(r.who);
         const sums = a.fights[i] ??= new Float64Array(f.n);
         for (let b = 0; b < f.n; b++) sums[b] += r.amounts[b];
       }
@@ -279,7 +288,7 @@
 
   // The lines drawn until the reader picks their own: the top ones, of the class the meter shows if it shows one (classes.js).
   function chosen(list) {
-    const own = view.chosen[`${view.metric}/${view.pets}/${view.mobs}`];
+    const own = view.chosen[`${view.metric}/${folded()}/${view.mobs}`];
     if (own) return own;
     return new Set((window.ForgeClasses?.lines(view.metric, list) ?? list).slice(0, TOP).map((a) => a.name));
   }
@@ -326,7 +335,7 @@
         el('label', { class: 'gr-smooth' }, 'Smoothing ', el('select', { 'data-option': 'smooth',
           onchange: (e) => { view.smooth = +e.target.value; drawChart(); } },
         SMOOTHING.map((s) => el('option', { value: s.s, selected: s.s === view.smooth ? true : null }, s.label)))),
-        toggle('Pets with owners', 'pets', 'Add each pet\'s figures to its owner\'s'),
+        pets()?.checkbox('separate') ?? null,
         toggle('Raid total', 'total', 'Draw everyone in the raid together, as a shaded area'),
         toggle('Include mobs', 'mobs', 'Also list the mobs')),
       el('div', { class: 'gr-zoom' }, parts.zoomed, parts.clear),
@@ -570,6 +579,7 @@
     const markY = H.labels + H.lane / 2;
     for (const p of L.pieces) {
       for (const m of p.f.marks) {
+        if (!drawnMark(m)) continue;
         const axisAt = p.f.base + Math.max(0, Math.min(p.f.seconds - 1, m.at));
         if (axisAt < p.lo || axisAt >= p.hi) continue;
         const x = xOf(L, p, axisAt + 0.5);
@@ -758,7 +768,7 @@
     const lines = parts.drawn.map((line) => ({ name: line.name, color: line.color, value: line.per[i]?.[b] ?? 0, total: line.total, rate: line.rate ?? rate }));
     const all = parts.lines.actors.map((a) => ({ name: a.name, value: a.fights[i] ? rates(a.fights[i], f)[b] : 0 }))
       .filter((a) => a.value > 0).sort((a, c) => c.value - a.value).slice(0, 3);
-    const marks = f.marks.filter((m) => Math.abs(xOf(L, spot.piece, f.base + Math.max(0, Math.min(f.seconds - 1, m.at)) + 0.5) - cx) <= 6);
+    const marks = f.marks.filter((m) => drawnMark(m) && Math.abs(xOf(L, spot.piece, f.base + Math.max(0, Math.min(f.seconds - 1, m.at)) + 0.5) - cx) <= 6);
     const from = f.from + b * f.step * 1000;
     const box = el('div', { class: 'gr-tip-in' },
       el('div', { class: 'gr-tip-time' }, f.step > 1 ? `${clock(from)}–${clock(from + (f.step - 1) * 1000)}` : clock(from),
@@ -807,7 +817,7 @@
     const pickSet = chosen(actors);
     const rate = parts.metric.rate;
     parts.rows = { metric: view.metric, seconds: time, range: zoom ? range(zoom) : null, raid,
-      rows: rows.map((r) => ({ actor: r.a.name, amount: r.amount })) };
+      rows: rows.map((r) => ({ actor: r.a.name, amount: r.amount, owner: r.a.pet, pets: [...r.a.pets] })) };
     const drawnCount = rows.filter((r) => pickSet.has(r.a.name)).length;
     parts.foldHead.textContent = zoom
       ? `Totals for the zoomed stretch, and the lines to draw (${drawnCount} drawn)`
@@ -815,7 +825,7 @@
     const open = zoom ? view.zoomOpen : view.open;
     if (parts.fold.open !== open) parts.fold.open = open;
     const toggle = (name, on) => {
-      const key = `${view.metric}/${view.pets}/${view.mobs}`;
+      const key = `${view.metric}/${folded()}/${view.mobs}`;
       const set = new Set(chosen(actors));
       if (on) set.add(name); else set.delete(name);
       view.chosen[key] = set;
@@ -825,11 +835,14 @@
       el('table', { class: 'grid gr-table', 'data-seconds': time, 'data-raid': raid },
         el('thead', {}, el('tr', {}, el('th', { class: 'show' }, el('span', { class: 'sr' }, 'Draw')), el('th', {}, 'Name'),
           el('th', { class: 'num' }, parts.metric.name), el('th', { class: 'num' }, rate), el('th', { class: 'num' }, '%'))),
-        el('tbody', {}, rows.slice(0, view.more ? rows.length : LIMIT).map((r) => el('tr', { 'data-actor': r.a.name, 'data-amount': r.amount, class: r.a.ours ? null : 'mob' },
+        el('tbody', {}, rows.slice(0, view.more ? rows.length : LIMIT).map((r) => el('tr', { 'data-actor': r.a.name, 'data-amount': r.amount,
+          'data-owner': r.a.pet, 'data-pets': r.a.pets.size || null, class: r.a.ours ? null : 'mob' },
           el('td', { class: 'show' }, el('label', { title: `Draw ${r.a.name}` }, el('input', { type: 'checkbox', checked: pickSet.has(r.a.name) ? true : null,
             'aria-label': `Draw ${r.a.name}`, onchange: (e) => toggle(r.a.name, e.target.checked) }), swatch(pickSet.has(r.a.name) ? r.a.color : 'transparent'))),
-          el('td', { class: 'name', title: r.a.pet ? `${r.a.name} (${r.a.pet}'s pet)` : r.a.name || 'Unnamed' }, r.a.name || el('i', {}, 'Unnamed'),
-            r.a.pet && !r.a.name.toLowerCase().startsWith(r.a.pet.toLowerCase()) ? el('span', { class: 'gr-pet' }, ` ${r.a.pet}'s pet`) : null),
+          el('td', { class: 'name', title: r.a.pet ? `${r.a.name} (${r.a.pet}'s pet)` : r.a.pets.size ? `${r.a.name}, with ${[...r.a.pets].join(', ')}` : r.a.name || 'Unnamed' },
+            r.a.name || el('i', {}, 'Unnamed'),
+            r.a.pet && !r.a.name.toLowerCase().startsWith(r.a.pet.toLowerCase()) ? el('span', { class: 'gr-pet' }, ` ${r.a.pet}'s pet`) : null,
+            r.a.pets.size ? el('span', { class: 'gr-pet gr-with' }, r.a.pets.size === 1 ? ` + ${[...r.a.pets][0]}` : ` + ${r.a.pets.size} pets`) : null),
           el('td', { class: 'num' }, count(r.amount)),
           el('td', { class: 'num' }, time > 0 ? count(r.amount / time) : '—'),
           el('td', { class: 'num muted' }, r.a.ours && whole > 0 ? `${(r.amount / whole * 100).toFixed(1)}%` : '')))),
@@ -901,7 +914,13 @@
     });
   });
 
-  // What the table shows: the metric, the seconds its rates use, the zoomed range (null for everything), every row.
+  // Pets folded in or shown apart: the lines again; their deaths shown or not: the marks.
+  document.addEventListener('forge:pets', () => {
+    if (root && fights && !old && parts.mode) draw();
+  });
+
+  // What the table shows: the metric, the seconds its rates use, the zoomed range (null for everything), every row (with
+  // a pet's owner, and the pets in an owner's).
   const table = () => parts.rows ? JSON.parse(JSON.stringify(parts.rows)) : null;
   const ready = () => !busy && (!!(fights && parts.rows) || old);
 

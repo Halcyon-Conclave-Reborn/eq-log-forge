@@ -226,6 +226,21 @@ public sealed class RaidEncountersTests
     }
 
     [TestMethod]
+    [DataRow("Sunrise Village, 12 Lantern Way, Palatial Guild Hall", "Guild Hall")]
+    [DataRow("Sunrise Village, 7 Lantern Way, modest guild hall", "Guild Hall")]
+    [DataRow("Sunrise Village, 104 Market Street, Three Room House", "Three Room House")]
+    [DataRow("Sunrise Village, 105B Guild Way, Aureate Chalet Three Room", "Aureate Chalet Three Room")]
+    [DataRow("Sunrise Village", "Sunrise Village")]
+    [DataRow("Temple of Vorn, Upper Floors", "Temple of Vorn, Upper Floors")]
+    [DataRow("The Well: Terror in the Dark", "The Well: Terror in the Dark")]
+    public void AHouseOrGuildHallShowsAsItsBuildingNotItsAddress(string zone, string shown)
+    {
+        Assert.AreEqual(shown, ZoneNames.Short(zone));
+        var note = CoverageNote.Create(Build(Fight("Aria", "a rotdog pup", 100, 190), Zone("Aria", 0, zone), Zone("Borin", 0, zone)));
+        StringAssert.Contains(note.Split(Environment.NewLine)[0], $" · mostly {shown}");
+    }
+
+    [TestMethod]
     public void ARaiderTheRaidHealedIsNoBossAndANamedNpcWithABacktickIsNoPet()
     {
         var view = Build([
@@ -245,6 +260,47 @@ public sealed class RaidEncountersTests
         Assert.IsTrue(side.Players.Contains("Grelk"));
         Assert.IsFalse(side.Ours("Vyskudra"));
         Assert.AreEqual((false, true, true), (side.Pet("Vexmora`s Broken Echo"), side.Pet("Corvin`s Flame"), side.Pet("Ossilith`s warder")));
+    }
+
+    [TestMethod]
+    public void OnlyASummonedPetsNameIsTakenAtItsWordNeverAMobACharmLandedOnOrAnotherRaiderHit()
+    {
+        UnionEvent Both(int second, string aria, string borin) =>
+            new(Start.AddSeconds(second), [.. Line(second, "Aria", aria).Witnesses, .. Line(second, "Borin", borin).Witnesses], false);
+        var raid = Build([
+            Line(0, "Aria", "Corvin joined the raid."),
+            Line(0, "Aria", "Dorn joined the raid."),
+            Line(0, "Aria", "Orlen joined the raid."),
+            // Summoned pets: Fennix, hit by Corvin while a boss had him charmed; Wuffo, hit by Dorn, who fought Aria then too,
+            // and by Borin, its leader, trading its hit points for his.
+            Line(10, "Borin", "Corvin has been charmed."),
+            Line(12, "Borin", "Corvin hits Fennix for 50 points of damage."),
+            Line(14, "Borin", "Dorn hits Wuffo for 50 points of damage."),
+            Line(15, "Borin", "Dorn hits Aria for 50 points of damage."),
+            Line(16, "Aria", "Orlen`s warder says, 'My leader is Orlen.'"),
+            Line(17, "Aria", "Borin hit Wuffo for 2103 points of unresistable damage by Spectral Symbiosis."),
+            // The raiders' Commanding Voice, a group buff, charms no one as the mobs' spell of that name does, and the mobs'
+            // Deception, a shimmer, no one as the raiders' does.
+            Both(18, "Borin's eyes gleam.", "The battle cry fills you with courage."),
+            Line(19, "Aria", "Fennix's form shimmers."),
+            // Named mobs Aria charmed: Grimfeather, which Borin healed, then hit when the charm broke; Sparky, charmed in
+            // front of the raid; Kizzle, whose charm wore off; and Tunare`s Shrieker, which no summoned pet is called.
+            Line(20, "Borin", "Borin healed Grimfeather for 500 hit points by Remedy."),
+            Line(25, "Borin", "Borin hits Grimfeather for 300 points of damage."),
+            Line(30, "Aria", "Sparky has been charmed."),
+            Line(31, "Aria", "Sparky says, 'My leader is Aria.'")]).Raid with
+        {
+            PetOwners = [new("Fennix", "Aria", 2), new("Grimfeather", "Aria", 4), new("Kizzle", "Aria", 1),
+                new("Tunare`s Shrieker", "Aria", 1), new("Wuffo", "Borin", 1)],
+            OwnEffects = [new("Aria", Start.AddSeconds(50), "Allure Rk. II", 0, "Your Allure Rk. II spell has worn off of Kizzle.")
+                { Target = "Kizzle" }]
+        };
+
+        var side = RaidSide.Of(raid);
+        CollectionAssert.AreEqual(new[] { true, true, true },
+            new[] { "Fennix", "Wuffo", "Orlen`s warder" }.Select(side.Pet).ToArray());
+        CollectionAssert.AreEqual(new[] { false, false, false, false },
+            new[] { "Grimfeather", "Sparky", "Kizzle", "Tunare`s Shrieker" }.Select(side.Ours).ToArray());
     }
 
     [TestMethod]

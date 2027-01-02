@@ -1,7 +1,7 @@
 // Overheal (WebForge/wwwroot/meters.js and breakdown.js), run by forge.cjs on the merge page and by raidpages.cjs on a
 // shared raid's page:
 // - Healing has Overheal and Overheal % columns (and Damage Done none of its own); every row's figures must be what the
-//   breakdowns add up to (ForgeViews.breakdown.sums);
+//   breakdowns add up to (ForgeViews.breakdown.sums), an owner's with all their pets' (pets.js, pets folded in);
 // - with everything picked and with the busiest fight alone, every healer's overheal and heals with a bracketed number
 //   must be what the master log gives: "for A (B) hit points" is B - A overhealed;
 // - the top healer's breakdown has Overheal and Overheal % columns, its spells adding up to the meter's overheal.
@@ -85,8 +85,17 @@ async function checkPick(page, lines, problems, label) {
     if (m.late) problems.push(`${label}: ${key} still has ${m.late} cells to fill in`);
     if (m.old) problems.push(`${label}: ${key} says ${m.old}`);
   }
+  // An owner's row counts all their pets' heals too (pets.js, pets folded in).
+  const theirs = await page.evaluate((names) => {
+    const P = window.ForgeViews.pets;
+    const folded = !!P?.known() && !P.separate();
+    return Object.fromEntries(names.map((n) => [n, folded ? P.petsOf(n) : []]));
+  }, healing.rows.map((row) => row.name));
+  const add = (list) => list.length ? list.reduce((n, x) => ({ overheal: n.overheal + x.overheal, known: n.known + x.known, heals: n.heals + x.heals }),
+    { overheal: 0, known: 0, heals: 0 }) : null;
   for (const row of healing.rows) {
-    const a = want.actors[row.name.toLowerCase()];
+    const names = [row.name, ...theirs[row.name] ?? []].map((n) => n.toLowerCase());
+    const a = add(names.map((n) => want.actors[n]).filter(Boolean));
     const { overheal, overhealShare } = row.cells;
     if (!a || !overheal || !overhealShare) {
       problems.push(`${label}: Healing's ${row.name} has ${JSON.stringify(row.cells)}, the breakdowns ${JSON.stringify(a ?? null)}`);
@@ -104,7 +113,7 @@ async function checkPick(page, lines, problems, label) {
     }
     if (overheal.partial !== (a.known > 0 && a.known < a.heals)) problems.push(`${label}: ${row.name}'s overheal is marked partial: ${overheal.partial}`);
     if (log) {
-      const h = log.get(row.name.toLowerCase()) ?? { overheal: 0, known: 0, heals: 0 };
+      const h = add(names.map((n) => log.get(n)).filter(Boolean)) ?? { overheal: 0, known: 0, heals: 0 };
       if (h.overheal !== a.overheal || h.known !== a.known || h.heals !== a.heals) {
         problems.push(`${label}: Healing's ${row.name}: ${a.overheal} overheal in ${a.known} of ${a.heals} heals; ` +
           `the master log ${h.overheal} in ${h.known} of ${h.heals}`);

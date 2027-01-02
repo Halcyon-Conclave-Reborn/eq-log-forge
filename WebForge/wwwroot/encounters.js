@@ -149,14 +149,20 @@
 
   function group(g) {
     const killed = g.rows.filter((r) => r.killed).length;
+    const zones = g.zones.map(zone);
+    const full = g.zones.some((z) => zone(z) !== z);
     return el('section', { class: 'enc-group' },
       el('header', { class: 'enc-group-head' },
         el('span', { class: 'kind' }, 'Raid'),
         el('h3', {}, g.raid),
-        g.zones.length ? el('span', { class: 'zone' }, g.zones.join(' · ')) : null,
+        g.zones.length ? el('span', { class: 'zone', title: full ? g.zones.join(' · ') : null }, zones.join(' · ')) : null,
         el('span', { class: 'side' }, `${killed} of ${g.rows.length} killed`)),
       el('ol', { class: 'enc-rows' }, g.rows.map((r) => el('li', {}, row(r)))));
   }
+
+  // A zone as shown (a guild hall's address as "Guild Hall", zones.js), and its full name for hovering.
+  const zone = (name) => window.ForgeZones?.short(name) ?? name;
+  const zoneTitle = (name) => window.ForgeZones?.title(name) ?? null;
 
   function row(r) {
     const span = Math.max(0, seconds(r.end) - seconds(r.start));
@@ -172,7 +178,7 @@
     },
       el('span', { class: 'mark' }, icon(r.killed ? KILLED : STANDING, 'enc-mark')),
       el('span', { class: 'who' }, el('span', { class: 'name' }, r.name),
-        el('span', { class: 'sub' }, wholeRaid ? 'No boss found in it' : r.zone ?? 'Zone not seen')),
+        el('span', { class: 'sub', title: wholeRaid ? null : zoneTitle(r.zone) }, wholeRaid ? 'No boss found in it' : r.zone ? zone(r.zone) : 'Zone not seen')),
       el('span', { class: 'when' }, el('span', { class: 'range', title: `${day(r.start)} ${r.start.slice(11)} – ${day(r.end)} ${r.end.slice(11)}` }, range),
         el('span', { class: 'sub' }, duration(span))),
       el('span', { class: 'tries' }, plural(r.attempts, 'attempt')),

@@ -110,6 +110,39 @@ public sealed class RaidClipTests
     }
 
     [TestMethod]
+    public void APetsReportToItsOwnerIsKeptOnlyWhenThatPetFoughtThatMob()
+    {
+        string[] kept =
+        [
+            Line(0, "You have joined the raid."),
+            Line(2, "Fennix told you, 'Attacking a giant Master.'"),
+            Line(3, "Fennix hits a giant for 40 points of damage."),
+            Line(5, "Aria`s warder told you, 'Attacking a gnoll Master.'"),
+            Line(6, "A gnoll tries to hit Aria`s warder, but misses!")
+        ];
+        string[] dropped =
+        [
+            Line(4, "Fennix told you, 'Attacking a secret Master.'"),
+            Line(4, "Orlen told you, 'Attacking a giant Master.'"),
+            Line(4, "Bob tells you, 'Attacking a giant Master.'"),
+            Line(4, "Fennix told you, 'Attacking a giant Master. secret'")
+        ];
+        var path = Path.Combine(folder, "eqlog_Aria_teek.txt");
+        File.WriteAllLines(path, kept.Concat(dropped).OrderBy(line => line[..26]));
+
+        var part = RaidClip.Collect(LogReader.Discover([path]).Single(), Start, Start.AddMinutes(1));
+
+        CollectionAssert.AreEqual(kept, LogReader.LegacyEncoding.GetString(part.Text).Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
+        // The server's filter keeps the clip as it is.
+        var clip = RaidClip.Save([part], folder);
+        var shared = LogReader.Discover([clip.Path]).Single();
+        Assert.AreEqual(kept.Length, RaidClip.Filter(shared, "a.txt").Kept);
+        // The report names the pet's owner, though only the owner's log has it.
+        var raid = Raid.Build([shared], "Aria", Start, Start.AddMinutes(1));
+        Assert.AreEqual("Aria`s warder Aria 1, Fennix Aria 1", string.Join(", ", raid.PetOwners.Select(p => $"{p.Pet} {p.Owner} {p.Reports}")));
+    }
+
+    [TestMethod]
     public void BoxedCharactersShareOneArchiveWithAFilePerCharacter()
     {
         LogSource Log(string name, params string[] lines)
