@@ -3,7 +3,8 @@
 // - Buffers: each raider who gave group buffs or songs, each buff with its casts, the players it reached, the exact damage
 //   of the procs it added to the others' hits ("Orlen hit a gnoll for 1100 points of magic damage by Tiger Maw III."), and
 //   an estimate of what its crit and damage effects added, with a 95% range, each as a share of the damage of those it
-//   reached. A buff opens to its receivers (the estimate's parts, their crits with and without it) and its casts.
+//   reached. A buff opens to its receivers (the estimate's parts, their crits with and without it) and its casts, each cast
+//   from the pull on with a button to its own line in the Events tab (events.js 'forge:open' with a mark).
 // - Groups: each group's members and classes, damage, DPS, healing and deaths, and the support its members gave and got.
 //   Groups come from raid dumps (exact), the uploader's own group messages (exact) or the group buffs and heals that landed
 //   on several players at once (an estimate), and each group says which.
@@ -56,6 +57,7 @@
     const d = new Date(ms);
     return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
   };
+  const stamp = (ms) => `${new Date(ms).toISOString().slice(0, 10)} ${clock(ms)}`;
   const into = (s) => `${s < 0 ? '−' : ''}${Math.floor(Math.abs(s) / 60)}:${pad(Math.abs(s) % 60)}`;
   const percent = (part, whole) => {
     if (!whole || !Number.isFinite(part / whole)) return '';
@@ -558,6 +560,18 @@
     return parts;
   }
 
+  // The Events tab at a cast's moment, marking the caster's "begins casting" line of that second (a busy second holds
+  // hundreds of lines; a cast the logs show only by its landings marks the second's first line). A fight's events start
+  // at its pull, so a cast before it has none.
+  function eventsLink(c, caster) {
+    const ms = c.fight.start + c.at * 1000;
+    if (c.at < 0 || !Number.isFinite(ms)) return null;
+    return el('button', { type: 'button', class: 'sp-go', title: `Open the Events tab at ${clock(ms)}`,
+      'data-fight': c.fight.number, 'data-moment': stamp(ms),
+      onclick: () => document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: 'events', fight: c.fight.number, at: stamp(ms),
+        mark: { kind: 'cast', actor: caster } } })) }, 'Events');
+  }
+
   function spellDetail(got, b, s) {
     const box = el('div', { class: 'sp-detail' });
     const reach = [0, 1, 2].map((how) => s.casts.filter((c) => c.how === how).length);
@@ -618,7 +632,7 @@
       const casts = view.casts ? s.casts : s.casts.slice(0, CAST_ROWS);
       box.append(el('h4', {}, b.name ? `${b.name}'s casts` : 'Casts'), el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-casts' },
         el('thead', {}, el('tr', {}, th('Time'), many ? th('Fight') : null, th('Into', 'num', 'Into the fight; a minus is before the pull'),
-          th('Cast'), th('Reach known by', null, 'How the logs tell whom it reached'), th('Reached'))),
+          th('Cast'), th('Reach known by', null, 'How the logs tell whom it reached'), th('Reached'), b.name ? th('', 'sp-go-col') : null)),
         el('tbody', {}, casts.map((c) => el('tr', {},
           td(clock(c.fight.start + c.at * 1000), 'muted'),
           many ? td(c.fight.label, 'muted sp-fight', c.fight.label) : null,
@@ -626,7 +640,8 @@
           el('td', {}, spell(c.spell, c.spell)),
           td(REACH[c.how] ?? '', null, REACH_TITLE[c.how] ?? null),
           td(c.reached.length ? c.reached.join(', ') : 'no one else', `sp-names${c.reached.length ? '' : ' muted'}`,
-            c.reached.join(', ') || null)))))));
+            c.reached.join(', ') || null),
+          b.name ? el('td', { class: 'sp-go-col' }, eventsLink(c, b.name)) : null))))));
       if (!view.casts && s.casts.length > CAST_ROWS) {
         box.append(el('button', { type: 'button', class: 'more', onclick: () => { view.casts = true; render(shown); } },
           `Show all ${count(s.casts.length)} casts`));

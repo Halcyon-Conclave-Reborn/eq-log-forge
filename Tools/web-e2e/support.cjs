@@ -7,9 +7,9 @@
 // - countLog: each fight's exact proc damage a receiver got from others' buffs is at most what the master log's lines of
 //   those buffs' procs by the receiver (or their pets) come to ("X hit Y for N points of T damage by <proc>.").
 // - checkViews: the tab over the whole raid against the same numbers summed as support.js sums them; the top buffer and its
-//   top buff opened (its receivers, casts and hover); the Groups view and a group opened (its members' classes those the
-//   raid dump or classes.js gives); screenshots support-1280.png, support-1920.png, support-groups-1280.png and
-//   support-groups-1920.png.
+//   top buff opened (its receivers, casts and hover, and its first cast's Events button marking that cast's line in the
+//   Events tab); the Groups view and a group opened (its members' classes those the raid dump or classes.js gives);
+//   screenshots support-1280.png, support-1920.png, support-groups-1280.png and support-groups-1920.png.
 // - checkDumpDrop (merge page): a broken raid dump refused; a made-up one of the raid's own groups dropped beside the logs,
 //   placed on the raid's clock, its groups exact from then and its classes known; then removed, which gives the raid's
 //   groups back (support-dump-groups.png, dumps.png).
@@ -18,7 +18,9 @@
 //   not removable without the edit link; removed by the raid's creator, which gives the first merge back (raid-dumps.png).
 // - checkOld: a raid merged before the tab (its manifest without "support") says so (support-old.png).
 // - checkPrivate: a raider's own case (local-data/support.json beside the config: files, reference, start, end, report:
-//   buffers to report, expect: { buffers: { name: { buff: { exact, gain } } } }), against what it expects.
+//   buffers to report, expect: { buffers: { name: { buff: { exact, gain } } } }), against what it expects; screenshots
+//   support-own-1280.png and support-own-1920.png, and support-own-buffN-<width>.png: the first reported buffer's two
+//   largest buffs opened in turn.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -692,11 +694,18 @@ async function checkViews(page, folder, data) {
       }
     });
     const casts = await rowsOf(page, `${VIEW} tr.sp-detail-row table.sp-casts tbody tr`);
+    const gos = await page.locator(`${VIEW} tr.sp-detail-row table.sp-casts tbody tr`).evaluateAll((rows) => rows.map((row) => {
+      const go = row.querySelector('button.sp-go');
+      return go ? { fight: Number(go.dataset.fight), moment: go.dataset.moment } : null;
+    }));
     if (casts.length !== Math.min(CAST_ROWS, s.casts.length)) problems.push(`${s.key} lists ${casts.length} casts of ${s.casts.length}`);
     casts.forEach((row, i) => {
       const c = s.casts[i];
       const reached = c && (c.reached.length ? c.reached.join(', ') : 'no one else');
-      if (c && (!row.cells.includes(c.spell) || row.cells.at(-1) !== reached)) problems.push(`${s.key}'s cast ${i + 1} says ${JSON.stringify(row.cells)}`);
+      if (c && (!row.cells.includes(c.spell) || row.cells.at(-2) !== reached)) problems.push(`${s.key}'s cast ${i + 1} says ${JSON.stringify(row.cells)}`);
+      // An Events link for each cast from the pull on (a fight's events start there).
+      const go = c && c.at >= 0 ? { fight: c.fight.number, moment: stampOf(c.fight.start / 1000 + c.at) } : null;
+      if (c && !same(gos[i], go)) problems.push(`${s.key}'s cast ${i + 1} links to Events ${JSON.stringify(gos[i])}, not ${JSON.stringify(go)}`);
     });
     const more = await detail.locator('button.more').count();
     if ((s.casts.length > CAST_ROWS) !== (more > 0)) problems.push(`${s.key} has ${s.casts.length} casts and ${more ? 'a' : 'no'} Show all button`);
@@ -709,6 +718,42 @@ async function checkViews(page, folder, data) {
     }, VIEW, { timeout: 15000 }).then((h) => h.jsonValue(), () => null);
     if (!r.hover) problems.push(`hovering ${s.cast} says nothing of what it does`);
     else if (!r.hover.startsWith(s.cast)) problems.push(`hovering ${s.cast} says ${JSON.stringify(r.hover.slice(0, 80))}`);
+
+    // The first cast's Events link: the Events tab at that moment, marking the caster's "begins casting" (or singing) line
+    // of that second, else (a cast the logs show only by its landings) the second's first line; then back here.
+    const first = gos.findIndex(Boolean);
+    if (first >= 0) {
+      const go = gos[first];
+      await detail.locator('table.sp-casts tbody tr').nth(first).locator('button.sp-go').click();
+      r.events = await page.waitForFunction(([n, t]) => {
+        const focus = window.ForgeViews.events?.current?.()?.focus;
+        return window.ForgeViews.tabs?.current?.() === 'events' && focus?.fight === n && focus.at === t && focus.row >= 0;
+      }, [go.fight, seconds(go.moment) * 1000], { timeout: 60000 }).then(() => `fight ${go.fight} at ${go.moment}`, () => null);
+      if (!r.events) problems.push(`${s.key}'s cast at ${go.moment} didn't open the Events tab there`);
+      else {
+        const got = await page.evaluate(async ([n, t]) => {
+          const focus = window.ForgeViews.events.current().focus;
+          const lines = await window.ForgeViews.events.lines(n);
+          const same = [];
+          lines.forEach((line, i) => { if (line.startsWith(`${t} `)) same.push({ i, text: line.slice(t.length + 1) }); });
+          const drawn = document.querySelector('#events-view .ev-row.focus');
+          return { row: focus.row, same, drawn: drawn ? Number(drawn.dataset.row) : null };
+        }, [go.fight, go.moment]);
+        const begun = `${lower(top.name)} begins `;
+        const want = Math.max(0, got.same.findIndex((x) => lower(x.text).startsWith(begun) && /^(casting|singing) /.test(x.text.slice(begun.length))));
+        const marked = got.same.findIndex((x) => x.i === got.row);
+        r.eventsLink = { moment: go.moment, marked, of: got.same.length, line: got.same[marked]?.text ?? null };
+        if (!got.same.length) problems.push(`the Events tab has no line at ${go.moment}, when ${top.name}'s ${s.key} was cast`);
+        else if (marked !== want) {
+          problems.push(`${s.key}'s cast at ${go.moment} marks line ${marked + 1} of that second's ${got.same.length}, ` +
+            `"${got.same[marked]?.text}", not line ${want + 1}, "${got.same[want].text}"`);
+        }
+        if (got.drawn !== got.row) problems.push(`${s.key}'s cast at ${go.moment} marks row ${got.row}, but row ${got.drawn} is drawn marked`);
+      }
+      await showView(page, 'support');
+      await page.locator(`${VIEW} tr.sp-detail-row table.sp-casts`).waitFor({ timeout: 30000 })
+        .catch(() => problems.push(`back on the Support tab, ${top.name}'s ${s.key} isn't open`));
+    }
   }
   for (const width of [1280, 1920]) {
     await page.setViewportSize({ width, height: 1000 });
@@ -1222,11 +1267,55 @@ async function checkPrivate(browser, base, configPath, folder) {
       else if ('gain' in want && want.gain !== null && Math.abs(s.gain - want.gain) > 1) problems.push(`${name}'s ${key} shows ≈${s.gain}, the case expects ≈${want.gain}`);
     }
   }
-  for (const width of [1280, 1920]) {
-    await page.setViewportSize({ width, height: 1000 });
-    await page.waitForTimeout(300);
-    await page.locator(VIEW).screenshot({ path: path.join(folder, `support-own-${width}.png`) });
+  // The first buffer asked about opened alone, on each of their two largest buffs in turn, for the screenshots: the
+  // whole view, then the buffers' table cut down to its headings and that buffer's rows.
+  const mine = got.buffers?.find((x) => x.name && lower(x.name) === lower(who[0] ?? ''));
+  const buffs = mine ? [...mine.spells].sort((a, b) => ((b.exact ?? 0) + (b.gain ?? 0)) - ((a.exact ?? 0) + (a.gain ?? 0))).slice(0, 2) : [];
+  const opened = `${VIEW} tr.sp-buffer button.sp-toggle[aria-expanded="true"]`;
+  for (let i = 0; i < 50 && buffs.length && await page.locator(opened).count(); i++) {
+    await page.locator(opened).first().click();
+    await page.waitForTimeout(100);
   }
+  for (const [n, buff] of [...buffs.entries(), ...(buffs.length ? [] : [[0, null]])]) {
+    if (buff) {
+      await showView(page, 'support', { view: 'buffers', buffer: mine.name, spell: buff.spell });
+      if (!await page.locator(`${VIEW} tr.sp-buffer[data-buffer="${mine.name}"]`).count()) {
+        await page.locator(`${VIEW} .ac-table-box + button.more`).click().catch(() => {});
+      }
+      const shown = await page.waitForFunction(({ sel, name, spell }) => {
+        const c = window.ForgeViews?.support?.current?.();
+        return c?.buffer === name && c.spell === spell && !!document.querySelector(`${sel} tr.sp-detail-row table.sp-receivers`);
+      }, { sel: VIEW, name: mine.name, spell: buff.spell }, { timeout: 30000 }).then(() => true, () => false);
+      if (!shown) {
+        problems.push(`${mine.name}'s ${buff.spell} didn't open`);
+        continue;
+      }
+    }
+    for (const width of [1280, 1920]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.waitForTimeout(300);
+      if (n === 0) await page.locator(VIEW).screenshot({ path: path.join(folder, `support-own-${width}.png`) });
+      if (!buff) continue;
+      // The other buffers' rows hidden (through the style object: the page's CSP refuses style sheets added to it), from
+      // the page's top so the pinned fight picker doesn't cover the rows.
+      await page.evaluate(({ sel, name }) => {
+        for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer`)) {
+          if (row.dataset.buffer !== name) row.style.display = 'none';
+        }
+        window.scrollTo(0, 0);
+      }, { sel: VIEW, name: mine.name });
+      await page.waitForTimeout(300);
+      const clip = await page.evaluate((sel) => {
+        const box = document.querySelector(`${sel} table.sp-buffers`)?.getBoundingClientRect();
+        return box ? { x: box.left + window.scrollX, y: box.top + window.scrollY, width: box.width, height: box.height } : null;
+      }, VIEW);
+      if (clip) await page.screenshot({ path: path.join(folder, `support-own-buff${n + 1}-${width}.png`), clip, fullPage: true });
+      await page.evaluate((sel) => {
+        for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer`)) row.style.display = '';
+      }, VIEW);
+    }
+  }
+  r.screenshots = mine ? { buffer: mine.name, buffs: buffs.map((s) => s.spell) } : undefined;
   await context.close();
   return { r, problems };
 }
