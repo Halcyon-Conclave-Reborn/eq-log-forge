@@ -2,9 +2,11 @@
 // did. Two views of the fights picked in the segment picker (segments.js; a mob picked alone shows its whole fight):
 // - Buffers: each raider who gave group buffs or songs, each buff with its casts, the players it reached, the exact damage
 //   of the procs it added to the others' hits ("Orlen hit a gnoll for 1100 points of magic damage by Tiger Maw III."), and
-//   an estimate of what its crit and damage effects added, with a 95% range, each as a share of the damage of those it
-//   reached. A buff opens to its receivers (the estimate's parts, their crits with and without it) and its casts, each cast
-//   from the pull on with a button to its own line in the Events tab (events.js 'forge:open' with a mark).
+//   an estimate of what its crit and damage effects added, with a 95% range ("no clear uplift" when that range reaches zero),
+//   each as a share of the damage of those it reached. Buffers are ordered by their exact procs, never by estimates, which
+//   are associations, not proof. A buff opens to its receivers (the estimate's parts, their crits with and without it) and
+//   its casts, each cast from the pull on with a button to its own line in the Events tab (events.js 'forge:open' with a
+//   mark).
 // - Groups: each group's members and classes, damage, DPS, healing and deaths, and the support its members gave and got.
 //   Groups come from raid dumps (exact), the uploader's own group messages (exact) or the group buffs and heals that landed
 //   on several players at once (an estimate), and each group says which.
@@ -69,6 +71,13 @@
   const entry = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
   const lower = (s) => (s ?? '').toLowerCase();
   const range = (variance) => 1.96 * Math.sqrt(variance);
+  // An estimate is a clear uplift only when its whole 95% range is above zero (gain − 1.96 × SE > 0); otherwise the page
+  // says "no clear uplift" and keeps the numbers for the hover text: never a 0 or a negative gain as a number.
+  const clearGain = (gain, spread) => gain - spread > 0;
+  const UNCLEAR = 'no clear uplift';
+  const estimateText = (gain, spread) => clearGain(gain, spread) ? `≈${count(gain)} ± ${count(spread)}` : UNCLEAR;
+  const rawEstimate = (gain, spread) => `Estimate ${count(gain)} ± ${count(spread)} (95% range ${count(gain - spread)} to ` +
+    `${count(gain + spread)})`;
   // A group's label when no raid dump numbered it: A, B, … Z, AA…
   const letters = (id) => {
     let s = '';
@@ -355,8 +364,9 @@
     const span = [fights[0].start, Math.max(...fights.map((f) => f.start + f.data.seconds * 1000))];
     return {
       fights, seconds, partial: fights.some((f) => f.partial), players, overview: overviewData,
+      // By the exact procs, then casts: estimates are associations, never a ranking.
       buffers: [...buffers.values()].map((b) => finishBuffer(b, damageOf)).sort((a, b) =>
-        (a.key === UNKNOWN) - (b.key === UNKNOWN) || b.score - a.score || b.casts - a.casts || byName(a.key, b.key)),
+        (a.key === UNKNOWN) - (b.key === UNKNOWN) || b.exact - a.exact || b.casts - a.casts || byName(a.key, b.key)),
       groups: finishGroups(groups, overviewData, span)
     };
   }
@@ -380,16 +390,18 @@
       reached.delete(b.name);
       s.casts.sort((x, y) => (x.fight.start + x.at * 1000) - (y.fight.start + y.at * 1000));
       const cast = [...s.spellings].sort((x, y) => y[1] - x[1])[0]?.[0] || s.giftCast || s.key;
+      const spread = range(variance);
       return { key: s.key, cast, casts: s.casts, receivers: s.receivers, reached, touched: s.touched, proc: s.proc, procs: s.procs,
-        gain, range: range(variance), swings, few, more, crits, hits, estimated, damage: damageOf(s.touched),
-        score: s.proc + (estimated ? Math.max(0, gain) : 0) };
-    }).sort((x, y) => y.score - x.score || y.casts.length - x.casts.length || byName(x.key, y.key));
-    const best = spells.filter((s) => s.estimated).sort((x, y) => y.gain - x.gain)[0] ?? null;
+        gain, range: spread, clear: estimated > 0 && clearGain(gain, spread), swings, few, more, crits, hits, estimated,
+        damage: damageOf(s.touched) };
+    }).sort((x, y) => y.proc - x.proc || y.casts.length - x.casts.length || byName(x.key, y.key));
+    // At most the largest clear estimate, labelled as one; never added to the procs.
+    const best = spells.filter((s) => s.clear).sort((x, y) => y.gain - x.gain)[0] ?? null;
     const exact = spells.reduce((n, s) => n + s.proc, 0);
     return {
       key: b.key, name: b.name, spells, best, exact, procs: spells.reduce((n, s) => n + s.procs, 0),
-      casts: spells.reduce((n, s) => n + s.casts.length, 0), reached: new Set(spells.flatMap((s) => [...s.reached])),
-      damage: damageOf(new Set(spells.flatMap((s) => [...s.touched]))), score: exact + Math.max(0, best?.gain ?? 0)
+      estimated: spells.some((s) => s.estimated), casts: spells.reduce((n, s) => n + s.casts.length, 0),
+      reached: new Set(spells.flatMap((s) => [...s.reached])), damage: damageOf(new Set(spells.flatMap((s) => [...s.touched])))
     };
   }
 
@@ -429,7 +441,7 @@
         }
         changes.sort((a, b) => a.at - b.at || byName(a.name, b.name));
       }
-      const order = (a, b) => b.proc + Math.max(0, b.gain) - (a.proc + Math.max(0, a.gain));
+      const order = (a, b) => b.proc - a.proc || byName(a.buffer, b.buffer) || byName(a.key, b.key);
       return {
         id: g.id, number, source, members, changes,
         damage: members.reduce((n, m) => n + m.damage, 0), healing: members.reduce((n, m) => n + m.healing, 0),
@@ -466,9 +478,10 @@
     return {
       old: false, view: view.view, fights: got.fights.map((f) => f.number), buffer: view.buffer, spell: view.spell, group: view.group,
       buffers: got.buffers.map((b) => ({ name: b.name || null, exact: b.exact, casts: b.casts, reached: b.reached.size,
-        best: b.best ? { spell: b.best.key, gain: b.best.gain, range: Math.round(b.best.range) } : null,
+        best: b.best ? { spell: b.best.key, gain: b.best.gain, range: Math.round(b.best.range) } : null, estimated: b.estimated,
         spells: b.spells.map((s) => ({ spell: s.key, cast: s.cast, casts: s.casts.length, reached: s.reached.size, exact: s.proc,
-          procs: s.procs, gain: s.estimated ? s.gain : null, range: s.estimated ? Math.round(s.range) : null, few: s.few,
+          procs: s.procs, gain: s.estimated ? s.gain : null, range: s.estimated ? Math.round(s.range) : null,
+          clear: s.estimated ? s.clear : null, few: s.few,
           damage: s.damage, receivers: [...s.receivers.keys()] })) })),
       groups: got.groups.map((g) => ({ id: g.id, name: g.name, number: g.number, source: g.source, members: g.members.map((m) => m.name),
         damage: g.damage, healing: g.healing, deaths: g.deaths, changes: g.changes.length }))
@@ -480,16 +493,34 @@
       el('div', { class: 's', title: sub }, sub));
   }
 
-  // An estimate's cell: "≈2,443,059 ± 405,324", with its share; "too few swings" when every one had too few.
+  // An estimate's cell: "≈2,443,059 ± 405,324", with its share; "no clear uplift" when its 95% range reaches zero, its
+  // numbers on hover; "too few swings" when every one had too few.
   function estimateCell(gain, spread, estimated, few, damage) {
     const left = few ? `${plural(few, 'estimate')} from fewer than ${MIN_SWINGS} swings with the buff left out: too few to tell.` : '';
     if (!estimated) return few ? td('too few swings', 'num muted', left) : td('—', 'num muted');
+    if (!clearGain(gain, spread)) {
+      return td(UNCLEAR, 'num muted sp-unclear', `${rawEstimate(gain, spread)}: the range reaches zero, so these fights can't ` +
+        `tell that it added anything.${left ? ` ${left}` : ''}`);
+    }
     return td([`≈${count(gain)}`, el('span', { class: 'sp-range' }, ` ± ${count(spread)}`), damage ? share(gain, damage, true) : null],
-      'num', `95% range: ${count(gain - spread)} to ${count(gain + spread)}.${left ? ` ${left}` : ''}`);
+      'num', `95% range: ${count(gain - spread)} to ${count(gain + spread)}. An association, not proof.${left ? ` ${left}` : ''}`);
   }
   const exactCell = (proc, procs, damage) => proc
     ? td([count(proc), damage ? share(proc, damage, false) : null], 'num', `${plural(procs, 'proc')} for the others`)
     : td('—', 'num muted');
+  // A buffer's estimate cell: their largest clear estimate, labelled as one; "no clear uplift" when they have estimates but
+  // none is clear.
+  function bestCell(b) {
+    if (b.best) {
+      return td([`≈${count(b.best.gain)}`, el('span', { class: 'sp-range' }, ` ± ${count(b.best.range)}`)], 'num',
+        `The largest clear estimate: ${b.best.key}. An association, not proof; buffs held at the same time overlap, so ` +
+        'estimates aren\'t added up.');
+    }
+    if (!b.estimated) return td('—', 'num muted');
+    const top = b.spells.filter((s) => s.estimated).sort((x, y) => y.gain - x.gain)[0];
+    return td(UNCLEAR, 'num muted sp-unclear', `None of their estimates is clear: each 95% range reaches zero. The largest, ` +
+      `${top.key}: ${rawEstimate(top.gain, top.range)}.`);
+  }
 
   function buffersView(got) {
     const all = got.buffers;
@@ -506,9 +537,12 @@
       stat('Players reached', count(reached.size), 'by at least one')));
     parts.push(el('p', { class: 'hint sp-caveat' }, `Estimates compare each receiver's same attack with the buff and in ${AROUND} ` +
       `without it, and leave out those from fewer than ${MIN_SWINGS} swings with it. A buff held through a whole fight (long ` +
-      'buffs often are) has nothing to compare with there, so it gets no estimate in that fight. Burns and other buffs ' +
-      'used at the same moment count in them too, and buffs held at the same time overlap, so a buffer\'s estimates aren\'t ' +
-      'added up: their row shows the largest. Shares are of the damage of those each buff reached, in the fights it reached them.'));
+      'buffs often are) has nothing to compare with there, so it gets no estimate in that fight. ',
+      el('b', {}, 'An estimate is an association, not proof'), ': burns and other buffs used at the same moment count in it ' +
+      'too, so a buff that does nothing can still look good. One whose 95% range reaches zero says "no clear uplift" (its ' +
+      'numbers on hover). Buffs held at the same time overlap, so a buffer\'s estimates are never added up or used to order ' +
+      'buffers: their row shows the exact procs and at most their largest clear estimate. Shares are of the damage of those ' +
+      'each buff reached, in the fights it reached them.'));
 
     const rows = [];
     for (const b of view.all ? all : all.slice(0, BUFFER_ROWS)) {
@@ -530,8 +564,7 @@
         td(count(b.casts), 'num'),
         td(count(b.reached.size), 'num', [...b.reached].sort(byName).join(', ') || null),
         exactCell(b.exact, b.procs, b.damage),
-        b.best ? td([`≈${count(b.best.gain)}`, el('span', { class: 'sp-range' }, ` ± ${count(b.best.range)}`)], 'num',
-          `The largest estimate: ${b.best.key}. Buffs held at the same time overlap, so they aren't added up.`) : td('—', 'num muted')));
+        bestCell(b)));
       if (!open) continue;
       for (const s of b.spells) {
         const on = view.buffer === b.key && view.spell === s.key;
@@ -552,7 +585,8 @@
         th('Buffer / buff'), th('Casts', 'num', 'Casts that buffed these fights'),
         th('Reached', 'num', 'Players its casts reached, the caster not counted'),
         th('Procs (exact)', 'num', 'The damage of the procs it added to the others\' hits, and its share of their damage'),
-        th('Estimated gain', 'num', 'What its crit and damage effects added, with a 95% range'))),
+        th('Estimated gain', 'num', 'What its crit and damage effects added, with a 95% range; "no clear uplift" when that range ' +
+          'reaches zero'))),
       el('tbody', {}, rows))));
     if (!view.all && all.length > BUFFER_ROWS) {
       parts.push(el('button', { type: 'button', class: 'more', onclick: () => { view.all = true; render(shown); } },
@@ -585,11 +619,16 @@
       box.append(el('p', {}, el('b', {}, 'Exact: '), `its procs hit for ${count(s.proc)} (${plural(s.procs, 'proc')}) for the others, ` +
         `${percent(s.proc, s.damage) || '0%'} of their damage in these fights.`));
     }
-    if (s.estimated) {
+    if (s.estimated && s.clear) {
       box.append(el('p', {}, el('b', {}, 'Estimated: '), `its effects added about ${count(s.gain)} (95% range ` +
         `${count(s.gain - s.range)} to ${count(s.gain + s.range)}): more crits ${count(s.more)}, bigger crits ${count(s.crits)}, ` +
         `bigger hits ${count(s.hits)}, from ${plural(s.swings, 'swing')} with it, about ${percent(s.gain, s.damage) || '0%'} of ` +
-        'their damage.'));
+        'their damage. An association, not proof: burns and other buffs used at the same moment count in it too.'));
+    } else if (s.estimated) {
+      box.append(el('p', { class: 'sp-unclear', title: `${rawEstimate(s.gain, s.range)}: more crits ${count(s.more)}, bigger ` +
+        `crits ${count(s.crits)}, bigger hits ${count(s.hits)}, from ${plural(s.swings, 'swing')} with it.` },
+      el('b', {}, 'Estimated: '), `no clear uplift. Its 95% range reaches zero, so these fights can't tell that its effects ` +
+        'added anything (its numbers on hover).'));
     }
     if (s.few) {
       box.append(el('p', { class: 'muted' }, `${plural(s.few, 'estimate')} from fewer than ${MIN_SWINGS} swings with it ` +
@@ -603,12 +642,17 @@
         for (const k of Object.keys(e)) if (k !== 'variance') e[k] += x[k] ?? 0;
         e.variance += x.error ** 2;
       }
-      return { ...r, e, estimated: r.estimates.length > 0 };
-    }).sort((x, y) => (y.proc + (y.estimated ? y.e.gain : 0)) - (x.proc + (x.estimated ? x.e.gain : 0)) || byName(x.name, y.name));
+      return { ...r, e, estimated: r.estimates.length > 0, clear: r.estimates.length > 0 && clearGain(e.gain, range(e.variance)) };
+    }).sort((x, y) => y.proc - x.proc || byName(x.name, y.name));
     if (receivers.length) {
       const rate = (crits, swings) => swings ? `${Math.round((100 * crits) / swings)}%` : '—';
       const avg = (damage, crits) => crits ? count(damage / crits) : '—';
       const pair = (r, text) => r.estimated ? td(text, 'num') : td('—', 'num muted');
+      // An unclear estimate's parts only on hover, as its gain.
+      const parts = (r) => {
+        const text = `${count(r.e.moreCrits)} / ${count(r.e.biggerCrits)} / ${count(r.e.biggerHits)}`;
+        return r.clear ? td(text, 'num') : r.estimated ? td('—', 'num muted', `No clear uplift: ${text}`) : td('—', 'num muted');
+      };
       box.append(el('h4', {}, `Whom ${b.name ? `${b.name}'s ` : ''}${s.key} helped`),
         el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-receivers' },
           el('thead', {}, el('tr', {},
@@ -622,7 +666,7 @@
             td(r.procs ? count(r.procs) : '—', r.procs ? 'num' : 'num muted'),
             td(r.proc ? count(r.proc) : '—', r.proc ? 'num' : 'num muted'),
             estimateCell(r.e.gain, range(r.e.variance), r.estimated, r.few, 0),
-            pair(r, `${count(r.e.moreCrits)} / ${count(r.e.biggerCrits)} / ${count(r.e.biggerHits)}`),
+            parts(r),
             pair(r, `${rate(r.e.crits, r.e.swings)} / ${rate(r.e.critsWithout, r.e.without)}`),
             pair(r, `${avg(r.e.critDamage, r.e.crits)} / ${avg(r.e.critDamageWithout, r.e.critsWithout)}`),
             pair(r, `${count(r.e.swings)} / ${count(r.e.without)}`)))))));
@@ -736,7 +780,8 @@
           td(count(m.deaths), m.deaths ? 'num' : 'num muted'), many ? td(`${count(m.fights)} of ${count(got.fights.length)}`, 'num muted') : null);
       })))));
     const what = (t) => [t.proc ? `${count(t.proc)} from ${plural(t.procs, 'proc')}` : null,
-      t.estimated ? `≈${count(t.gain)} ± ${count(range(t.variance))} estimated` : null].filter(Boolean).join(', ');
+      !t.estimated ? null : clearGain(t.gain, range(t.variance)) ? `${estimateText(t.gain, range(t.variance))} estimated` : UNCLEAR]
+      .filter(Boolean).join(', ');
     const received = g.received.filter((t) => what(t)).slice(0, LIST_ROWS).map((t) =>
       el('li', {}, spell(t.key), t.buffer ? ` from ${t.buffer}` : ' (giver not known)', `: ${what(t)}`));
     const given = g.given.filter((t) => what(t)).slice(0, LIST_ROWS).map((t) => el('li', {}, `${t.buffer}'s `, spell(t.key), `: ${what(t)}`));
@@ -753,5 +798,7 @@
     return box;
   }
 
-  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { support: { show, clear, current: () => last } });
+  window.ForgeViews = Object.assign(window.ForgeViews ?? {}, { support: { show, clear, current: () => last,
+    // The estimate rule, for the end-to-end checks.
+    estimateText: (gain, variance) => estimateText(gain, range(variance)) } });
 })();

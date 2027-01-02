@@ -6,9 +6,11 @@
 //   the nearest dump's, gifts are ordered, unique and never a buffer's own, a cast is in the first fight it could buff.
 // - countLog: each fight's exact proc damage a receiver got from others' buffs is at most what the master log's lines of
 //   those buffs' procs by the receiver (or their pets) come to ("X hit Y for N points of T damage by <proc>.").
-// - checkViews: the tab over the whole raid against the same numbers summed as support.js sums them; the top buffer and its
-//   top buff opened (its receivers, casts and hover, and its first cast's Events button marking that cast's line in the
-//   Events tab); the Groups view and a group opened (its members' classes those the raid dump or classes.js gives);
+// - checkViews: the tab over the whole raid against the same numbers summed as support.js sums them (buffers and buffs
+//   ordered by exact procs, never by estimates; an estimate shown as a number only when its 95% range is above zero, "no
+//   clear uplift" otherwise, the rule checked on its own too); the top buffer and its top buff opened (its receivers,
+//   casts and hover, and its first cast's Events button marking that cast's line in the Events tab); the Groups view and a
+//   group opened (its members' classes those the raid dump or classes.js gives);
 //   screenshots support-1280.png, support-1920.png, support-groups-1280.png and support-groups-1920.png.
 // - checkDumpDrop (merge page): a broken raid dump refused; a made-up one of the raid's own groups dropped beside the logs,
 //   placed on the raid's clock, its groups exact from then and its classes known; then removed, which gives the raid's
@@ -65,6 +67,9 @@ const cmp = (a, b) => {
 const byName = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' });
 const entry = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
 const range = (variance) => 1.96 * Math.sqrt(variance);
+// support.js's estimate text: a number only when the whole 95% range is above zero.
+const UNCLEAR = 'no clear uplift';
+const estimateText = (gain, spread) => gain - spread > 0 ? `≈${count(gain)} ± ${count(spread)}` : UNCLEAR;
 const letters = (id) => {
   let s = '';
   for (let n = id; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
@@ -431,17 +436,20 @@ function sums(fights, overview) {
       reached.delete(b.name);
       s.casts.sort((x, y) => (x.fight.start + x.at * 1000) - (y.fight.start + y.at * 1000));
       const cast = [...s.spellings].sort((x, y) => y[1] - x[1])[0]?.[0] || s.giftCast || s.key;
-      const receivers = [...s.receivers.values()].map((r) => ({ ...r, gain: r.estimates.reduce((n, e) => n + e.gain, 0), estimated: r.estimates.length > 0 }))
-        .sort((x, y) => (y.proc + (y.estimated ? y.gain : 0)) - (x.proc + (x.estimated ? x.gain : 0)) || byName(x.name, y.name));
+      const receivers = [...s.receivers.values()].map((r) => {
+        const gain = r.estimates.reduce((n, e) => n + e.gain, 0), variance = r.estimates.reduce((n, e) => n + e.error ** 2, 0);
+        return { ...r, gain, variance, estimated: r.estimates.length > 0 };
+      }).sort((x, y) => y.proc - x.proc || byName(x.name, y.name));
       return { key: s.key, cast, casts: s.casts, receivers, receiverNames: [...s.receivers.keys()], reached, touched: s.touched, proc: s.proc,
-        procs: s.procs, gain, range: range(variance), few, estimated, damage: damageOf(s.touched),
-        score: s.proc + (estimated ? Math.max(0, gain) : 0) };
-    }).sort((x, y) => y.score - x.score || y.casts.length - x.casts.length || byName(x.key, y.key));
-    const best = spells.filter((s) => s.estimated).sort((x, y) => y.gain - x.gain)[0] ?? null;
+        procs: s.procs, gain, range: range(variance), clear: estimated > 0 && gain - range(variance) > 0, few, estimated,
+        damage: damageOf(s.touched) };
+    }).sort((x, y) => y.proc - x.proc || y.casts.length - x.casts.length || byName(x.key, y.key));
+    // Only a clear estimate is shown on the buffer's row, and never orders the buffers.
+    const best = spells.filter((s) => s.clear).sort((x, y) => y.gain - x.gain)[0] ?? null;
     const exact = spells.reduce((n, s) => n + s.proc, 0);
-    return { key: b.key, name: b.name, spells, best, exact, casts: spells.reduce((n, s) => n + s.casts.length, 0),
-      reached: new Set(spells.flatMap((s) => [...s.reached])), score: exact + Math.max(0, best?.gain ?? 0) };
-  }).sort((a, b) => (a.key === UNKNOWN) - (b.key === UNKNOWN) || b.score - a.score || b.casts - a.casts || byName(a.key, b.key));
+    return { key: b.key, name: b.name, spells, best, exact, estimated: spells.some((s) => s.estimated),
+      casts: spells.reduce((n, s) => n + s.casts.length, 0), reached: new Set(spells.flatMap((s) => [...s.reached])) };
+  }).sort((a, b) => (a.key === UNKNOWN) - (b.key === UNKNOWN) || b.exact - a.exact || b.casts - a.casts || byName(a.key, b.key));
 
   const span = list.length ? [list[0].start, Math.max(...list.map((f) => f.start + f.data.seconds * 1000))] : [0, 0];
   const grouped = [...groups.values()].filter((g) => g.members.size).map((g) => {
@@ -483,10 +491,10 @@ function sums(fights, overview) {
       count(finished.reduce((n, b) => n + b.casts, 0)), count(new Set(finished.flatMap((b) => [...b.reached])).size)],
     // As support.js's snapshot (current()) has them.
     buffers: finished.map((b) => ({ name: b.name || null, exact: b.exact, casts: b.casts, reached: b.reached.size,
-      best: b.best ? { spell: b.best.key, gain: b.best.gain, range: Math.round(b.best.range) } : null,
+      best: b.best ? { spell: b.best.key, gain: b.best.gain, range: Math.round(b.best.range) } : null, estimated: b.estimated,
       spells: b.spells.map((s) => ({ spell: s.key, cast: s.cast, casts: s.casts.length, reached: s.reached.size, exact: s.proc, procs: s.procs,
-        gain: s.estimated ? s.gain : null, range: s.estimated ? Math.round(s.range) : null, few: s.few, damage: s.damage,
-        receivers: s.receiverNames })) })),
+        gain: s.estimated ? s.gain : null, range: s.estimated ? Math.round(s.range) : null, clear: s.estimated ? s.clear : null, few: s.few,
+        damage: s.damage, receivers: s.receiverNames })) })),
     groups: grouped.map((g) => ({ id: g.id, name: g.name, number: g.number, source: g.source, members: g.members.map((m) => m.name),
       damage: g.damage, healing: g.healing, deaths: g.deaths, changes: g.changes }))
   };
@@ -634,6 +642,15 @@ async function checkViews(page, folder, data) {
   r.stats = want.stats;
   const d = differ({ buffers: got.buffers, groups: got.groups }, { buffers: want.buffers, groups: want.groups });
   if (d) problems.push(`the tab's numbers differ from the engine's, summed: ${d}`);
+  // The rule itself: "no clear uplift" whenever gain − 1.96 × SE ≤ 0, never a 0 or a negative gain as a number.
+  const rules = [[98, 2500, UNCLEAR], [99, 2500, '≈99 ± 98'], [0, 0, UNCLEAR], [-5, 1, UNCLEAR], [1, 0, '≈1 ± 0'], [-250000, 1e10, UNCLEAR]];
+  const texts = await page.evaluate((list) => list.map(([g, v]) => window.ForgeViews.support.estimateText?.(g, v) ?? null), rules);
+  rules.forEach(([g, v, w], i) => {
+    if (texts[i] !== w) problems.push(`an estimate of ${g} with variance ${v} shows "${texts[i]}", not "${w}"`);
+  });
+  r.unclear = { spells: want.finished.reduce((n, b) => n + b.spells.filter((s) => s.estimated && !s.clear).length, 0),
+    clear: want.finished.reduce((n, b) => n + b.spells.filter((s) => s.clear).length, 0),
+    buffers: want.finished.filter((b) => b.estimated && !b.best).length };
 
   // The Buffers view: the stats and a row for each buffer.
   const stats = await page.locator(`${VIEW} .ac-stats .ac-stat .v`).allInnerTexts();
@@ -648,7 +665,7 @@ async function checkViews(page, folder, data) {
     const b = want.finished[i];
     if (!b) return;
     const cells = [`▸ ${b.name || 'Not known'}`, count(b.casts), count(b.reached.size), b.exact ? count(b.exact) : '—',
-      b.best ? `≈${count(b.best.gain)} ± ${count(b.best.range)}` : '—'];
+      b.best ? `≈${count(b.best.gain)} ± ${count(b.best.range)}` : b.estimated ? UNCLEAR : '—'];
     const bad = row.data.buffer !== b.key || !row.cells[0].startsWith(cells[0]) || row.cells[1] !== cells[1] || row.cells[2] !== cells[2] ||
       !row.cells[3].startsWith(cells[3]) || row.cells[4] !== cells[4];
     if (bad) problems.push(`buffer row ${i + 1} says ${JSON.stringify(row.cells)}, not ${JSON.stringify(cells)}`);
@@ -668,7 +685,7 @@ async function checkViews(page, folder, data) {
       const s = top.spells[i];
       if (!s) return;
       const cells = [s.key, count(s.casts.length), count(s.reached.size), s.proc ? count(s.proc) : '—',
-        s.estimated ? `≈${count(s.gain)} ± ${count(s.range)}` : s.few ? 'too few swings' : '—'];
+        s.estimated ? estimateText(s.gain, s.range) : s.few ? 'too few swings' : '—'];
       if (row.key !== s.key || row.spell !== s.cast || row.shown !== s.key || row.cells[1] !== cells[1] || row.cells[2] !== cells[2] ||
         !row.cells[3].startsWith(cells[3]) || !row.cells[4].startsWith(cells[4])) {
         problems.push(`${top.name}'s buff row ${i + 1} says ${JSON.stringify(row)}, not ${JSON.stringify(cells)} (${s.cast})`);
@@ -689,7 +706,9 @@ async function checkViews(page, folder, data) {
     }
     receivers.forEach((row, i) => {
       const x = s.receivers[i];
-      if (x && (row.cells[1] !== (x.procs ? count(x.procs) : '—') || row.cells[2] !== (x.proc ? count(x.proc) : '—'))) {
+      const estimate = x && (x.estimated ? estimateText(x.gain, range(x.variance)) : x.few ? 'too few swings' : '—');
+      if (x && (row.cells[1] !== (x.procs ? count(x.procs) : '—') || row.cells[2] !== (x.proc ? count(x.proc) : '—') ||
+        row.cells[3] !== estimate)) {
         problems.push(`${s.key}'s receiver ${x.name} says ${JSON.stringify(row.cells)}`);
       }
     });
@@ -1270,7 +1289,8 @@ async function checkPrivate(browser, base, configPath, folder) {
   // The first buffer asked about opened alone, on each of their two largest buffs in turn, for the screenshots: the
   // whole view, then the buffers' table cut down to its headings and that buffer's rows.
   const mine = got.buffers?.find((x) => x.name && lower(x.name) === lower(who[0] ?? ''));
-  const buffs = mine ? [...mine.spells].sort((a, b) => ((b.exact ?? 0) + (b.gain ?? 0)) - ((a.exact ?? 0) + (a.gain ?? 0))).slice(0, 2) : [];
+  const buffs = mine ? [...mine.spells].sort((a, b) => ((b.exact ?? 0) + (b.clear ? b.gain : 0)) - ((a.exact ?? 0) + (a.clear ? a.gain : 0)))
+    .slice(0, 2) : [];
   const opened = `${VIEW} tr.sp-buffer button.sp-toggle[aria-expanded="true"]`;
   for (let i = 0; i < 50 && buffs.length && await page.locator(opened).count(); i++) {
     await page.locator(opened).first().click();
