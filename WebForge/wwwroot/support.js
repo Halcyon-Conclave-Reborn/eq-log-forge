@@ -7,6 +7,9 @@
 //   are associations, not proof. A buff opens to its receivers (the estimate's parts, their crits with and without it) and
 //   its casts, each cast from the pull on with a button to its own line in the Events tab (events.js 'forge:open' with a
 //   mark).
+// - Below it, auras as coverage only: who had each aura up, how long, how it came down and whom it likely reached (the
+//   caster's group while neither was dead or elsewhere), with the receivers' own proc lines of it as confirmation. Never an
+//   estimate: receivers log nothing of most auras. Support built before auras were read says they weren't recorded.
 // - Groups: each group's members and classes, damage, DPS, healing and deaths, and the support its members gave and got.
 //   Groups come from raid dumps (exact), the uploader's own group messages (exact) or the group buffs and heals that landed
 //   on several players at once (an estimate), and each group says which.
@@ -15,8 +18,8 @@
 // dumps added (dumps.js, window.ForgeDumps) go with each call. Spell names say what they do on hover (actions.js).
 //
 //   ForgeViews.support.show(call) / clear(); current() is what's drawn, for the end-to-end checks (Tools/web-e2e/support.cjs).
-//   'forge:open' { tab: 'support', view: 'buffers' | 'groups', buffer, spell, group } opens the tab on that view, a buffer's
-//   buff (spell, as shown; buffer '(not known)' for procs no one can be named for) or a group (its id).
+//   'forge:open' { tab: 'support', view: 'buffers' | 'groups', buffer, spell, group, aura } opens the tab on that view, a buffer's
+//   buff (spell, as shown; buffer '(not known)' for procs no one can be named for), a group (its id) or an aura ('caster / aura').
 //   'forge:dumps' (dumps.js) says the raid dumps changed.
 (function () {
   'use strict';
@@ -31,6 +34,14 @@
     'The logs show it landing on each of them.',
     "The logs show none of its landings (most songs), so it reached the caster's group as the Groups view has it.",
     'Cast after Tranquil Blessings or Mass Group Buff, or it landed on more than a group: it reached everyone nearby.'
+  ];
+  // How an aura came down (RaidSupport.AuraEndNotSeen, AuraDied, AuraFaded, AuraInvokedAgain).
+  const AURA_END = ['not seen', 'caster died', 'faded', 'invoked again'];
+  const AURA_END_TITLE = [
+    'The logs don\'t show it come down, so it counts as up to the end of each fight after it went up. Zoning doesn\'t end an aura.',
+    'Its caster died.',
+    'It faded in its caster\'s own log.',
+    'Its caster invoked it again.'
   ];
   // RaidGroups' sources, surest first.
   const SOURCES = ['raid dump', 'group messages', 'inferred from group buffs'];
@@ -61,6 +72,8 @@
   };
   const stamp = (ms) => `${new Date(ms).toISOString().slice(0, 10)} ${clock(ms)}`;
   const into = (s) => `${s < 0 ? '−' : ''}${Math.floor(Math.abs(s) / 60)}:${pad(Math.abs(s) % 60)}`;
+  // A stretch of seconds as "1:05:09" or "5:09".
+  const lasted = (s) => s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}` : into(s);
   const percent = (part, whole) => {
     if (!whole || !Number.isFinite(part / whole)) return '';
     const p = (100 * part) / whole, a = Math.abs(p), sign = p < 0 ? '−' : '';
@@ -119,7 +132,7 @@
   let shown = null;         // the pick's support, as drawn
   let last = null;          // what's drawn, for the end-to-end checks
   const waited = new WeakSet();   // the class guesses (classes.js) a redraw waits for
-  const fresh = () => ({ view: 'buffers', buffer: '', spell: '', group: 0, open: new Set(), all: false, casts: false });
+  const fresh = () => ({ view: 'buffers', buffer: '', spell: '', group: 0, aura: '', open: new Set(), all: false, casts: false });
   let view = fresh();
 
   const dumps = () => window.ForgeDumps?.list?.() ?? [];
@@ -206,10 +219,11 @@
     const d = event.detail ?? {};
     if (d.tab !== 'support' || !call || !root) return;
     visible = true;
-    if (['view', 'buffer', 'spell', 'group'].some((k) => k in d)) {
+    if (['view', 'buffer', 'spell', 'group', 'aura'].some((k) => k in d)) {
       const buffer = typeof d.buffer === 'string' ? d.buffer : '';
       Object.assign(view, { view: d.view === 'groups' ? 'groups' : 'buffers', buffer,
-        spell: buffer && typeof d.spell === 'string' ? d.spell : '', group: Number(d.group) || 0, casts: false });
+        spell: buffer && typeof d.spell === 'string' ? d.spell : '', group: Number(d.group) || 0,
+        aura: 'aura' in d ? (typeof d.aura === 'string' ? d.aura : '') : view.aura, casts: false });
       if (buffer) view.open.add(buffer);
     }
     if (shown && !dirty) render(shown);
@@ -283,6 +297,8 @@
     const buffers = new Map();   // the buffer's name (UNKNOWN when no one can be named) -> its buffs
     const players = new Map();   // name -> { name, cls, damage, healing, deaths }
     const groups = new Map();    // group id (0: none known) -> its members and support over the pick
+    const auras = new Map();     // caster and aura -> its invokes, time up and whom it likely reached over the pick
+    let recorded = true;         // every picked fight's support has its auras (support built before them has none)
     let seconds = 0;
     const spellOf = (buffer, key) => entry(entry(buffers, buffer || UNKNOWN, () => ({ key: buffer || UNKNOWN, name: buffer,
       spells: new Map() })).spells, key, () => ({ key, spellings: new Map(), giftCast: '', proc: 0, procs: 0, receivers: new Map(),
@@ -350,6 +366,26 @@
           s.touched.add(`${f.number}\n${name}`);
         }
       }
+      if (!d.auras) recorded = false;
+      for (const a of d.auras ?? []) {
+        const caster = names[a.caster], key = names[a.spell];
+        const x = entry(auras, `${caster}\n${key}`, () => ({ id: `${caster} / ${key}`, caster, key, spellings: new Map(), ups: new Map(),
+          seconds: 0, pets: false, receivers: new Map() }));
+        x.spellings.set(names[a.cast], (x.spellings.get(names[a.cast]) ?? 0) + 1);
+        // One invoke can be up in several picked fights: it's the same one where it went up at the same moment.
+        const at = f.start + a.from * 1000;
+        const up = entry(x.ups, at, () => ({ at, end: a.end, to: a.to == null ? null : f.start + a.to * 1000, seconds: 0, fights: [] }));
+        up.seconds += a.seconds;
+        up.fights.push(f);
+        x.seconds += a.seconds;
+        if (a.pets) x.pets = true;
+        for (const r of a.reach) {
+          const name = names[r.receiver];
+          const t = entry(x.receivers, name, () => ({ name, seconds: 0, confirmed: 0 }));
+          t.seconds += r.seconds;
+          t.confirmed += r.confirmed;
+        }
+      }
     }
 
     // The damage of everyone a buff reached, in each fight it reached them.
@@ -367,8 +403,18 @@
       // By the exact procs, then casts: estimates are associations, never a ranking.
       buffers: [...buffers.values()].map((b) => finishBuffer(b, damageOf)).sort((a, b) =>
         (a.key === UNKNOWN) - (b.key === UNKNOWN) || b.exact - a.exact || b.casts - a.casts || byName(a.key, b.key)),
+      // By caster and aura: coverage, never ranked.
+      recorded, auras: [...auras.values()].map(finishAura).sort((a, b) => byName(a.caster, b.caster) || byName(a.key, b.key)),
       groups: finishGroups(groups, overviewData, span)
     };
+  }
+
+  function finishAura(x) {
+    const ups = [...x.ups.values()].sort((a, b) => a.at - b.at);
+    const ends = AURA_END.map((_, i) => ups.filter((u) => u.end === i).length);
+    const receivers = [...x.receivers.values()].sort((a, b) => b.seconds - a.seconds || b.confirmed - a.confirmed || byName(a.name, b.name));
+    return { id: x.id, caster: x.caster, key: x.key, cast: [...x.spellings].sort((a, b) => b[1] - a[1])[0]?.[0] || x.key, ups, ends,
+      seconds: x.seconds, pets: x.pets, receivers, confirmed: receivers.reduce((n, r) => n + r.confirmed, 0) };
   }
 
   function finishBuffer(b, damageOf) {
@@ -484,7 +530,12 @@
           clear: s.estimated ? s.clear : null, few: s.few,
           damage: s.damage, receivers: [...s.receivers.keys()] })) })),
       groups: got.groups.map((g) => ({ id: g.id, name: g.name, number: g.number, source: g.source, members: g.members.map((m) => m.name),
-        damage: g.damage, healing: g.healing, deaths: g.deaths, changes: g.changes.length }))
+        damage: g.damage, healing: g.healing, deaths: g.deaths, changes: g.changes.length })),
+      aura: view.aura,
+      auras: got.recorded ? got.auras.map((a) => ({ caster: a.caster, spell: a.key, cast: a.cast, invokes: a.ups.length,
+        seconds: a.seconds, ends: a.ends, pets: a.pets, confirmed: a.confirmed,
+        ups: a.ups.map((u) => ({ at: stamp(u.at), to: u.to == null ? null : stamp(u.to), end: u.end, seconds: u.seconds })),
+        receivers: a.receivers.map((r) => ({ name: r.name, seconds: r.seconds, confirmed: r.confirmed })) })) : null
     };
   }
 
@@ -523,6 +574,10 @@
   }
 
   function buffersView(got) {
+    return [...buffersTable(got), ...aurasView(got)];
+  }
+
+  function buffersTable(got) {
     const all = got.buffers;
     if (!all.length) {
       return [el('p', { class: 'ac-loading' }, 'No group buff or song that adds procs, crits or damage reached anyone in ' +
@@ -593,6 +648,110 @@
         `Show all ${count(all.length)}`));
     }
     return parts;
+  }
+
+  // ---------- Auras: coverage only ----------
+
+  // An aura invoke's effects as the spell catalog names them ("Aura Effect: Pact of the Wolf IV (Self) - Group Pact of the
+  // Wolf IV (Group) (AAIO…)" is two), each spell worked out once.
+  const effectsOf = new Map();
+  function auraEffects(cast) {
+    if (!effectsOf.has(cast)) {
+      const ask = window.ForgeSpells?.describe;
+      effectsOf.set(cast, !ask ? Promise.resolve([]) : Promise.resolve().then(() => ask(cast)).then((s) => {
+        const line = (s?.effects ?? []).find((e) => e.startsWith('Aura Effect: '));
+        const m = line ? /^Aura Effect: (.*?)\s*\([^()]*\)\s*$/.exec(line) : null;
+        return m ? m[1].split(' - ').map((p) => p.replace(/\s*\([^()]*\)$/, '').trim()).filter(Boolean) : [];
+      }, () => []));
+    }
+    return effectsOf.get(cast);
+  }
+
+  // Who had each aura up and whom it likely reached, never an estimate: receivers log nothing of most auras.
+  function aurasView(got) {
+    const one = got.fights.length === 1;
+    const parts = [el('h3', { class: 'sp-auras-title' }, 'Auras (coverage only)')];
+    if (!got.recorded) {
+      parts.push(el('p', { class: 'notice sp-auras-none' }, `Auras weren't recorded for ${one ? 'this fight' : 'some of these fights'}: ` +
+        'this raid was merged before the tab read them. They will appear after the next merge, for example when someone adds a log.'));
+      return parts;
+    }
+    if (!got.auras.length) {
+      parts.push(el('p', { class: 'ac-loading sp-auras-none' }, `No aura was up in ${one ? 'this fight' : 'these fights'}.`));
+      return parts;
+    }
+    parts.push(el('p', { class: 'hint sp-caveat' }, 'Who had an aura up and whom it likely reached, with ',
+      el('b', {}, 'no damage estimate'), ': receivers log nothing of most auras. An aura is up from its caster\'s invoke until ' +
+      'they die, it fades in their own log or they invoke it again; zoning doesn\'t end it, and when the logs don\'t show it ' +
+      'come down it counts as up to the end of each fight. ', el('b', {}, 'Likely'), ': in its caster\'s group (the Groups ' +
+      'view) while it was up, neither of them dead or known to be elsewhere. ', el('b', {}, 'Confirmed'), ': a receiver\'s own ' +
+      'lines of the procs its effect adds (Frostfell Strike, Mana Reiteration Strike).'));
+    const rows = [];
+    for (const a of got.auras) {
+      const on = view.aura === a.id;
+      const ended = a.ends.map((n, i) => n ? `${AURA_END[i]}${a.ends.filter(Boolean).length > 1 || n > 1 ? ` ${count(n)}` : ''}` : null)
+        .filter(Boolean).join(', ');
+      rows.push(el('tr', { class: `sp-aura${on ? ' on' : ''}`, 'data-aura': a.id },
+        el('td', { class: 'name strong' }, el('button', { type: 'button', class: 'ac-link', 'aria-expanded': on ? 'true' : 'false',
+          title: `${on ? 'Hide' : 'Show'} whom it likely reached and its invokes`,
+          onclick: () => go({ view: 'buffers', buffer: view.buffer, spell: view.spell, aura: on ? '' : a.id }) },
+        `${on ? '▾' : '▸'} ${a.caster}`), classTag(got, a.caster)),
+        el('td', { class: 'name' }, spell(a.key, a.cast), a.pets ? el('span', { class: 'muted' }, ' (pets)') : null),
+        td(count(a.ups.length), 'num'),
+        td(lasted(a.seconds), 'num', `Up ${lasted(a.seconds)} of these fights' ${lasted(got.seconds)}`),
+        td(count(a.receivers.length), 'num', a.receivers.map((r) => r.name).sort(byName).join(', ') || null),
+        td(a.confirmed ? count(a.confirmed) : '—', a.confirmed ? 'num' : 'num muted',
+          a.confirmed ? 'Receivers\' own proc lines of its effect' : 'No receiver\'s proc line of it here (most auras add no procs)'),
+        td(ended, 'muted', a.ends[0] ? AURA_END_TITLE[0] : null)));
+      if (on) rows.push(el('tr', { class: 'sp-detail-row' }, el('td', { colspan: '7' }, auraDetail(got, a))));
+    }
+    parts.push(el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-auras' },
+      el('thead', {}, el('tr', {},
+        th('Caster'), th('Aura'), th('Invokes', 'num', 'Invokes up in these fights (a second press within 10 seconds is the same one)'),
+        th('Time up', 'num', 'How long it was up in these fights'),
+        th('Reached', 'num', 'Players it likely reached or confirmed reaching, the caster not counted'),
+        th('Confirmed procs', 'num', 'Receivers\' own lines of the procs its effect adds'),
+        th('Came down', null, 'How its invokes came down'))),
+      el('tbody', {}, rows))));
+    return parts;
+  }
+
+  function auraDetail(got, a) {
+    const box = el('div', { class: 'sp-detail' });
+    const what = el('span', { class: 'sp-effects' }, '…');
+    auraEffects(a.cast).then((list) => what.replaceChildren(...(list.length
+      ? list.flatMap((name, i) => [i ? ', ' : '', spell(name, name)]) : ['not in the spell catalog'])));
+    box.append(el('p', {}, el('b', {}, 'Effect: '), what, a.pets ? ', for the group\'s pets: those it reached are their owners.' : '.'));
+    box.append(el('p', {}, `${plural(a.ups.length, 'invoke')}, up ${lasted(a.seconds)} of these fights' ${lasted(got.seconds)}. `,
+      el('b', {}, 'No damage estimate'), ': receivers log nothing of most auras, so what it added can\'t be told apart.'));
+    if (a.receivers.length) {
+      box.append(el('h4', {}, `Whom ${a.caster}'s ${a.key} likely reached`),
+        el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-aura-receivers' },
+          el('thead', {}, el('tr', {}, th('Receiver'),
+            th('Likely (same group)', 'num', 'Time in the caster\'s group while it was up, neither of them dead or known to be elsewhere'),
+            th('Confirmed procs', 'num', 'Their own lines of the procs its effect adds: they had it then'))),
+          el('tbody', {}, a.receivers.map((r) => el('tr', { 'data-receiver': r.name },
+            td(r.name, 'name'),
+            td(r.seconds ? lasted(r.seconds) : '—', r.seconds ? 'num' : 'num muted', r.seconds ? null : 'Not in the caster\'s group as far as the logs tell'),
+            td(r.confirmed ? count(r.confirmed) : '—', r.confirmed ? 'num' : 'num muted')))))));
+    } else {
+      box.append(el('p', { class: 'muted' }, 'No one else was in its caster\'s group, or they were dead or elsewhere.'));
+    }
+    const many = got.fights.length > 1;
+    const ups = view.casts ? a.ups : a.ups.slice(0, CAST_ROWS);
+    box.append(el('h4', {}, `${a.caster}'s invokes`), el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-aura-ups' },
+      el('thead', {}, el('tr', {}, th('Invoked'), many ? th('Fights') : null, th('Up here', 'num', 'Its time up in these fights'),
+        th('Came down'))),
+      el('tbody', {}, ups.map((u) => el('tr', {},
+        td(clock(u.at), 'muted'),
+        many ? td(u.fights.map((f) => f.label).join(', '), 'muted sp-fight', u.fights.map((f) => f.label).join(', ')) : null,
+        td(lasted(u.seconds), 'num'),
+        td(`${AURA_END[u.end] ?? ''}${u.to == null ? '' : ` at ${clock(u.to)}`}`, null, AURA_END_TITLE[u.end] ?? null)))))));
+    if (!view.casts && a.ups.length > CAST_ROWS) {
+      box.append(el('button', { type: 'button', class: 'more', onclick: () => { view.casts = true; render(shown); } },
+        `Show all ${count(a.ups.length)} invokes`));
+    }
+    return box;
   }
 
   // The Events tab at a cast's moment, marking the caster's "begins casting" line of that second (a busy second holds

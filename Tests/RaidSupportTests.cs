@@ -44,11 +44,11 @@ public sealed class RaidSupportTests
     private static IEnumerable<UnionEvent> Fight(int from, int to, string who = "Kip") =>
         Enumerable.Range(0, (to - from) / 5 + 1).Select(i => Line(from + i * 5, $"{who} slashes a gnoll for 100 points of damage."));
 
-    private static Raid Raid(IEnumerable<UnionEvent> events) =>
+    private static Raid Raid(IEnumerable<UnionEvent> events, params Boundary[] more) =>
         new("teek", "Aria", Start, End, [],
             new([new("Aria", 0, 9, ""), new("Borin", 0, 9, "")],
                 [.. Raiders.Select(r => Line(0, $"{r} joined the raid.")).Concat(events).OrderBy(e => e.Time)]),
-            [new("Aria", Start, "You have entered The Grounds.", EventKind.Zone)]);
+            [.. more.Prepend(new("Aria", Start, "You have entered The Grounds.", EventKind.Zone)).OrderBy(b => b.Time)]);
 
     // Groups as a raid dump gave them all raid: each array one group, numbered from 1.
     private static GroupTimeline Groups(params string[][] groups) =>
@@ -220,6 +220,65 @@ public sealed class RaidSupportTests
         Assert.AreEqual(2, fights.Length);
         Assert.AreEqual(0, fights.Sum(f => f.Gifts.Length));
         Assert.AreEqual(1, fights[1].Casts.Length);
+    }
+
+    // Each aura as "caster invoke from to end seconds", then its receivers as "receiver seconds/confirmed".
+    private static string Aura(SupportFight fight, SupportAura aura) =>
+        $"{Name(fight, aura.Caster)} {Name(fight, aura.Spell)} {aura.From} {aura.To?.ToString() ?? "-"} {aura.End} {aura.Seconds}: " +
+        string.Join(", ", aura.Reach.Select(r => $"{Name(fight, r.Receiver)} {r.Seconds}/{r.Confirmed}"));
+
+    [TestMethod]
+    public void AnAuraReachesItsCastersGroupWhileNeitherIsDeadOrElsewhereAndEndsWithItsCastersDeathNotZoning()
+    {
+        Boundary Zone(int second, string who, string zone) => new(who, Start.AddSeconds(second), $"You have entered {zone}.", EventKind.Zone);
+        var fight = RaidSupport.Build(new Analysis(Raid([
+            .. Fight(590, 900),
+            Line(600, "Cleo begins casting Frostfell Aura Rk. II."),
+            Proc(620, "Dara", "Frostfell Strike II"),
+            // Cleo's own proc line isn't a receiver's.
+            Proc(630, "Cleo", "Frostfell Strike II"),
+            Line(700, "Eno has been slain by a gnoll!"),
+            Line(750, "Eno slashes a gnoll for 100 points of damage."),
+            Line(800, "Cleo has been slain by a gnoll!"),
+            // After the aura came down.
+            Proc(810, "Dara", "Frostfell Strike II")
+        ], Zone(650, "Dara", "Guild Lobby"), Zone(700, "Dara", "The Grounds"), Zone(700, "Cleo", "The Grounds"))),
+            Groups(["Cleo", "Dara", "Eno"], ["Fay"]), Spells).Single();
+        Assert.AreEqual("Cleo Frostfell Aura 10 210 1 200: Dara 150/1, Eno 150/0", Aura(fight, fight.Auras!.Single()));
+        Assert.AreEqual(RaidSupport.AuraDied, fight.Auras![0].End);
+        Assert.AreEqual("Frostfell Aura Rk. II", Name(fight, fight.Auras[0].Cast));
+        Assert.IsNull(fight.Auras[0].Pets);
+    }
+
+    [TestMethod]
+    public void AnInterruptedInvokePutsNoAuraUpASecondPressIsTheSameAuraAndTheNextInvokeEndsIt()
+    {
+        var fight = Build([
+            .. Fight(590, 900),
+            Line(600, "Cleo begins casting Frostfell Aura Rk. II."),
+            Line(602, "Cleo's Frostfell Aura Rk. II spell is interrupted."),
+            Line(620, "Cleo begins casting Frostfell Aura Rk. II."),
+            Line(623, "Cleo begins casting Frostfell Aura Rk. II."),
+            Line(800, "Cleo begins casting Frostfell Aura Rk. II.")
+        ], Groups(["Cleo", "Dara"])).Single();
+        CollectionAssert.AreEqual(new[] { "Cleo Frostfell Aura 30 210 3 180: Dara 180/0", "Cleo Frostfell Aura 210 - 0 100: Dara 100/0" },
+            fight.Auras!.Select(a => Aura(fight, a)).ToArray());
+    }
+
+    [TestMethod]
+    public void AnAuraFadingInItsCastersOwnLogComesDown()
+    {
+        var raid = Raid([.. Fight(590, 900), Line(600, "Cleo begins casting Frostfell Aura Rk. II.")]) with
+        {
+            OwnEffects =
+            [
+                // The aura it replaced.
+                new("Cleo", Start.AddSeconds(601), "Frostfell Aura Effect II", 0, "The chill fades."),
+                new("Cleo", Start.AddSeconds(700), "Frostfell Aura Effect II", 0, "The chill fades.")
+            ]
+        };
+        var fight = RaidSupport.Build(new Analysis(raid), Groups(["Cleo", "Dara"]), Spells).Single();
+        Assert.AreEqual("Cleo Frostfell Aura 10 110 2 100: Dara 100/0", Aura(fight, fight.Auras!.Single()));
     }
 
     [TestMethod]

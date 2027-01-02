@@ -30,6 +30,9 @@ public static class RaidSupport
     // How a cast's reach is known (SupportFight.Casts): its landings, its caster's group (the logs show none of its
     // landings), or everyone nearby (after Tranquil Blessings or Mass Group Buff).
     public const int ByLandings = 0, ByGroup = 1, ByMass = 2;
+    // How an aura came down (SupportAura.End): the logs don't show it, its caster died, it faded in its caster's own log, or
+    // its caster invoked it again.
+    public const int AuraEndNotSeen = 0, AuraDied = 1, AuraFaded = 2, AuraInvokedAgain = 3;
     // For each attack, the swings either side, and crits and other hits either side, each part of an estimate needs.
     private const int MinSide = 10, MinCrits = 5, MinHits = 5;
     // Procs and heal ticks a buff's measured duration needs (Reader.Durations).
@@ -43,6 +46,34 @@ public static class RaidSupport
     // The modifiers (EqParser) of a crit a crit buff makes likelier or bigger, and of the special hits it doesn't change.
     private static readonly string[] CritTags = ["Critical", "Crippling Blow"];
     private static readonly string[] SpecialTags = ["Finishing Blow", "Deadly Strike", "Headshot", "Assassinate", "Slay Undead", "Decapitate"];
+
+    // An aura the Support tab shows as coverage only (SupportAura): its invoke as shown (Key), the effects it puts on its
+    // caster's group (the spell catalog's "Aura Effect:" line; their fading in the caster's own log ends it too), the procs
+    // that effect adds (a receiver's own line of one shows they had it) and whether it's for their pets instead.
+    private sealed record AuraKind(string Invoke, string[] Effects, string[] Procs, bool Pets = false);
+
+    // Checked in the logs and the game's spell files; item circles and stationary traps are left out.
+    private static readonly AuraKind[] Auras =
+    [
+        new("Invoke Pact of the Wolf", ["Pact of the Wolf", "Group Pact of the Wolf"], []),
+        new("Aura of the Composer", ["Aura of the Composer Effect"], []),
+        new("Aura of Renewal", ["Aura of Renewal Effect"], []),
+        new("Aura of the Pious", ["Aura of the Pious Effect"], []),
+        new("Circle of Divinity", ["Divinity Effect"], []),
+        new("Aura of Life", ["Aura of Life Effect"], []),
+        new("Frostfell Aura", ["Frostfell Aura Effect"], ["Frostfell Strike"]),
+        new("Wildfire Aura", ["Wildfire Aura Effect"], ["Wildfire Aura Strike"]),
+        new("Twincast Aura", ["Twincast Effect"], []),
+        new("Mana Reiteration Aura", ["Mana Reiteration"], ["Mana Reiteration Strike", "Mana Re-Reiteration"]),
+        new("Arcane Distillect", ["Arcane Distillect Effect"], [], Pets: true),
+        new("Champion's Aura", ["Champion's Aura Effect"], []),
+        new("Master's Aura", ["Master's Aura Effect"], []),
+        new("Bloodlust Aura", ["Bloodlust Aura Effect"], []),
+        new("Blessed Aura", ["Blessed Aura Effect"], [])
+    ];
+
+    // An invoke this soon after the last is a second press of it, and the caster's interrupt this soon cancels it.
+    private static readonly TimeSpan AuraRepeat = TimeSpan.FromSeconds(10);
 
     public static SupportFight[] Build(Analysis view, IReadOnlyList<PlacedDump> dumps) =>
         Build(view, RaidGroups.Build(view.Raid, dumps), SupportSpells.Game);
@@ -96,6 +127,9 @@ public static class RaidSupport
 
     // A proc's damage, and who gave its holder the buff ("" when unknown).
     private sealed record Proc(DateTime Time, string Holder, string Buffer, string Key, string Spell, long Amount);
+
+    // An aura up from Start (its invoke) to End (null: the logs don't show it come down), How it came down (AuraDied ...).
+    private sealed record AuraSpan(string Caster, AuraKind Kind, string Spell, DateTime Start, DateTime? End, int How);
 
     // A player's damage line a buff can change: its attack, and its kind ('m' melee, 's' spell, 'd' damage over time).
     private readonly record struct Swing(DateTime Time, int Skill, char Kind, long Amount, bool Crit);
@@ -155,6 +189,11 @@ public static class RaidSupport
         private readonly List<Proc> procs = [];
         // Group buffs' durations as the logs show them, where longer than listed (Durations), by Key.
         private readonly Dictionary<string, int> lasting = new(Names);
+        private readonly List<AuraSpan> auras = [];
+        // Each aura's procs (by its Invoke): when, and the player whose line it was.
+        private readonly Dictionary<string, List<(DateTime Time, string Holder)>> auraProcs = new(Names);
+        // When each player was dead or known to be elsewhere (Away), worked out when first asked.
+        private Dictionary<string, List<(DateTime From, DateTime To)>>? away;
 
         public Reader(Analysis view, GroupTimeline groups, SupportSpells spells)
         {
@@ -174,6 +213,7 @@ public static class RaidSupport
             Ticks();
             Swings();
             Procs();
+            Up();
         }
 
         // The player a name is, or whose pet it is; null for anyone else.
@@ -494,6 +534,211 @@ public static class RaidSupport
             return ownGroup.GetValueOrDefault(receiver) ?? [];
         }
 
+        // Every aura put up (Auras): from its invoke to its caster's death, its fading in the caster's own log or their next
+        // invoke of it, whichever comes first; zoning doesn't end one, and an end the logs don't show stays unknown. A cast
+        // start isn't a landing: an invoke its caster's interrupt of it cancels puts none up, and one within AuraRepeat of
+        // the last is a second press of it.
+        private void Up()
+        {
+            var kinds = Auras.ToDictionary(k => k.Invoke, Names);
+            var interrupts = new Dictionary<(string, string), List<DateTime>>(PairComparer.Instance);
+            var deaths = new Dictionary<string, List<DateTime>>(Names);
+            foreach (var item in raid.Result.Events)
+            {
+                var e = item.Representative;
+                if (e.Kind == EventKind.Interrupt && e.Spell is { } cut && kinds.ContainsKey(Key(cut)))
+                    Entry(interrupts, (e.Actor, Key(cut))).Add(item.Time);
+                else if (e.Kind == EventKind.Death && side.Players.Contains(e.Target))
+                    Entry(deaths, e.Target).Add(item.Time);
+                else if (e.Kind == EventKind.Damage && side.Players.Contains(e.Actor) && Breakdowns.SpellOf(e) is { Length: > 0 } proc &&
+                         Auras.FirstOrDefault(k => k.Procs.Contains(Key(proc), Names)) is { } kind)
+                    Entry(auraProcs, kind.Invoke).Add((item.Time, e.Actor));
+            }
+            var fades = new Dictionary<(string, string), List<DateTime>>(PairComparer.Instance);
+            foreach (var own in raid.OwnEffects)
+            {
+                if (own is not { Amount: 0, Target.Length: 0, Spell: { } spell }) continue;
+                foreach (var part in spell.Split(" / "))
+                    if (Auras.FirstOrDefault(k => Names.Equals(k.Invoke, Key(part)) || k.Effects.Contains(Key(part), Names)) is { } kind)
+                        Entry(fades, (own.Character, kind.Invoke)).Add(own.Time);
+            }
+            var invokes = casts.Where(c => side.Players.Contains(c.Actor) && kinds.ContainsKey(Key(c.Spell)))
+                .GroupBy(c => (c.Actor, Key(c.Spell)), PairComparer.Instance);
+            foreach (var invoke in invokes)
+            {
+                var (caster, key) = invoke.Key;
+                var list = invoke.OrderBy(c => c.Time).ToArray();
+                var cuts = interrupts.GetValueOrDefault((caster, key)) ?? [];
+                var starts = new List<RaidGroups.CastLine>();
+                for (var i = 0; i < list.Length; i++)
+                {
+                    var until = list[i].Time + AuraRepeat;
+                    if (i + 1 < list.Length && list[i + 1].Time < until) until = list[i + 1].Time;
+                    if (cuts.Any(t => t >= list[i].Time && t < until)) continue;
+                    if (starts.Count > 0 && list[i].Time - starts[^1].Time <= AuraRepeat) continue;
+                    starts.Add(list[i]);
+                }
+                var died = deaths.GetValueOrDefault(caster) ?? [];
+                var faded = fades.GetValueOrDefault((caster, key)) ?? [];
+                for (var i = 0; i < starts.Count; i++)
+                {
+                    var from = starts[i].Time;
+                    DateTime? end = null;
+                    var how = AuraEndNotSeen;
+                    void Sooner(DateTime? time, int reason)
+                    {
+                        if (time is { } t && (end is null || t < end)) (end, how) = (t, reason);
+                    }
+                    Sooner(died.Where(t => t > from).Select(t => (DateTime?)t).FirstOrDefault(), AuraDied);
+                    // A fade just after an invoke is the aura it replaced.
+                    Sooner(faded.Where(t => t > from + AuraRepeat).Select(t => (DateTime?)t).FirstOrDefault(), AuraFaded);
+                    if (i + 1 < starts.Count) Sooner(starts[i + 1].Time, AuraInvokedAgain);
+                    auras.Add(new(caster, kinds[key], starts[i].Spell, from, end, how));
+                }
+            }
+            auras.Sort((a, b) => a.Start.CompareTo(b.Start));
+        }
+
+        private static List<TValue> Entry<TKey, TValue>(Dictionary<TKey, List<TValue>> map, TKey key) where TKey : notnull
+        {
+            if (!map.TryGetValue(key, out var list)) map[key] = list = [];
+            return list;
+        }
+
+        // When a player was away from an aura, in time order: dead (from their death to their next line of their own, zoning
+        // in or being resurrected), or known to be elsewhere (their own log in another zone than the raid's, or released to
+        // their bind point until they zone in again).
+        private List<(DateTime From, DateTime To)> Away(string player)
+        {
+            if (away is null)
+            {
+                var spans = new Dictionary<string, List<(DateTime From, DateTime To)>>(Names);
+                var dead = new Dictionary<string, DateTime>(Names);
+                void Back(string who, DateTime time)
+                {
+                    // A line in the same second as the death was written before it.
+                    if (dead.TryGetValue(who, out var since) && time > since)
+                    {
+                        dead.Remove(who);
+                        Entry(spans, who).Add((since, time));
+                    }
+                }
+                var revived = raid.Boundaries.Where(b => b.Kind is EventKind.Zone or EventKind.Resurrection).ToArray();
+                var next = 0;
+                foreach (var item in raid.Result.Events)
+                {
+                    for (; next < revived.Length && revived[next].Time <= item.Time; next++) Back(revived[next].Character, revived[next].Time);
+                    var e = item.Representative;
+                    if (e.Kind == EventKind.Death && side.Players.Contains(e.Target)) dead.TryAdd(e.Target, item.Time);
+                    // Their own doing, not a damage or heal over time of theirs still ticking.
+                    else if (e.Kind is EventKind.Cast or EventKind.Ability or EventKind.Interrupt ||
+                             e.Kind == EventKind.Damage && Breakdowns.SpellOf(e).Length == 0) Back(e.Actor, item.Time);
+                }
+                for (; next < revived.Length; next++) Back(revived[next].Character, revived[next].Time);
+                foreach (var (who, since) in dead) Entry(spans, who).Add((since, raid.End));
+                var zones = raid.Zones;
+                string? RaidZone(DateTime time)
+                {
+                    string? at = null;
+                    foreach (var z in zones)
+                        if (z.Time <= time) at = z.Text;
+                        else break;
+                    return at;
+                }
+                foreach (var own in raid.Boundaries.Where(b => b.Kind is EventKind.Zone or EventKind.Loading or EventKind.Release)
+                             .GroupBy(b => b.Character, Names))
+                {
+                    var mine = own.OrderBy(b => b.Time).ToArray();
+                    var times = mine.Select(b => b.Time).Concat(zones.Select(z => z.Time)).Distinct().Order().ToArray();
+                    string? at = null;
+                    var released = false;
+                    DateTime? gone = null;
+                    var m = 0;
+                    foreach (var time in times)
+                    {
+                        for (; m < mine.Length && mine[m].Time <= time; m++)
+                        {
+                            if (mine[m].Kind == EventKind.Release) released = true;
+                            else if (mine[m].Kind == EventKind.Loading) at = null;
+                            else (at, released) = (mine[m].Text, false);
+                        }
+                        var there = RaidZone(time);
+                        var off = released || at is not null && there is not null && !Names.Equals(at, there);
+                        if (off && gone is null) gone = time;
+                        else if (!off && gone is { } left)
+                        {
+                            Entry(spans, own.Key).Add((left, time));
+                            gone = null;
+                        }
+                    }
+                    if (gone is { } still) Entry(spans, own.Key).Add((still, raid.End));
+                }
+                away = spans.ToDictionary(p => p.Key, p => Merge(p.Value), Names);
+            }
+            return away.GetValueOrDefault(player) ?? [];
+        }
+
+        private static List<(DateTime From, DateTime To)> Merge(List<(DateTime From, DateTime To)> list)
+        {
+            var merged = new List<(DateTime From, DateTime To)>();
+            foreach (var (from, to) in list.OrderBy(s => s.From))
+                if (merged.Count > 0 && from <= merged[^1].To) merged[^1] = (merged[^1].From, to > merged[^1].To ? to : merged[^1].To);
+                else merged.Add((from, to));
+            return merged;
+        }
+
+        // The parts of a stretch outside some others (in time order, none overlapping).
+        private static IEnumerable<(DateTime From, DateTime To)> Outside(DateTime from, DateTime to, List<(DateTime From, DateTime To)> others)
+        {
+            foreach (var (a, b) in others)
+            {
+                if (b <= from) continue;
+                if (a >= to) break;
+                if (a > from) yield return (from, a);
+                from = b;
+                if (from >= to) yield break;
+            }
+            if (from < to) yield return (from, to);
+        }
+
+        // An aura in a fight: how long it was up in it, and whom it likely reached (its caster's group then, not dead or
+        // known to be elsewhere, while its caster wasn't either), with the proc lines of its effect that confirm it.
+        private SupportAura Aura(AuraSpan aura, Period period, Breakdowns.Table table)
+        {
+            var from = aura.Start > period.Start ? aura.Start : period.Start;
+            var to = aura.End is { } end && end < period.End ? end : period.End;
+            var likely = new Dictionary<string, double>(Names);
+            foreach (var stint in groups.Stints.Where(s => Names.Equals(s.Player, aura.Caster) && s.Start < to && s.End > from))
+                foreach (var (a, b) in Outside(stint.Start > from ? stint.Start : from, stint.End < to ? stint.End : to, Away(aura.Caster)))
+                    foreach (var mate in byGroup[stint.Group].Where(s => !Names.Equals(s.Player, aura.Caster) && s.Start < b && s.End > a))
+                        foreach (var (c, d) in Outside(mate.Start > a ? mate.Start : a, mate.End < b ? mate.End : b, Away(mate.Player)))
+                            likely[mate.Player] = likely.GetValueOrDefault(mate.Player) + (d - c).TotalSeconds;
+            var confirmed = new Dictionary<string, int>(Names);
+            foreach (var (time, holder) in auraProcs.GetValueOrDefault(aura.Kind.Invoke) ?? [])
+                if (time >= from && time <= to && Gave(aura, holder, time)) confirmed[holder] = confirmed.GetValueOrDefault(holder) + 1;
+            int At(DateTime time) => (int)Math.Floor((time - period.Start).TotalSeconds);
+            var reach = likely.Keys.Concat(confirmed.Keys).Distinct(Names)
+                .Select(p => (Player: p, Seconds: (int)Math.Round(likely.GetValueOrDefault(p)), Confirmed: confirmed.GetValueOrDefault(p)))
+                .Where(r => r.Seconds > 0 || r.Confirmed > 0)
+                .OrderByDescending(r => r.Seconds).ThenByDescending(r => r.Confirmed).ThenBy(r => r.Player, Names)
+                .Select(r => new SupportReach(table.Name(r.Player), r.Seconds, r.Confirmed)).ToArray();
+            return new(table.Name(aura.Caster), table.Text(aura.Kind.Invoke), table.Text(aura.Spell), At(aura.Start),
+                aura.End is { } e ? At(e) : null, aura.How, (int)Math.Round((to - from).TotalSeconds), aura.Kind.Pets ? true : null, reach);
+        }
+
+        // Whether a proc line of an aura's effect was this aura's: not its caster's own, and the only one of it up then, else
+        // the only one up whose caster was in the holder's group.
+        private bool Gave(AuraSpan aura, string holder, DateTime time)
+        {
+            if (Names.Equals(holder, aura.Caster)) return false;
+            var up = auras.Where(a => a.Kind == aura.Kind && a.Start <= time && (a.End is not { } end || end >= time)).ToArray();
+            if (up.Any(a => Names.Equals(a.Caster, holder))) return false;
+            if (up.Length == 1) return up[0] == aura;
+            var group = GroupOf(holder, time);
+            var near = group is null ? [] : up.Where(a => GroupOf(a.Caster, time) == group).ToArray();
+            return near.Length == 1 && near[0] == aura;
+        }
+
         public SupportFight[] Fights()
         {
             var periods = view.Periods;
@@ -580,8 +825,10 @@ public static class RaidSupport
             }
             var castRows = fightCasts.Select(c => (int[])[table.Name(c.Caster), table.Text(c.Key), table.Text(c.Spell),
                 (int)Math.Floor((c.Time - period.Start).TotalSeconds), c.How, .. c.Reached.Select(table.Name)]).ToArray();
+            var up = auras.Where(a => a.Start <= period.End && (a.End is not { } end || end > period.Start))
+                .OrderBy(a => a.Caster, Names).ThenBy(a => a.Kind.Invoke, Names).ThenBy(a => a.Start).Select(a => Aura(a, period, table)).ToArray();
             return new(number, period.Start.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-                (int)(period.End - period.Start).TotalSeconds + 1, table.ToArray(), rows, fightGroups, [.. rowsOut], castRows);
+                (int)(period.End - period.Start).TotalSeconds + 1, table.ToArray(), rows, fightGroups, [.. rowsOut], castRows, up);
         }
 
         // What a buffer's holds (mine) on a receiver added to the receiver's swings (own) in the fight, against the
@@ -707,9 +954,23 @@ public static class RaidSupport
 // as in FightViews. Names holds every string the rows use (players in the raid's spelling, spells); the numbers that name
 // something are indexes into it. Casts: one row per cast of a group buff that buffed the fight, [caster, spell as shown,
 // spell as cast, seconds after Start it began (below zero before the fight), how its reach is known (RaidSupport.ByLandings,
-// ByGroup or ByMass), then everyone else it reached].
+// ByGroup or ByMass), then everyone else it reached]. Auras: those up in the fight, coverage only (null in support built
+// before auras were read, which the page says weren't recorded).
 public sealed record SupportFight(int Number, string Start, int Seconds, string[] Names, SupportPlayer[] Players,
-    SupportGroup[] Groups, SupportGift[] Gifts, int[][] Casts);
+    SupportGroup[] Groups, SupportGift[] Gifts, int[][] Casts, SupportAura[]? Auras = null);
+
+// An aura up in a fight (RaidSupport): Caster, Spell (its invoke as shown) and Cast (as cast), From and To the seconds after
+// the fight's Start it went up and came down (below zero before it, past its Seconds after; To null when the logs don't show
+// it come down, so within the fight it ran to the fight's end), End how it came down (RaidSupport.AuraEndNotSeen, AuraDied,
+// AuraFaded or AuraInvokedAgain), Seconds how long it was up in the fight, Pets true when its effect is for the group's pets,
+// and Reach whom it likely reached. Receivers log nothing of most auras, so it has no damage estimate.
+public sealed record SupportAura(int Caster, int Spell, int Cast, int From, int? To, int End, int Seconds, bool? Pets,
+    SupportReach[] Reach);
+
+// A player an aura likely reached in a fight: Seconds in its caster's group while it was up, neither of them dead or known to
+// be elsewhere (likely, same group); Confirmed the lines of its effect's procs they made then, the only sign receivers log of
+// most auras.
+public sealed record SupportReach(int Receiver, int Seconds, int Confirmed);
 
 // A player in the fight, their pets' numbers in theirs: their group's Id in the fight (where they were longest; 0 in none
 // known), damage, healing, deaths, and class when a raid dump gives it ("" otherwise).
