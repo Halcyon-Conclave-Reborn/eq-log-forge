@@ -8,7 +8,9 @@
 // as columns over a string table, and only once this view is on screen. Big fights hold tens of thousands of lines, so the
 // list draws only the rows in view, and filtering runs over the columns.
 //   ForgeViews.events.show(call, result, options) / clear()
-// 'forge:open' with { tab: 'events', fight, at, actor, target, kind } shows that fight from that moment with those filters.
+// 'forge:open' with { tab: 'events', fight, at, actor, target, kind } shows that fight from that moment with those filters;
+// with mark: { kind, actor, target } as well (any of them), it marks the first row of that second that matches, without
+// filtering (a busy second holds hundreds of rows), else the first row of that second.
 (function () {
   'use strict';
 
@@ -80,7 +82,7 @@
   let shown = [];       // per scope fight: Int32Array of the rows that pass the filters
   let starts = [];      // where each fight's rows begin in the list
   let total = 0;
-  let focus = null;     // { fight, row, at } the row to mark (row -1: the first shown at or after at)
+  let focus = null;     // { fight, row, at, mark } the row to mark (row -1: the first shown at or after at, see reveal)
   let refreshes = 0;   // bumps with every refresh, so only the latest one draws
   let drawn = 0;        // how many times the list was filtered, so the checks can wait for it
   const filters = { kinds: null, actor: '', target: '', pets: true, search: '' };
@@ -517,7 +519,8 @@
     breakdown.open({ ...context, actor, tab });
   }
 
-  // Scrolls the marked row into the middle of the list; a row asked for by time is the first shown at or after it.
+  // Scrolls the marked row into the middle of the list; a row asked for by time is the first shown at or after it, or the
+  // first of that second that matches focus.mark.
   function reveal() {
     const s = scope.findIndex((x) => x.f.number === focus.fight);
     if (s < 0) return;
@@ -527,6 +530,8 @@
     if (focus.row < 0) {
       while (at < rows.length && f.start + f.data.at[rows[at]] * 1000 < focus.at) at++;
       if (at >= rows.length) return;
+      const found = focus.mark ? marked(f, rows, at) : -1;
+      if (found >= 0) at = found;
       focus.row = rows[at];
     } else {
       while (at < rows.length && rows[at] < focus.row) at++;
@@ -536,9 +541,23 @@
     parts.scroll.scrollTop = Math.max(0, top);
   }
 
+  // Where in rows (from the first at the asked-for moment) the first row of that second matching focus.mark is; -1 if none.
+  function marked(f, rows, from) {
+    const d = f.data, { kind, actor, target } = focus.mark;
+    const second = d.at[rows[from]];
+    for (let k = from; k < rows.length && d.at[rows[k]] === second; k++) {
+      const i = rows[k];
+      if (kind && d.kinds[d.kind[i]] !== kind) continue;
+      if (actor && (d.actor[i] < 0 || f.lower[d.actor[i]] !== actor)) continue;
+      if (target && (d.target[i] < 0 || f.lower[d.target[i]] !== target)) continue;
+      return k;
+    }
+    return -1;
+  }
+
   // A 'forge:open' for this tab: that fight (or the one at that moment), from that moment, with those filters.
   function apply(detail) {
-    const { fight: number, at, actor, target, kind } = detail;
+    const { fight: number, at, actor, target, kind, mark } = detail;
     filters.actor = typeof actor === 'string' ? actor : '';
     filters.target = typeof target === 'string' ? target : '';
     filters.kinds = typeof kind === 'string' && KINDS[kind] ? new Set([kind]) : null;
@@ -547,7 +566,15 @@
     const f = list?.fights.find((x) => x.number === Number(number)) ??
       (Number.isFinite(when) ? list?.fights.find((x) => parse(x.start) <= when && parse(x.end) >= when) : null);
     if (f) range = { from: parse(f.start), to: parse(f.end) };
-    focus = f && Number.isFinite(when) ? { fight: f.number, row: -1, at: when } : null;
+    const text = (x) => typeof x === 'string' && x ? x.toLowerCase() : '';
+    // From the address (tabs.js) the mark comes back as the JSON it was written as.
+    let asked = mark;
+    if (typeof asked === 'string') {
+      try { asked = JSON.parse(asked); } catch { asked = null; }
+    }
+    const wanted = asked && typeof asked === 'object' ? { kind: text(asked.kind), actor: text(asked.actor), target: text(asked.target) } : null;
+    focus = f && Number.isFinite(when)
+      ? { fight: f.number, row: -1, at: when, mark: wanted && (wanted.kind || wanted.actor || wanted.target) ? wanted : null } : null;
   }
 
   document.addEventListener('forge:open', (event) => {
