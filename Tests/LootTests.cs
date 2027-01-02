@@ -99,6 +99,7 @@ public sealed class LootTests
         Assert.AreEqual(1, view.Groups.Count);
         // Eve's need win was never seen looted, so its group is hidden but isn't counted as a trash corpse.
         Assert.AreEqual((3, 1, 4), (view.HiddenGroups, view.HiddenUnseen, view.HiddenItems));
+        Assert.AreEqual("Odd Stone", view.NotLooted.Single().Item);
         CollectionAssert.AreEqual(new[]
         {
             new LootTrashNeed(tail.Id, tail.Time, "Rat Tail", 1, "Cal", "A rat's corpse"),
@@ -107,8 +108,8 @@ public sealed class LootTests
         CollectionAssert.AreEqual(new LootPlayer[]
         {
             new("Cal", 1, 0, 0, 0, 0, 1, false, 1),
-            // Dee looted one of her two spider legs.
-            new("Dee", 0, 0, 0, 0, 0, 0, false, 1, NotLooted: 1),
+            // Dee looted one of her two spider legs. Only the need on trash is flagged.
+            new("Dee", 0, 0, 0, 0, 0, 0, false, 1),
             // Never seen looting her win, which is hidden with its group.
             new("Eve", 0, 0, 0, 0, 0, 0, false, 0, NotLooted: 1)
         }, view.Players.ToArray());
@@ -116,12 +117,33 @@ public sealed class LootTests
         // Showing everything adds trash items but never trash need wins to the limit.
         var all = ledger.View(new(1, [], true));
         Assert.AreEqual(2, all.TrashNeeds.Count);
+        Assert.AreEqual("Odd Stone", all.NotLooted.Single().Item);
+        Assert.AreEqual(1, all.Groups.SelectMany(g => g.Items).Single(a => a.Id == leg.Id).NeverLooted);
         CollectionAssert.AreEqual(new LootPlayer[]
         {
             new("Cal", 1, 0, 0, 0, 0, 2, false, 1),
-            new("Dee", 0, 1, 0, 0, 0, 3, false, 1, NotLooted: 1),
+            new("Dee", 0, 1, 0, 0, 0, 3, false, 1),
             new("Eve", 0, 0, 0, 0, 0, 1, false, 0, NotLooted: 1)
         }, all.Players.ToArray());
+    }
+
+    [TestMethod]
+    public void MissingLootSkipsTrashButKeepsBossCorpsesAndRaidRewardsWithNoDirectSource()
+    {
+        var ledger = Build(Zero,
+            (0, Defeated("Lord Bat", "Bob")), (5, "--Bob has looted a Fang from Lord Bat's corpse.--"),
+            (6, "A Crown was given to Bob."),
+            (240, "--Bob has looted a Tooth from a goblin's corpse.--"),
+            (300, "--Bob has looted a Ring from an ornate chest .--"),
+            // The goblin visit spans the hand-outs. Timing alone doesn't prove the key and rune were trash.
+            (500, "A Sanctum Key was given to Cal."),
+            (501, "A Minor Tangible Dream Fragment was given to Cal."),
+            (502, "Dee won the greed roll on 1 item(s): Greater Nebulous Dream Fragment with a roll of 20."),
+            (600, "--Bob has looted a Tooth from a goblin's corpse.--"));
+
+        CollectionAssert.AreEqual(new[] { "Crown", "Sanctum Key", "Minor Tangible Dream Fragment" },
+            ledger.View(null).NotLooted.Select(n => n.Item).ToArray());
+        Assert.IsFalse(ledger.View(null).Players.Any(p => p.Player == "Dee"));
     }
 
     [TestMethod]

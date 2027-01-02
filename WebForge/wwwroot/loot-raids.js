@@ -221,7 +221,7 @@
         p.needsBy.push({ raid, n });
         if (settings.needLimit > 0 && n > settings.needLimit) p.over++;
       }
-      for (const n of loot.notLooted ?? []) {
+      for (const n of window.ForgeRaidsUi.unlootedAwards(loot, kinds.isRune, kinds.isKey) ?? []) {
         never.push({ raid, ...n });
         person(n.player).never += n.count;
       }
@@ -341,7 +341,7 @@
       .sort((a, b) => b.raid.start.localeCompare(a.raid.start) || a.time.localeCompare(b.time));
     const copies = list.reduce((n, x) => n + x.count, 0);
     return section('lr-never', 'Handed out or won but never looted', copies ? plural(copies, 'item') : '',
-      el('p', { class: 'hint' }, 'No log saw them loot these afterwards in that raid, so check they really have them. Times ' +
+      el('p', { class: 'hint' }, 'No log saw them loot these afterwards in that raid. Ordinary trash is left out. Times ' +
         'are on the raid\'s own clock, as its Loot view shows them.'),
       list.length ? el('div', { class: 'scroll' }, el('table', { class: 'grid lr-table', id: 'lr-never-table' },
         el('thead', {}, el('tr', {}, ['When', 'Raid', 'Person', 'Item', 'How', 'From'].map((h) => el('th', {}, h)))),
@@ -353,7 +353,7 @@
           el('td', {}, n.item, n.count > 1 ? el('span', { class: 'muted' }, ` ×${n.count}`) : null),
           el('td', {}, pill(n.method)),
           el('td', {}, n.source || none('not seen')))))))
-        : el('p', { class: 'notice' }, 'Nothing: everything handed out or won here was looted.'));
+        : el('p', { class: 'notice' }, 'No missing pickups to check.'));
   }
 
   // ---------- Spell runes each class can use ----------

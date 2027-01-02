@@ -78,7 +78,7 @@ public sealed record LootSettings(int NeedLimit = 0, string[]? Ignore = null, bo
 
 // Need counts need wins on chest and boss loot only, the loot the need limit is about, and never spell runes (the guild's
 // rule); TrashNeed counts need wins on trash, shown or not. Runes and Keys count the copies of spell runes and keys among
-// the shown items; NotLooted counts the copies never looted, shown or not. A copy looted too late to join its win or
+// the shown items; NotLooted counts the copies in the missing-loot notice. A copy looted too late to join its win or
 // hand-out counts once, with that award (LootAward.Settles).
 public sealed record LootPlayer(string Player, int Need, int Greed, int Random, int HandedOut, int Looted, int Items, bool OverLimit,
     int TrashNeed = 0, int Runes = 0, int Keys = 0, int NotLooted = 0);
@@ -93,8 +93,8 @@ public sealed record LootNotLooted(string Id, DateTime Time, string Item, int Co
 // What the Loot view shows for one raid with the reader's settings. Ignored lists the shown items that match the
 // ignore list, which only happens when everything is shown. TrashNeeds lists every need win on trash, even hidden or
 // ignored ones. HiddenGroups counts every hidden chest-less group: trash corpses and, HiddenUnseen of them, loot whose
-// source no log saw. Kinds are the spell runes and keys it was made with; NotLooted lists every award with copies never
-// looted, even hidden or ignored ones.
+// source no log saw. Kinds are the spell runes and keys it was made with; NotLooted leaves ordinary trash out of the
+// notice, without changing the pickup status of the individual awards.
 public sealed record LootView(string Id, string Reference, DateTime Start, DateTime End, LootSettings Settings,
     IReadOnlyList<LootGroup> Groups, IReadOnlyList<LootPlayer> Players, IReadOnlyList<string> Ignored,
     int HiddenGroups, int HiddenItems, int IgnoredItems, IReadOnlyList<LootMasterLooter> MasterLooters,
@@ -502,7 +502,9 @@ public sealed partial record LootLedger(string Id, string Reference, DateTime St
             .Where(x => x.Award.Method != LootMethod.Unclaimed && x.Award.Player.Length > 0 && !skip.Contains(x.Award.Id) &&
                 Own(x.Award) > 0)
             .ToArray();
-        var notLooted = Groups.SelectMany(g => g.Items.Where(a => a.NeverLooted > 0)
+        // A roll or hand-out with no source borrows a nearby group. Don't dismiss a key or spell rune on timing alone.
+        var notLooted = Groups.SelectMany(g => g.Items.Where(a => a.NeverLooted > 0 &&
+                (!g.Trash || a.Source.Length == 0 && (kinds.IsKey(a.Item) || kinds.IsRune(a.Item))))
                 .Select(a => new LootNotLooted(a.Id, a.Time, a.Item, a.NeverLooted, a.Player, a.Method, g.Title)))
             .OrderBy(n => n.Time).ToArray();
         var players = counted.Select(x => x.Award.Player).Concat(trashNeeds.Select(t => t.Player))

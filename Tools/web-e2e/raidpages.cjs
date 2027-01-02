@@ -780,7 +780,12 @@ function native(reference, start, end, clips, folder) {
     // button did nothing for a raid merged before an update.
     if (index === 0) {
       const before = (await api('GET', `raids/${id}`)).results?.base;
+      const previous = await page.locator('#rebuild-status').innerText();
+      if (!previous.includes('Last successful merge:')) problem('the editor does not show the previous merge time');
       await page.click('#rebuild');
+      await page.waitForFunction(() => document.getElementById('rebuild').disabled &&
+        /Waiting to merge|Merging/.test(document.getElementById('rebuild-status').textContent), null, { timeout: 15000 })
+        .catch(() => problem('Merge again did not show progress and prevent a second click'));
       let after = null;
       for (const started = Date.now(); Date.now() - started < 240000;) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -793,6 +798,11 @@ function native(reference, start, end, clips, folder) {
       else {
         await page.waitForFunction((b) => document.getElementById('download')?.href?.startsWith(b), after.results.base, { timeout: 60000 })
           .catch(() => problem("after Merge again the page didn't switch to the new results by itself"));
+        const current = await page.locator('#rebuild-status').innerText();
+        const stamp = current.split('Last successful merge: ')[1];
+        if (current === previous || !current.startsWith('Merge complete.') || !stamp ||
+            !(await page.locator('#raid-status').innerText()).includes(stamp) || await page.locator('#rebuild').isDisabled())
+          problem('Merge again did not show the updated merge time in both settings and Logs and re-enable the button');
         const againManifest = await (await fetch(after.results.base + 'manifest.json')).json();
         const again = Buffer.from(await (await fetch(after.results.base + againManifest.fileName)).arrayBuffer());
         r.mergeAgain.sameMaster = master ? again.equals(master) : null;

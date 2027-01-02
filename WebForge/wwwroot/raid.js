@@ -10,6 +10,7 @@
   const $ = (id) => document.getElementById(id);
   const MAX_BYTES = 25 * 1024 * 1024;
   const POLL_MS = 4000;
+  const QUEUE_RETRY_MS = 2 * 60 * 1000;
   const BUSY = new Set(['checking', 'queued', 'building']);
 
   const [id, hashToken] = decodeURIComponent(location.hash.slice(1)).split('/');
@@ -20,7 +21,8 @@
   }
   // report: a report is on the page; seen: one has been, since the page opened; engaged: the reader has used the Logs
   // card (or dropped files), so a first report opens on it rather than on the Summary.
-  const state = { raid: null, shown: null, summary: '', poll: 0, sending: false, report: false, seen: false, engaged: false };
+  const state = { raid: null, shown: null, summary: '', poll: 0, sending: false, requestingMerge: false, queuedSince: null,
+    report: false, seen: false, engaged: false };
   const watchers = [];
   const token = () => store.editToken(id);
 
@@ -166,12 +168,12 @@
       .filter(({ award }) => award.method !== 'Unclaimed' && award.player.length > 0 && !skip.has(award.id) && own(award) > 0);
     // A raid merged before spell runes, keys and never-looted items were picked out has no kinds or notLooted.
     const kinds = all.kinds ?? null;
-    const notLooted = all.notLooted ?? null;
     const runes = new Set((kinds?.spellRunes ?? []).map(upper));
     const keys = new Set((kinds?.keys ?? []).map(upper));
     const suffix = upper(kinds?.keySuffix ?? '');
     const isRune = (item) => runes.has(upper(item));
     const isKey = (item) => keys.has(upper(item)) || (suffix.length > 0 && upper(item).endsWith(suffix));
+    const notLooted = window.ForgeRaidsUi.unlootedAwards(all, isRune, isKey);
     const names = new Map();
     for (const name of [...counted.map((x) => x.award.player), ...trashNeeds.map((t) => t.player),
       ...(notLooted ?? []).map((n) => n.player)]) {
@@ -215,10 +217,14 @@
 
   // ---------- The raid ----------
 
+  let loadVersion = 0;
   async function load() {
     clearTimeout(state.poll);
+    const version = ++loadVersion;
     try {
       const raid = await api('GET', `raids/${encodeURIComponent(id)}`, undefined, token());
+      // An edit (including Merge again) may already have returned a newer status while this poll was in flight.
+      if (version !== loadVersion) return;
       if (token() && !raid.editor) {
         store.forgetEditToken(id);
         error("That edit link isn't right for this raid, so this page is read-only.");
@@ -227,10 +233,11 @@
       render();
       await results();
     } catch (e) {
+      if (version !== loadVersion) return;
       error(e.message);
       if (e.status === 404) return;
     }
-    if (BUSY.has(state.raid?.status) || state.raid?.uploads.some((u) => u.state === 'checking')) {
+    if (version === loadVersion && (BUSY.has(state.raid?.status) || state.raid?.uploads.some((u) => u.state === 'checking'))) {
       state.poll = setTimeout(load, POLL_MS);
     }
   }
@@ -265,7 +272,10 @@
     const base = results?.base ?? null;
     document.body.classList.toggle('report-coming', !!base && base !== state.shown && !state.seen && !state.engaged);
     $('uploads').hidden = false;
-    $('raid-status').textContent = statusText(r);
+    const last = lastMerge(r);
+    $('raid-status').textContent = [statusText(r), last].filter(Boolean).join(' ');
+    if (last) chip.title += ` ${last}`;
+    if (r.editor) mergeStatus(r);
     $('raid-status').className = r.status === 'failed' ? 'notice error' : 'notice';
     $('upload-list').hidden = r.uploads.length === 0;
     $('upload-list').tBodies[0].replaceChildren(...r.uploads.map((u) => el('tr', { class: `upload ${u.state}` },
@@ -298,6 +308,28 @@
       case 'failed': return `${STATUS.failed}: ${r.message ?? 'something went wrong.'}`;
       default: return `Merged ${ready === 1 ? 'one clip' : `${ready} clips`}. Anyone can add theirs below; the raid is merged again each time.`;
     }
+  }
+
+  function lastMerge(r) {
+    const stamp = r.results?.built;
+    if (!stamp) return '';
+    const when = new Date(stamp).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric',
+      hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' });
+    return `Last successful merge: ${when}.`;
+  }
+
+  function mergeStatus(r) {
+    // A job lost before it starts stays queued, so don't lock the editor out of retrying it.
+    if (r.status === 'queued' && !state.requestingMerge) state.queuedSince ??= Date.now();
+    else state.queuedSince = null;
+    const retry = state.queuedSince !== null && Date.now() - state.queuedSince >= QUEUE_RETRY_MS;
+    $('rebuild').disabled = state.requestingMerge || (BUSY.has(r.status) && !retry) || r.status === 'empty';
+    let progress = stateText(r);
+    if (state.requestingMerge) progress = 'Requesting merge…';
+    else if (retry) progress = 'Still waiting to merge. You can try again.';
+    else if (r.status === 'empty') progress = 'Add a log first.';
+    else if (r.status === 'ready') progress = $('edit-error').hidden ? 'Merge complete.' : '';
+    $('rebuild-status').textContent = [progress, lastMerge(r)].filter(Boolean).join(' ');
   }
 
   // The same, short, for the header.
@@ -535,6 +567,7 @@
     $('edit-error').hidden = true;
     try {
       state.raid = await api(method, path, body, token());
+      loadVersion++;
       render();
       clearTimeout(state.poll);
       state.poll = setTimeout(load, 1000);
@@ -588,7 +621,16 @@
       start: $('edit-start').value.trim(), end: $('edit-end').value.trim()
     });
   });
-  $('rebuild').addEventListener('click', () => edit('POST', `raids/${encodeURIComponent(id)}/rebuild`, {}));
+  $('rebuild').addEventListener('click', async () => {
+    state.requestingMerge = true;
+    mergeStatus(state.raid);
+    try {
+      await edit('POST', `raids/${encodeURIComponent(id)}/rebuild`, {});
+    } finally {
+      state.requestingMerge = false;
+      mergeStatus(state.raid);
+    }
+  });
   $('copy-edit').addEventListener('click', (e) => copy(editLink(id, token()), e.target));
   $('forget-edit').addEventListener('click', () => {
     if (!confirm('Forget the edit link in this browser? You will need the link itself to edit this raid again.')) return;

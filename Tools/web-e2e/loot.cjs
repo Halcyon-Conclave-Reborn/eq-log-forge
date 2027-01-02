@@ -56,7 +56,8 @@ const lines = (text) => text.trim().split('\n').map((line) => [line.slice(0, 8),
 // Fragment, but no one sees him loot either. The spell runes are a Minor handed out, 2 Lesser won with one need roll, a
 // Greater won with need, the Glowing, and a Median that Fernwhistle wins with need. The Minor Nebulous Dream Fragment is
 // ordinary loot. Fernwhistle is also handed the Tremulous Key, and loots it and his Median only after some trash, more
-// than 15 minutes later: each looted line is a row of its own, and each copy counts once. During the fight Quillfeather
+// than 15 minutes later: each looted line is a row of its own, and each copy counts once. The sentry's missing shell
+// belongs in the item history but not the warning. During the fight Quillfeather
 // casts four spells only clerics have, Brindlewick sings four only bards have and Fernwhistle casts four only druids
 // have (the spell catalog's class lists, level 86), so each one's class is inferred; Tosspot casts nothing, so his isn't.
 const A = {
@@ -125,6 +126,8 @@ const A = {
 20:21:00 a drowned sentry has been slain by Brindlewick!
 20:23:10 --Fernwhistle has looted a Median Tangible Dream Fragment from an ornate chest .--
 20:23:20 --Fernwhistle has looted a Tremulous Key from an ornate chest .--
+20:24:00 --Tosspot has looted a Pearl from a drowned sentry's corpse.--
+20:24:01 Tosspot won the greed roll on 1 item(s): Cracked Shell with a roll of 42.
 20:25:00 You have entered The Drowned Hall.`)
 };
 
@@ -198,8 +201,8 @@ const VIEW_A = {
       `Tremulous Key|Fernwhistle|Handed out|20:07|${FROM_A}|looted later`]
   },
   never: {
-    text: '2 items handed out or won but never looted (Tosspot 2). No log saw them loot these afterwards in this raid, so ' +
-      'check they really have them.',
+    text: '2 items handed out or won but never looted (Tosspot 2). No log confirmed pickup. Check with the winners. ' +
+      'Ordinary trash is left out.',
     rows: [`20:04:00|Tosspot|Rusty Gate Key|Grabbed|${FROM_A}`, `20:07:30|Tosspot|Glowing Tangible Dream Fragment|Handed out|${FROM_A}`]
   },
   // Each rune kind's copies "of" the reward lines the raider's class has for it (a Cleric and a Druid 6, a Bard 4
@@ -332,7 +335,7 @@ const STORED = {
 const RANGE = '#from=2031-01-01&to=2031-12-31';
 const NEEDS = 'Needs used: need rolls won on chest and boss loot, spell runes left out. Spell runes and keys count each copy.';
 const ITEM_SEARCH = ' The item search doesn\'t change this table.';
-const NOTHING_NEVER = 'Nothing: everything handed out or won here was looted.';
+const NOTHING_NEVER = 'No missing pickups to check.';
 const OLD_NOTE = 'Merged before spell runes, keys and items never looted were picked out. Merge it again to bring it up to date.';
 const NEVER_B = `Mar 6, 2031 20:05|${B.title}|Brindlewick|Lesser Tangible Dream Fragment|Handed out|${FROM_B}`;
 const NEVER_RUSTY = `Mar 4, 2031 20:04|${A.title}|Tosspot|Rusty Gate Key|Grabbed|${FROM_A}`;
@@ -360,7 +363,7 @@ const ACROSS = {
   noItems: '',
   never: [NEVER_B, NEVER_RUSTY, NEVER_GLOWING],
   noNever: '',
-  raids: [`${B.title}|ok|4|Read`, `${A.title}|ok|13|Read`],
+  raids: [`${B.title}|ok|4|Read`, `${A.title}|ok|15|Read`],
   // Spell runes by class: person|class|each kind (how many their class can still use, then what they got of its reward
   // lines), by class, then those whose class isn't known. Only raid A tells classes (raid B has no casts): a Bard has
   // 4 Greater lines, a Cleric and a Druid 6 of each. Tosspot and Marrowdeep cast nothing.
@@ -381,6 +384,10 @@ const ACROSS_VIEWS = [
   // No address: the month up to the newest raid.
   ['first', '', { ...ACROSS, status: 'ready|2 shared raids started from Feb 4, 2031 on.', boxes: '2031-02-04|||' }],
   ['range', RANGE, ACROSS],
+  ['trash', `${RANGE}&item=Shell`, {
+    ...ACROSS, boxes: '2031-01-01|2031-12-31|Shell|', hint: ACROSS.hint + ITEM_SEARCH,
+    items: ['Cracked Shell|Tosspot:1:1|Brindlewick,Fernwhistle,Marrowdeep,Quillfeather'], never: [], noNever: NOTHING_NEVER
+  }],
   ['bracer', `${RANGE}&item=Bracer`, {
     ...ACROSS, boxes: '2031-01-01|2031-12-31|Bracer|', hint: ACROSS.hint + ITEM_SEARCH,
     items: ['Drowned Tide Bracer|Brindlewick:1,Quillfeather:1|Fernwhistle,Marrowdeep,Tosspot'], never: [], noNever: NOTHING_NEVER
@@ -410,7 +417,7 @@ const ACROSS_OLD = {
     'Tosspot|2|0|0,0,0,0,1|Rusty Gate Key:1,Tremulous Key:1|0'],
   items: ACROSS.items.map((x) => x.replace('Tosspot:1:1', 'Tosspot:1').replace('Fernwhistle:1', 'Fernwhistle:2')),
   never: [NEVER_B],
-  raids: [ACROSS.raids[0], `${A.title}|old|15|${OLD_NOTE}`],
+  raids: [ACROSS.raids[0], `${A.title}|old|17|${OLD_NOTE}`],
   // Raid B's reward lines; raid A's classes.json still tells the classes. Fernwhistle's Median counts twice.
   runes: ACROSS.runes.map((x) => x.startsWith('Fernwhistle') ? x.replace('5 left / got 1 of 6', '4 left / got 2 of 6') : x),
   runesData: ACROSS.runesData.map((x) => x.startsWith('Fernwhistle') ? 'Fernwhistle|Druid|0,0,2,0,0|6,6,6,6,6|6,6,4,6,6' : x)
@@ -429,7 +436,7 @@ const ACROSS_NOLOOT = {
   noItems: 'No spell runes or keys went to anyone in these raids.',
   never: [],
   noNever: NOTHING_NEVER,
-  raids: [`${B.title}|noloot|—|Merged before loot was kept. Merge it again to see its loot.`, `${A.title}|old|15|${OLD_NOTE}`],
+  raids: [`${B.title}|noloot|—|Merged before loot was kept. Merge it again to see its loot.`, `${A.title}|old|17|${OLD_NOTE}`],
   runesHead: 'Spell runes by class',
   runes: [],
   runesData: [],
@@ -535,6 +542,16 @@ async function mergedBefore(route) {
       delete award.settles;
     }
   }
+  await route.fulfill({ response, json });
+}
+
+// A saved raid from before trash was left out of the warning, as seen on both shared pages.
+async function withTrashWarning(route) {
+  const response = await route.fetch();
+  const json = await response.json();
+  const corpse = json.groups.find((g) => g.place === 'Corpse');
+  const shell = corpse.items.find((a) => a.item === 'Cracked Shell');
+  json.notLooted.push({ ...shell, count: shell.neverLooted, source: corpse.title });
   await route.fulfill({ response, json });
 }
 
@@ -830,6 +847,7 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
       const page = await context.newPage();
       watch(page, problems, 'raid.html');
+      await page.route((url) => url.href === `${a.base}loot.json`, withTrashWarning);
       await page.goto(`${base}raid.html#${a.id}`);
       await page.waitForSelector('#report', { state: 'visible', timeout: 120000 });
       await showView(page, 'loot');
@@ -845,6 +863,11 @@ async function checkRaids({ browser, base, api, code, folder }) {
       problems.push(...compare({ players: r.raidPageLimited, junk: limited.junk }, { players: LIMITED_A.players },
         'raid.html, raid A with a need limit of 1'));
       await lootShots(page, folder, 'loot-raid');
+      await page.check('#loot-everything');
+      await page.waitForSelector('#loot-body .loot-group tr.unlooted:has-text("Cracked Shell")', { state: 'attached' });
+      const all = await page.evaluate(readLoot);
+      problems.push(...compare(all, { never: VIEW_A.never }, 'raid.html, showing trash'));
+      await page.uncheck('#loot-everything');
 
       const old = await context.newPage();
       watch(old, problems, 'raid.html, raid A merged before');
@@ -887,6 +910,7 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
       const page = await context.newPage();
       watch(page, problems, 'loot.html');
+      await page.route((url) => url.href === `${a.base}loot.json`, withTrashWarning);
       const asked = catalogReads(page);
       await page.goto(`${base}loot.html`);
       r.across = {};

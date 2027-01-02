@@ -421,7 +421,7 @@
     // Columns for spell runes, keys and never-looted items only when someone has any.
     const extra = [['runes', 'Spell runes', 'Spell runes, counting each copy. Needing on them doesn\'t count toward the need limit'],
       ['keys', 'Keys', 'Keys, counting each copy'],
-      ['notLooted', 'Never looted', 'Handed out or won, but never seen looted afterwards, shown or not']]
+      ['notLooted', 'Never looted', 'Handed out or won but not seen looted. Ordinary trash is left out.']]
       .filter(([key]) => view.players.some((p) => p[key] > 0));
     const limited = `on chest and boss loot${view.kinds ? ', spell runes left out' : ''}`;
     // What each raider's class can use of their spell runes, from a view made with the reward lines.
@@ -506,8 +506,6 @@
             el('td', {}, t.source))))))));
   }
 
-  // Every item handed out or won that its new owner was never seen looting, even in hidden loot: a key or rune left
-  // behind is easy to miss.
   function notLooted(view) {
     const list = view.notLooted ?? [];
     if (!list.length) return null;
@@ -518,7 +516,7 @@
     const copies = list.reduce((n, x) => n + x.count, 0);
     return el('div', { class: 'notice warn loot-not-looted', id: 'loot-not-looted' },
       el('div', {}, el('strong', {}, `${plural(copies, 'item')} handed out or won but never looted`), ` (${people}). `,
-        'No log saw them loot these afterwards in this raid, so check they really have them.'),
+        'No log confirmed pickup. Check with the winners. Ordinary trash is left out.'),
       el('details', {},
         el('summary', {}, 'List them'),
         el('div', { class: 'scroll' }, el('table', { class: 'grid loot-trash loot-never-list' },

@@ -137,6 +137,20 @@
     failed: "Couldn't merge"
   };
 
+  // Older loot.json files include trash in the notice. Match LootLedger.View using the full groups, not the
+  // reader's visible ones. A key or rune assigned to a corpse by timing alone still needs checking.
+  function unlootedAwards(loot, isRune, isKey) {
+    if (!loot.notLooted?.length) return loot.notLooted ?? null;
+    const trash = new Set();
+    for (const group of loot.groups) {
+      if (group.place !== 'Corpse') continue;
+      for (const a of group.items) {
+        if (a.source || !(isRune(a.item) || isKey(a.item))) trash.add(a.id);
+      }
+    }
+    return loot.notLooted.filter((n) => !trash.has(n.id));
+  }
+
   async function copy(text, button) {
     try {
       await navigator.clipboard.writeText(text);
@@ -193,5 +207,5 @@
   }
 
   window.ForgeRaidsUi = { config, el, api, store, raidLink, editLink, when, span, spanTitle, clock, created, count, size, STATUS,
-    copy, upload };
+    copy, upload, unlootedAwards };
 })();
