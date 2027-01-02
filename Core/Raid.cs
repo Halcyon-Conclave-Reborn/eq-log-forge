@@ -15,6 +15,14 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
     // Pets whose reports to their owner ("Fennix told you, 'Attacking a gnoll Master.'") only the owner's log holds, so
     // never in the master log: how many times each told which observer, in the raid's window.
     public IReadOnlyList<PetOwner> PetOwners { get; init; } = [];
+    // Spells that did not take hold (BlockedBuff), from each caster's own log, in the raid's window on the reference clock.
+    // Never in the master log.
+    public IReadOnlyList<BlockedBuff> BlockedBuffs { get; init; } = [];
+    // The observers whose logs would show a blocked spell had there been one: a raw log, or a clip that keeps them
+    // (RaidClip.Header). Older clips and raids merged before never had them: "not recorded" there, never 0.
+    public IReadOnlyCollection<string> BlockRecorders { get; init; } = [];
+    public bool RecordsBlocks(string character) =>
+        BlockRecorders.Contains(character, StringComparer.OrdinalIgnoreCase);
     public int Observers => Sources.Select(s => s.Character).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
     public static Raid Build(IReadOnlyList<LogSource> sources, string reference, DateTime start, DateTime end,

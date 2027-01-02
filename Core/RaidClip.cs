@@ -62,6 +62,11 @@ public sealed class ClipPart
 // never copied. Kept lines are byte-for-byte the original text.
 public static class RaidClip
 {
+    // A clip's first line, with no timestamp, so log readers pass it by: "EQ Log Forge clip, version 2". Version 2 and
+    // later clips keep the caster's "did not take hold" lines (BlockedBuff); a clip without it is older and never had
+    // them. It is written only when the log it came from had them: a raw log, or a clip with this line.
+    public const int Version = 2;
+    public const string Header = "EQ Log Forge clip, version 2";
     public static readonly TimeSpan Lead = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan Tail = TimeSpan.FromMinutes(5);
 
