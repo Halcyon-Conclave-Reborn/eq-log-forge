@@ -1126,6 +1126,11 @@ async function checkViews(page, folder, data) {
     }
   }
   problems.push(...await checkAuras(page, want, r));
+  // The caveat says estimates skip a receiver's swings after they die (the engine's rule), in plain words.
+  const caveats = await page.locator(`${VIEW} p.sp-caveat`).allInnerTexts();
+  if (want.finished.length && !caveats.some((c) => c.includes('Dying takes off every buff'))) {
+    problems.push('the buffers\' caveat doesn\'t say that dying takes off every buff');
+  }
   for (const width of [1280, 1920]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.waitForTimeout(300);
@@ -1196,7 +1201,10 @@ async function checkCase(page, folder, log = null) {
   const checked = check(data);
   const families = await procFamilies(page, data.fights);
   const views = await checkViews(page, folder, data);
-  const r = { ...checked.r, views: views.r };
+  // A size watch, not a rule: each fight's support JSON (support-N.json on a raid page), in bytes.
+  const sizes = data.fights.map((f) => (f.s ? Buffer.byteLength(JSON.stringify(f.s)) : 0));
+  const json = { fights: sizes.length, total: sizes.reduce((a, b) => a + b, 0), largest: Math.max(0, ...sizes), sizes };
+  const r = { ...checked.r, json, views: views.r };
   const problems = [...checked.problems, ...views.problems];
   if (log?.text) {
     const counted = countLog(log.text, data, log.reference, families);

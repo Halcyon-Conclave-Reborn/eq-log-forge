@@ -725,7 +725,8 @@
       'buffers: their row shows the exact procs and at most their largest clear estimate. Shares are of the damage of those ' +
       'each buff reached, in the fights it reached them. Where something else a receiver held had the same effect at least as ' +
       'high, their swings then count on neither side; where it did for every effect the whole time, the buff says "covered by" ' +
-      'it instead of an estimate. After a receiver dies, their swings count for no buff until it reaches them again. Blocked ' +
+      'it instead of an estimate. Dying takes off every buff, so after a receiver dies their swings count for no buff until ' +
+      'one lands on them again. Blocked ' +
       'counts the applications the game said didn\'t take hold, from the caster\'s own log; "not recorded" means that log ' +
       'isn\'t here, not that nothing was blocked.'));
 

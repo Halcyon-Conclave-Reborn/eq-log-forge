@@ -379,10 +379,10 @@ public sealed class RaidSupportTests
     }
 
     [TestMethod]
-    public void AHoldEndsAtItsReceiversDeathOrALandingOfABuffInItsStackingGroup()
+    public void AHoldEndsAtItsReceiversDeathOrALandingOfABuffInItsStackingGroupAndAfterADeathSwingsCountForNoBuff()
     {
-        // Hunter's Focus would run on past her last swing; it ends at her death at 720, and her swings after it (she lost
-        // every buff) count on neither side.
+        // Hunter's Focus would run on past her last swing; it ends at her death at 720, and her swings after it count on
+        // neither side: dying took off every buff, so they aren't "without" it either.
         var died = Focus(Effects(Sure), Line(720, "Dara has been slain by a gnoll!")).Gifts.Single().Estimate!;
         Assert.AreEqual((10, 25), (died.Swings, died.Without));
         var overwritten = Focus(Effects(Sure, group: 7), Lands(720, "Eagle Eye", "Dara")).Gifts.Single().Estimate!;
