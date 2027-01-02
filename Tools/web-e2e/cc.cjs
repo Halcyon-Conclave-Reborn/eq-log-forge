@@ -390,17 +390,52 @@ async function checkPage(page, shown, starts, label, r) {
     await view.locator('details.cc-landings > summary').click();
   }
 
-  // An Events link: the first AE break's, else the first break's or landing's, opens the Events tab at that moment.
+  // An Events link: the first AE break's, else the first break's or landing's, opens the Events tab at that moment, marking
+  // its own line there (a busy second holds hundreds of lines, so the first of them is often another's): a break's, the
+  // first "… has been awakened by <breaker>." of that second; a landing's, the first line of that second on its mob with a
+  // spell's landing message, else (a landing only its caster saw) the second's first line.
   const link = view.locator('li.cc-alert, tr.cc-break, tr.cc-landing').first();
-  const go = { fight: Number(await link.getAttribute('data-fight')), at: Number(await link.getAttribute('data-at')) };
+  const go = { fight: Number(await link.getAttribute('data-fight')), at: Number(await link.getAttribute('data-at')),
+    landing: await link.evaluate((x) => x.classList.contains('cc-landing')), by: (await link.getAttribute('data-by')) ?? '',
+    mob: await link.evaluate((x) => x.querySelector('td.mob')?.textContent ?? '') };
   const moment = stamp(starts.get(go.fight) + go.at * 1000);
   if (await link.evaluate((x) => x.closest('details') && !x.closest('details').open)) await view.locator('details.cc-landings > summary').click();
   await link.locator('.cc-go').click();
   r.events = await page.waitForFunction(([n, t]) => {
     const focus = window.ForgeViews.events?.current?.()?.focus;
-    return window.ForgeViews.tabs.current() === 'events' && focus?.fight === n && focus.at === t;
+    return window.ForgeViews.tabs.current() === 'events' && focus?.fight === n && focus.at === t && focus.row >= 0;
   }, [go.fight, parse(moment)], { timeout: 60000 }).then(() => `fight ${go.fight} at ${moment}`, () => null);
   if (!r.events) problem(`the Events link of fight ${go.fight} at ${moment} didn't open the Events tab there`);
+  else {
+    const got = await page.evaluate(async ([n, t]) => {
+      const focus = window.ForgeViews.events.current().focus;
+      const lines = await window.ForgeViews.events.lines(n);
+      const same = [];
+      lines.forEach((line, i) => { if (line.startsWith(`${t} `)) same.push({ i, text: line.slice(t.length + 1) }); });
+      const drawn = document.querySelector('#events-view .ev-row.focus');
+      return { row: focus.row, same, drawn: drawn ? Number(drawn.dataset.row) : null };
+    }, [go.fight, moment]);
+    const lower = (s) => (s ?? '').toLowerCase();
+    let want;
+    if (go.landing) {
+      const mob = lower(go.mob);
+      want = got.same.findIndex((x) => lower(x.text).startsWith(mob) && catalog().has(lower(x.text).slice(mob.length).trimEnd()));
+      if (want < 0) want = 0;
+    } else {
+      want = got.same.findIndex((x) => {
+        const m = AWAKENED.exec(x.text);
+        return m && lower(m[2]) === lower(go.by);
+      });
+    }
+    const at = got.same.findIndex((x) => x.i === got.row);
+    r.eventsLink = { landing: go.landing, marked: at, of: got.same.length, line: got.same[at]?.text ?? null };
+    if (want < 0) problem(`the Events link of fight ${go.fight} at ${moment}: no line of that second is its break by "${go.by}"`);
+    else if (at !== want) {
+      problem(`the Events link of fight ${go.fight} at ${moment} marks line ${at + 1} of that second's ${got.same.length}, ` +
+        `"${got.same[at]?.text}", not line ${want + 1}, "${got.same[want].text}"`);
+    }
+    if (got.drawn !== got.row) problem(`the Events link of fight ${go.fight} at ${moment} marks row ${got.row}, but row ${got.drawn} is drawn marked`);
+  }
   await showView(page, 'cc');
   return problems;
 }

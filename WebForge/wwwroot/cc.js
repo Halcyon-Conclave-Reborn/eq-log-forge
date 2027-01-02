@@ -309,12 +309,14 @@
     for (const m of list) counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
     return [...counts].map(([name, n]) => n > 1 ? `${name} ×${n}` : name).join(', ');
   }
-  function eventsLink(fight, at) {
+  // The Events tab at that moment, marking the break's or landing's own row there (a busy second holds hundreds of rows).
+  function eventsLink(fight, at, mark) {
     const moment = stamp(when(fight, at));
     return el('button', { type: 'button', class: 'cc-go', title: `Open the Events tab at ${moment.slice(11)}`,
-      onclick: () => document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: 'events', fight: fight.number, at: moment } })) },
+      onclick: () => document.dispatchEvent(new CustomEvent('forge:open', { detail: { tab: 'events', fight: fight.number, at: moment, mark } })) },
     'Events');
   }
+  const breakMark = (e) => ({ kind: 'mez', actor: e.by ?? '', target: e.mobs[0].name });
   const more = (n, flag) => el('button', { type: 'button', class: 'more', onclick: () => { view[flag] = true; render(shown); } },
     `Show all ${count(n)}`);
 
@@ -391,7 +393,7 @@
           : `${into(e.at)} into fight ${e.fight.number}`)),
       el('span', { class: 'cc-what' }, el('b', {}, e.by), pet(owners, e.by), ` woke ${e.mobs.length} mobs at once: `,
         el('span', { class: 'cc-mobs' }, mobs(e.mobs))),
-      eventsLink(e.fight, e.at)))),
+      eventsLink(e.fight, e.at, breakMark(e))))),
       ae.length > limit ? more(ae.length, 'moreAlerts') : null);
   }
 
@@ -472,7 +474,7 @@
         el('td', { class: 'mob', title: e.ae ? mobs(e.mobs) : null }, e.ae ? [el('span', { class: 'cc-at-once' }, `${e.mobs.length} at once`), ' ', mobs(e.mobs)] : e.mobs[0].name),
         el('td', { class: 'by' }, e.by ? [e.by, pet(owners, e.by)] : el('span', { class: 'muted', title: 'The game didn\'t say who woke it' }, '—')),
         many ? el('td', { class: 'fight', title: `Fight ${e.fight.number}: ${e.fight.label}` }, e.fight.label) : null,
-        el('td', { class: 'go' }, eventsLink(e.fight, e.at)))))));
+        el('td', { class: 'go' }, eventsLink(e.fight, e.at, breakMark(e))))))));
     return el('section', { class: 'cc-breaks' },
       el('h3', {}, 'Every mez break'),
       filters, table, listed.length > limit ? more(listed.length, 'more') : null);
@@ -509,7 +511,7 @@
         el('td', { class: 'by' }, l.caster ? [l.caster, pet(owners, l.caster)] : el('span', { class: 'muted', title: 'Nobody was seen beginning this mez just before it landed' }, 'Not known')),
         el('td', { class: 'end' }, ended(l)),
         many ? el('td', { class: 'fight', title: `Fight ${l.fight.number}: ${l.fight.label}` }, l.fight.label) : null,
-        el('td', { class: 'go' }, eventsLink(l.fight, l.at))))))),
+        el('td', { class: 'go' }, eventsLink(l.fight, l.at, { kind: 'effect', target: l.mob }))))))),
       landings.length > limit ? more(landings.length, 'moreLandings') : null);
   }
 
