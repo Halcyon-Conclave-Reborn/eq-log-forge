@@ -232,6 +232,7 @@ public sealed class ServerTests
         Assert.IsTrue(manifest.Support);
         foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Support).Append(Builder.SupportFile))
             Assert.IsTrue(files.Remove(name), name);
+        Assert.IsTrue(files.Remove(Builder.ClassesFile) && manifest.Classes, Builder.ClassesFile);
         CollectionAssert.AreEqual(new[] { manifest.FileName }, files.ToArray());
         Assert.IsTrue(manifest.Fights >= 1);
         Assert.IsFalse(File.ReadAllText(Path.Combine(output, Builder.Note)).Contains('\r'));
@@ -740,6 +741,15 @@ public sealed class ServerTests
                 .Select(s => (Name: s[0].GetInt32(), Group: s[1].GetInt32(), Source: s[4].GetInt32())).ToArray();
             Assert.IsTrue(stints.All(s => s.Group == 1));
             Assert.AreEqual(2, stints.Where(s => s.Source == 0).Select(s => s.Name).Distinct().Count());
+        }
+        // classes.json takes their classes from it too, for loot.html.
+        var classes = (await storage.Results.GetBlobClient($"{raid.RowKey}/{after.BuiltSignature}/{Builder.ClassesFile}")
+            .DownloadContentAsync()).Value.Content.ToString();
+        using (var told = JsonDocument.Parse(classes))
+        {
+            var raiders = told.RootElement.GetProperty("raiders");
+            Assert.AreEqual(("WAR", "dump", "CLR"), (raiders.GetProperty("Borin").GetProperty("code").GetString(),
+                raiders.GetProperty("Borin").GetProperty("source").GetString(), raiders.GetProperty("Aria").GetProperty("code").GetString()));
         }
 
         // Removing it takes the raid's edit link.

@@ -2,6 +2,8 @@
 // winner, need or greed, hand-outs, the rolls, who won more need rolls on boss loot than the guild allows, and every
 // need win on trash (trash is free to win, but with greed). Spell runes get a list of their own, as they don't count
 // toward the need limit; keys are listed with who got them, and items handed out or won but never looted are flagged.
+// Per player, each raider's spell runes sit beside how many of each their class can use (its reward lines at Spensur,
+// Core/LootKinds.cs RuneRewards), the class from a raid dump or the spells they cast (classes.js).
 // "Who has this?" looks an item up across every raid merged since the page opened. The engine works it all out
 // (WebForge/Bridge.Loot.cs, Core/Loot.cs, Core/LootKinds.cs); this file only draws it and keeps the reader's settings.
 (function () {
@@ -34,6 +36,8 @@
   // An award's own copies: a looted line too late to join its win or hand-out settles that award's copies, which count
   // there, not again. Raids merged before that was worked out have no settles.
   const own = (award) => award.count - (award.settles ?? 0);
+  const lower = (s) => (s ?? '').toLowerCase();
+  const an = (word) => `${/^[aeiou]/i.test(word) ? 'an' : 'a'} ${word}`;
 
   function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
@@ -247,18 +251,13 @@
   // Every spell rune in the shown chests, which needing on doesn't count toward the need limit: who got how many of
   // each kind, then the list. A looted line that only completes a win or hand-out listed here stays in its chest.
   function runesCard(view, marks) {
-    const { kinds, ignored } = marks;
+    const { kinds } = marks;
     const list = view.groups.flatMap((g) => g.items.filter((a) => kinds.isRune(a.item) && own(a) > 0).map((a) => ({ a, from: g.title })))
       .sort((x, y) => x.a.time.localeCompare(y.a.time));
     if (!list.length) return null;
-    const who = new Map();
-    for (const { a } of list) {
-      if (a.method === 'Unclaimed' || !a.player || ignored.has(a.id)) continue;
-      if (!who.has(a.player)) who.set(a.player, kinds.runes.map(() => 0));
-      who.get(a.player)[kinds.rune(a.item)] += own(a);
-    }
     const sum = (row) => row.reduce((n, x) => n + x, 0);
-    const people = [...who.entries()].sort((x, y) => sum(y[1]) - sum(x[1]) || x[0].localeCompare(y[0]));
+    const people = [...runesBy(view, marks).values()].map((p) => [p.player, p.row])
+      .sort((x, y) => sum(y[1]) - sum(x[1]) || x[0].localeCompare(y[0]));
     const names = shortNames(kinds.runes);
     const total = list.reduce((n, { a }) => n + own(a), 0);
     return el('div', { class: 'loot-kind runes', id: 'loot-runes' },
@@ -328,7 +327,93 @@
     markPicked();
   });
 
-  function players(view) {
+  // Each raider's spell runes in the shown chests, as the Per player table counts them: lower name -> { player, row },
+  // row holding the copies of each kind, lowest level first.
+  function runesBy(view, marks) {
+    const who = new Map();
+    for (const a of view.groups.flatMap((g) => g.items)) {
+      if (!marks.kinds.isRune(a.item) || own(a) <= 0 || a.method === 'Unclaimed' || !a.player || marks.ignored.has(a.id)) continue;
+      let mine = who.get(lower(a.player));
+      if (!mine) who.set(lower(a.player), mine = { player: a.player, row: marks.kinds.runes.map(() => 0) });
+      mine.row[marks.kinds.rune(a.item)] += own(a);
+    }
+    return who;
+  }
+
+  // The raiders' classes over the whole raid (classes.js: a raid dump's, else the one the spells they cast agree on):
+  // Map(lower name -> guess or null) once known; undefined while being worked out, the table drawing again then; null
+  // when they can't be (a raid page built before the fight picker, or no spell catalog). Worked out only once the Loot
+  // tab is open, as reading every fight's casts takes a while.
+  let awaited = null;
+  const lootOpen = () => !window.ForgeViews?.tabs?.current || window.ForgeViews.tabs.current() === 'loot';
+  function raidClasses() {
+    const segs = window.ForgeViews?.segments;
+    if (!window.ForgeClasses?.of || !segs?.ready) return null;
+    if (!segs.ready() || !lootOpen()) return undefined;
+    const pick = segs.breakdown?.();
+    const known = pick ? window.ForgeClasses.of(pick) : null;
+    if (!known) return null;
+    if (known.result === undefined && awaited !== known) {
+      awaited = known;
+      known.promise.then(redrawPlayers);
+    }
+    return known.result;
+  }
+
+  function redrawPlayers() {
+    const box = document.getElementById('loot-players');
+    if (box && state.view) box.replaceWith(players(state.view, marksOf(state.view)));
+  }
+  document.addEventListener('forge:segments-ready', redrawPlayers);
+  document.addEventListener('forge:classes', redrawPlayers);
+  // Once the tab has switched (tabs.js listens to the same event).
+  document.addEventListener('forge:open', (event) => {
+    const box = document.getElementById('loot-players');
+    if (event.detail?.tab === 'loot' && box?.querySelector('td.rune-use[data-class="working"]')) setTimeout(redrawPlayers);
+  });
+
+  const RUNE_USE = 'What their class can buy with the spell runes they got in this raid. Spensur in The Grounds trades one ' +
+    'spell rune for one reward line of the raider\'s class at the rune\'s spell level: their pick of that class\'s rank 3 ' +
+    'spells of the level, some lines giving two spells together. "Minor 1 of 6": 1 Minor rune in this raid, and their class ' +
+    'has 6 Minor lines. The class is from a raid dump, else inferred from the spells they cast.';
+
+  // One raider's spell runes beside what their class can use. classes as raidClasses() gives them.
+  function runeUse(view, kinds, mine, classes) {
+    if (!mine) return el('td', { class: 'rune-use' }, el('span', { class: 'muted' }, '—'));
+    const names = shortNames(kinds.runes);
+    const table = view.kinds.runeRewards;
+    const c = classes === undefined ? undefined : classes?.get(lower(mine.player)) ?? null;
+    const lines = c ? table.lines?.[c.name] : null;
+    const over = [];
+    const chips = mine.row.map((n, i) => {
+      if (!n) return null;
+      const can = lines?.[i];
+      const label = `${names[i]} (level ${table.levels?.[i] ?? '?'})`;
+      if (can === undefined) return el('span', { class: 'rune-chip', title: `${count(n)} ${kinds.runes[i]} in this raid` },
+        `${names[i]} ${count(n)}`);
+      if (n > can) over.push(names[i]);
+      return el('span', { class: `rune-chip${n > can ? ' over' : ''}`, title: `${count(n)} ${kinds.runes[i]} in this raid. ` +
+        `${an(c.name)} has ${plural(can, 'reward line')} for ${label} runes${n > can ? ', fewer than they got' : ''}.` },
+        `${names[i]} ${count(n)} of ${count(can)}`);
+    });
+    let said;
+    if (c === undefined) said = el('div', { class: 'rune-class muted' }, 'Working out their class…');
+    else if (!lines) {
+      said = el('div', { class: 'rune-class muted', title: c ? `No reward lines are known for ${c.name}s` : 'Neither a raid dump ' +
+        'nor the spells they cast in this raid tell their class, so what it can use isn\'t shown' }, c ? `${c.name}: lines not known`
+        : 'Class unknown');
+    } else {
+      said = el('div', { class: 'rune-class muted', title: window.ForgeClasses.inferredText(c) },
+        `${c.name} · ${c.dump ? 'from raid dump' : 'inferred'}`);
+    }
+    return el('td', { class: 'rune-use', 'data-class': c?.name ?? (c === undefined ? 'working' : ''), 'data-rune-got': mine.row.join(','),
+      'data-rune-can': lines ? lines.join(',') : '' },
+      el('div', { class: 'rune-chips' }, chips.filter(Boolean).flatMap((chip, i) => i ? [' ', chip] : [chip])),
+      over.length ? el('div', { class: 'rune-over' }, `More ${over.join(' and ')} runes than ${an(c.name)} can use`) : null,
+      said);
+  }
+
+  function players(view, marks) {
     if (!view.players.length) return null;
     const limit = view.settings.needLimit;
     const over = view.players.filter((p) => p.overLimit).length;
@@ -339,25 +424,41 @@
       ['notLooted', 'Never looted', 'Handed out or won, but never seen looted afterwards, shown or not']]
       .filter(([key]) => view.players.some((p) => p[key] > 0));
     const limited = `on chest and boss loot${view.kinds ? ', spell runes left out' : ''}`;
-    return [
+    // What each raider's class can use of their spell runes, from a view made with the reward lines.
+    const runed = runesBy(view, marks);
+    const uses = runed.size > 0 && !!view.kinds?.runeRewards;
+    const classes = uses ? raidClasses() : null;
+    const cells = (p) => [[p.need], ...(trashy ? [[p.trashNeed, 'trash-need']] : []), [p.greed], [p.random], [p.handedOut],
+      [p.looted], [p.items], ...extra.map(([key]) => [p[key], key === 'notLooted' ? 'unlooted' : ''])].map(([n, marked]) =>
+      el('td', { class: n && marked ? `num ${marked}` : 'num' }, n ? count(n) : el('span', { class: 'muted' }, '0')));
+    const runesAt = extra.findIndex(([key]) => key === 'runes') + 1;
+    const heads = [['Need', `Need rolls won ${limited}; one roll for several copies counts once`],
+      ...(trashy ? [['Need on trash', 'Need rolls won on trash corpses, shown or not. Trash should be greed']] : []),
+      ['Greed', 'Greed rolls won'],
+      ['/random', '/random rounds won'], ['Handed out', 'Given by the master looter, or grabbed without a roll'],
+      ['Looted', 'Looted with no roll or hand-out seen'], ['Items', 'Every item, counting each copy'],
+      ...extra.map(([, h, title]) => [h, title])].map(([h, title]) => el('th', { class: 'num', title }, h));
+    const at = heads.length - extra.length + runesAt;
+    if (uses) heads.splice(at, 0, el('th', { class: 'rune-use', title: RUNE_USE }, 'Runes their class can use'));
+    return el('div', { id: 'loot-players' },
       el('h3', {}, 'Per player'),
       limit > 0 ? el('p', { class: 'hint' }, over
         ? `${plural(over, 'player')} won more than ${plural(limit, 'need roll')} ${limited}.`
         : `No one won more than ${plural(limit, 'need roll')} ${limited}.`) : null,
       el('div', { class: 'scroll' }, el('table', { class: 'grid loot-players' },
-        el('thead', {}, el('tr', {}, el('th', {}, 'Player'),
-          [['Need', `Need rolls won ${limited}; one roll for several copies counts once`],
-            ...(trashy ? [['Need on trash', 'Need rolls won on trash corpses, shown or not. Trash should be greed']] : []),
-            ['Greed', 'Greed rolls won'],
-            ['/random', '/random rounds won'], ['Handed out', 'Given by the master looter, or grabbed without a roll'],
-            ['Looted', 'Looted with no roll or hand-out seen'], ['Items', 'Every item, counting each copy'],
-            ...extra.map(([, h, title]) => [h, title])]
-            .map(([h, title]) => el('th', { class: 'num', title }, h)))),
-        el('tbody', {}, view.players.map((p) => el('tr', { class: p.overLimit ? 'over' : null, 'data-player': p.player },
-          el('td', {}, p.player, p.overLimit ? el('span', { class: 'tag over' }, ' over the limit') : null),
-          [[p.need], ...(trashy ? [[p.trashNeed, 'trash-need']] : []), [p.greed], [p.random], [p.handedOut], [p.looted],
-            [p.items], ...extra.map(([key]) => [p[key], key === 'notLooted' ? 'unlooted' : ''])].map(([n, marked]) =>
-            el('td', { class: n && marked ? `num ${marked}` : 'num' }, n ? count(n) : el('span', { class: 'muted' }, '0'))))))))];
+        el('thead', {}, el('tr', {}, el('th', {}, 'Player'), heads)),
+        el('tbody', {}, view.players.map((p) => {
+          const row = cells(p);
+          if (uses) row.splice(at, 0, runeUse(view, marks.kinds, runed.get(lower(p.player)), classes));
+          return el('tr', { class: p.overLimit ? 'over' : null, 'data-player': p.player },
+            el('td', {}, p.player, p.overLimit ? el('span', { class: 'tag over' }, ' over the limit') : null), row);
+        })))),
+      uses ? el('p', { class: 'hint', id: 'loot-rune-use-note' }, 'Runes their class can use: "Minor 1 of 6" is 1 Minor ' +
+        'Tangible Dream Fragment in this raid, where their class has 6 Minor reward lines at Spensur in The Grounds (one ' +
+        'rune buys one line). Only this raid\'s runes count; Loot across raids adds them up over the shared raids.')
+        : runed.size > 0 && view.kinds && !view.kinds.runeRewards ? el('p', { class: 'hint', id: 'loot-rune-use-note' },
+          'This raid was merged before the spell runes each class can use were kept, so they aren\'t shown. Whoever has the ' +
+          'raid\'s edit link can press Merge again to add them.') : null);
   }
 
   // "2 trash corpses and 1 with its source not seen": loot no log saw looted isn't known to be trash.
@@ -488,12 +589,14 @@
           el('td', { class: 'muted' }, h.raid))))))];
   }
 
+  function marksOf(view) {
+    return { ignored: new Set(view.ignored), trash: new Set((view.trashNeeds ?? []).map((t) => t.id)), kinds: kindsOf(view) };
+  }
+
   function body(view) {
     if (!view) return [state.error ? el('p', { class: 'notice error' }, state.error) : null];
-    const ignored = new Set(view.ignored);
-    const trash = new Set((view.trashNeeds ?? []).map((t) => t.id));
-    const kinds = kindsOf(view);
-    const marks = { ignored, trash, kinds };
+    const marks = marksOf(view);
+    const { ignored, kinds } = marks;
     const wanted = new Set(view.groups.filter((g) => g.place === 'Chest' || g.place === 'Boss').flatMap((g) => g.items.map((a) => a.id)));
     const claimed = view.groups.flatMap((g) => g.items).filter((a) => a.method !== 'Unclaimed' && !ignored.has(a.id));
     const wins = (methods) => claimed.filter((a) => methods.includes(a.method)).length;
@@ -523,7 +626,7 @@
       view.groups.map((g) => groupCard(g, marks)),
       runesCard(view, marks),
       keysCard(view, marks),
-      players(view)
+      players(view, marks)
     ];
   }
 
