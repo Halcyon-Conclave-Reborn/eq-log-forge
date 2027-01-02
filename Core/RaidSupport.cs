@@ -17,18 +17,20 @@ namespace Forge;
 //   nothing to compare with, so no estimate.
 // Who held a buff comes from its landings ("Orlen growls with the spirit of the tiger."), each running for the spell's
 // duration or until the next; a buff whose landings the logs never show (most songs) reached its caster's group
-// (RaidGroups), and a heal over time's ticks show who had it too. A cast after Tranquil Blessings or Mass Group Buff reached
-// everyone nearby. Landings of one spell at once reaching more than a group otherwise were several casters' (the logs may
-// show only one of them begin it): each goes to the caster in the receiver's group, else to no one known. A hold ends sooner
-// at its receiver's death, its fading in their own log, or a landing on them of a buff in a stacking group with it. A
-// receiver who died lost every buff: until a buff reaches them again, their swings count on neither side of its estimate.
+// (RaidGroups), but for those dead or elsewhere then, and a heal over time's ticks show who had it too. A cast after
+// Tranquil Blessings or Mass Group Buff reached everyone nearby. Landings of one spell at once reaching more than a group
+// otherwise were several casters' (the logs may show only one of them begin it): each goes to the caster in the receiver's
+// group, else to no one known. A hold ends sooner at its receiver's death, its fading in their own log, or a landing on
+// them of a buff in a stacking group with it. A receiver who died lost every buff: until a buff reaches them again (landing
+// or ticking on them, or their group's song once they're back), their swings count on neither side of its estimate.
 // Blocks: a caster's own log says when their buff didn't take hold on someone ("Your Mammoth's Force Rk. III spell did not
 // take hold on Nova. (Blocked by Arcane Distillect Effect.)", Raid.BlockedBuffs). That one application, of that rank on
 // that receiver (a pet is itself), makes no hold, in landings, a song's group or a proc's buffer; it never ends an earlier
-// hold nor another caster's landing. Blocks are counted apart from reach, with what blocked them; one tied to no receiver
-// is counted, not assigned. Logs that never kept block lines (older clips, raids merged before) show "not recorded", and so
-// does a fight part of which only an older clip of the caster's covers (Raid.RecordsBlocks over the fight). Their other
-// buffs' blocks (a single-target buff, say) are listed apart, under the caster, where their blocks are recorded.
+// hold nor another caster's landing. Blocks are counted apart from reach, with what blocked them, on whom the line names (a
+// pet's on the pet, never its owner); one tied to no receiver is counted, not assigned. Logs that never kept block lines
+// (older clips, raids merged before) show "not recorded", and so does a fight part of which only an older clip of the
+// caster's covers (Raid.RecordsBlocks over the fight). Their other buffs' blocks (a single-target buff, say) are listed
+// apart, under the caster, where their blocks are recorded.
 // Coverage: what else the logs show a receiver holding (landings, their own casts of their group's buffs, familiar summons,
 // their own auras; nothing inferred) may cover a buff's effect (Stacking.Compare: the same best-only effect, at least as
 // high). Swings while a measured effect was covered count on neither side of its estimate, and a buff covered in every
@@ -142,8 +144,9 @@ public static class RaidSupport
 
     // A stretch a receiver held a buff Caster gave ("" when unknown): from a landing to its duration's end or the next.
     // Wide: from a cast that reached more than a group, which says nothing of whose group the receiver was in. Spell: as
-    // cast, rank included, when known.
-    private sealed record Hold(string Caster, DateTime Start, DateTime End, bool Wide, string Spell = "");
+    // cast, rank included, when known. Inferred: given by a cast whose landings the logs don't show (a song on its caster's
+    // group), not seen on the receiver.
+    private sealed record Hold(string Caster, DateTime Start, DateTime End, bool Wide, string Spell = "", bool Inferred = false);
 
     // A buff the logs show a player holding (a landing, their own cast of their group's buff or a familiar, their own aura),
     // for what it covers: its effects (Spell) and its name as shown (Key), from Start to End.
@@ -533,13 +536,13 @@ public static class RaidSupport
                 bursts.Add(run);
             }
             var taken = new HashSet<int>();
-            var starts = new Dictionary<(string Receiver, string Key), List<(DateTime Time, string Caster, int Seconds, bool Wide, string Spell)>>(
+            var starts = new Dictionary<(string Receiver, string Key), List<(DateTime Time, string Caster, int Seconds, bool Wide, string Spell, bool Inferred)>>(
                 PairComparer.Instance);
-            void Start(string receiver, string key, DateTime time, string caster, int seconds, bool wide, string spell)
+            void Start(string receiver, string key, DateTime time, string caster, int seconds, bool wide, string spell, bool inferred = false)
             {
                 if (seconds <= 0) return;
                 if (!starts.TryGetValue((receiver, key), out var list)) starts[(receiver, key)] = list = [];
-                list.Add((time, caster, seconds, wide, spell));
+                list.Add((time, caster, seconds, wide, spell, inferred));
             }
             foreach (var burst in bursts)
             {
@@ -584,7 +587,8 @@ public static class RaidSupport
                 }
             }
             // Casts no landings showed: of a spell whose landings the logs show, none were seen; of one whose landings they
-            // never show (most songs), it reached its caster's group, but for those its caster's log says it didn't.
+            // never show (most songs), it reached its caster's group, but for those its caster's log says it didn't and those
+            // dead or elsewhere then (Away): a song gives a corpse nothing.
             for (var i = 0; i < casts.Count; i++)
             {
                 if (taken.Contains(i) || lookup.Find(casts[i].Spell) is not { } found || !SupportSpells.IsGroup(found) ||
@@ -602,9 +606,9 @@ public static class RaidSupport
                     given.Add(new(cast.Time, caster, key, cast.Spell, ByMass, [], seconds));
                     continue;
                 }
-                var mates = Mates(caster, cast.Time).Where(m => !Names.Equals(m, caster) &&
+                var mates = Mates(caster, cast.Time).Where(m => !Names.Equals(m, caster) && !AwayAt(m, cast.Time) &&
                     !Blocked(caster, cast.Spell, m, cast.Time, cast.Time + RaidGroups.CastWindow)).ToArray();
-                foreach (var mate in mates) Start(mate, key, cast.Time, caster, seconds, false, cast.Spell);
+                foreach (var mate in mates) Start(mate, key, cast.Time, caster, seconds, false, cast.Spell, inferred: true);
                 given.Add(new(cast.Time, caster, key, cast.Spell, ByGroup, mates, seconds));
             }
             given.Sort((a, b) => a.Time.CompareTo(b.Time));
@@ -619,7 +623,7 @@ public static class RaidSupport
                     var end = list[i].Time.AddSeconds(list[i].Seconds);
                     if (i + 1 < list.Count && list[i + 1].Time < end) end = list[i + 1].Time;
                     end = Cut(pair.Receiver, pair.Key, stacking.Effects.Of(list[i].Spell), list[i].Time, end);
-                    if (end > list[i].Time) held.Add(new(list[i].Caster, list[i].Time, end, list[i].Wide, list[i].Spell));
+                    if (end > list[i].Time) held.Add(new(list[i].Caster, list[i].Time, end, list[i].Wide, list[i].Spell, list[i].Inferred));
                 }
                 holds[pair] = held;
             }
@@ -898,6 +902,13 @@ public static class RaidSupport
             return away.GetValueOrDefault(player) ?? [];
         }
 
+        // Whether a player was away (Away) at a time.
+        private bool AwayAt(string player, DateTime time) => Away(player).Any(s => s.From <= time && time < s.To);
+
+        // When a player who died at a time was back (Away: their next line of their own, or back in the raid's zone).
+        private DateTime BackAfter(string player, DateTime death) =>
+            Away(player).FirstOrDefault(s => s.From <= death && death < s.To) is { To: var back } && back > death ? back : death;
+
         private static List<(DateTime From, DateTime To)> Merge(List<(DateTime From, DateTime To)> list)
         {
             var merged = new List<(DateTime From, DateTime To)>();
@@ -987,8 +998,8 @@ public static class RaidSupport
             }
             foreach (var cast in given)
                 if (Place(cast.Time, cast.Seconds) is { } i) placed[i].Add(cast);
-            // Blocks of raiders' group buffs on others, by receiver ("" when the line names none); and of their other buffs
-            // (any spell not a group buff listed), by whom the line names.
+            // Blocks of raiders' group buffs on others, by receiver as the line names them (a pet is itself, never its owner;
+            // "" when the line names none); and of their other buffs (any spell not a group buff listed), by whom the line names.
             var blocked = periods.Select(_ => new List<(BlockedBuff Block, string Receiver)>()).ToArray();
             var others = periods.Select(_ => new List<BlockedBuff>()).ToArray();
             var whole = (int)Math.Ceiling((raid.End - raid.Start).TotalSeconds) + 1;
@@ -1001,7 +1012,8 @@ public static class RaidSupport
                     if (Place(block.Time, SpellBook.Game.Find(block.Spell)?.DurationSeconds ?? whole) is { } j) others[j].Add(block);
                     continue;
                 }
-                var receiver = block.Target.Length == 0 ? "" : Player(block.Target);
+                // Only the caster's own self is dropped: a block on their pet, or on someone else's, is that pet's.
+                var receiver = block.Target.Length == 0 ? "" : Player(block.Target) is null ? null : block.Target;
                 if (receiver is null || Names.Equals(receiver, block.Caster)) continue;
                 if (Place(block.Time, Seconds(found)) is { } i) blocked[i].Add((block, receiver));
             }
@@ -1204,7 +1216,8 @@ public static class RaidSupport
             var without = new Dictionary<(int Skill, int Parts), Tally>();
             var outside = new Dictionary<int, int>();
             // A receiver who died lost every buff: until this one reaches them again, their swings would credit it with all
-            // of them, so they count on neither side.
+            // of them, so they count on neither side. Reached again: seen landing or ticking on them (no corpse gets either),
+            // or given by their group's song once they were back (Away), never before.
             var died = deaths.GetValueOrDefault(receiver);
             bool Stripped(DateTime time)
             {
@@ -1213,7 +1226,9 @@ public static class RaidSupport
                 foreach (var d in died)
                     if (d <= time) last = d;
                     else break;
-                return last is { } death && !all.Any(h => h.Start > death && h.Start <= time);
+                if (last is not { } death) return false;
+                var back = BackAfter(receiver, death);
+                return !all.Any(h => h.Start > death && h.Start <= time && (!h.Inferred || h.Start >= back));
             }
             foreach (var hold in mine)
             {
@@ -1401,11 +1416,11 @@ public sealed record SupportGroup(int Id, int Number, string Source, int[] Membe
 // What one buffer's buff (Spell, as shown; Cast, as cast) added to one receiver's damage in the fight: the exact damage of
 // its procs (Proc, over Procs hits) and an estimate of what its effects added (null when it changes no damage, there were
 // too few swings, or it was covered). Buffer is -1 for procs whose buff the logs can't say who gave; Receiver -1 for blocks
-// whose line names no one. Blocked: how many of the buffer's applications of it on the receiver didn't take hold, apart
-// from its reach, and BlockedBy what blocked them, [the blocking spell as written (-1 when the game names none), count] by
-// count (both null with none). Coverage: what else the receiver, a player in the fight, held covered it (null when nothing
-// did), over Held, the seconds they held it in the fight. Covered: "sure" or "likely" when it was covered in every effect
-// the whole time, so has no estimate.
+// whose line names no one, and a pet for blocks on it (never its owner). Blocked: how many of the buffer's applications of
+// it on the receiver didn't take hold, apart from its reach, and BlockedBy what blocked them, [the blocking spell as
+// written (-1 when the game names none), count] by count (both null with none). Coverage: what else the receiver, a player
+// in the fight, held covered it (null when nothing did), over Held, the seconds they held it in the fight. Covered: "sure"
+// or "likely" when it was covered in every effect the whole time, so has no estimate.
 public sealed record SupportGift(int Buffer, int Spell, int Cast, int Receiver, long Proc, int Procs, SupportEstimate? Estimate,
     int? Blocked = null, int[][]? BlockedBy = null, SupportCover[]? Coverage = null, string? Covered = null, int? Held = null);
 

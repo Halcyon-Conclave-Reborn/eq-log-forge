@@ -10,13 +10,14 @@ public sealed class RaidSupportTests
     private static int lines;
 
     // Made up: a talisman on the target's group adding a proc, a song on the singer's group adding one (its landings never
-    // show), a crit buff on the target's group, and another that may cover it.
+    // show), a crit buff on the target's group, another that may cover it, and a crit song on the singer's group.
     private static readonly SupportSpells Spells = new([
         new("Talisman of Claws Rk. II", SupportSpells.TargetGroup, 30, "", ["Claw Bite II"]),
         new("Chorus of Embers Rk. II", SupportSpells.CasterGroup, 18, "", ["Ember Strike II"]),
         new("Hunter's Focus", SupportSpells.TargetGroup, 48, "cC", []),
         new("Eagle Eye", SupportSpells.TargetGroup, 600, "", []),
-        new("Tranquil Blessings", SupportSpells.Mass, null, "", [])
+        new("Tranquil Blessings", SupportSpells.Mass, null, "", []),
+        new("Made Up Song", SupportSpells.CasterGroup, 18, "cC", [])
     ]);
 
     private static readonly string[] Raiders = ["Cleo", "Dara", "Eno", "Fay", "Gus", "Hal", "Ivy", "Jax", "Kip", "Lux"];
@@ -466,6 +467,48 @@ public sealed class RaidSupportTests
             [Line(720, "Dara has been slain by a gnoll!"), Line(724, "Cleo begins casting Hunter's Focus."),
             .. Lands(725, "Hunter's Focus", "Dara"), .. Lands(731, "Eagle Eye", "Dara")]).Gifts.Single().Estimate!;
         Assert.AreEqual((14, 26), (again.Swings, again.Without));
+    }
+
+    [TestMethod]
+    public void ASongSungWhileItsReceiverIsDeadGivesThemNothingAndAfterTheyreBackTheirSwingsCountForNoBuffUntilOneReachesThem()
+    {
+        var events = new List<UnionEvent>(Fight(630, 760));
+        // Dara's slashes before her death at 700, every third a crit; Cleo sings at 705 while she's dead, and again at 730.
+        for (var i = 0; i < 30; i++)
+            events.Add(Line(640 + i * 2, i % 3 == 0 ? "Dara slashes a gnoll for 2000 points of damage. (Critical)" : "Dara slashes a gnoll for 1000 points of damage."));
+        events.Add(Line(700, "Dara has been slain by a gnoll!"));
+        events.Add(Line(705, "Cleo begins singing Made Up Song."));
+        // Back at 712 (her own slash): these count on neither side, no song having reached her since.
+        for (var i = 0; i < 5; i++) events.Add(Line(712 + i * 4, "Dara slashes a gnoll for 1000 points of damage."));
+        events.Add(Line(730, "Cleo begins singing Made Up Song."));
+        for (var i = 0; i < 12; i++)
+            events.Add(Line(731 + i, i % 2 == 0 ? "Dara slashes a gnoll for 3000 points of damage. (Critical)" : "Dara slashes a gnoll for 1000 points of damage."));
+        var fight = Build(events, Groups(["Cleo", "Dara"])).Single();
+        CollectionAssert.AreEqual(new[] { "", "Dara" }, fight.Casts.Select(c => string.Join(",", c[5..].Select(i => Name(fight, i)))).ToArray());
+        var estimate = fight.Gifts.Single().Estimate!;
+        Assert.AreEqual((12, 30), (estimate.Swings, estimate.Without));
+    }
+
+    [TestMethod]
+    public void ABlockOnAPetCountsOnThePetNeverItsOwnerAndOnlyOneOnTheCasterHerselfIsDropped()
+    {
+        var raid = Raid([
+            .. Fight(590, 700),
+            Line(600, "Cleo begins casting Talisman of Claws Rk. II."),
+            .. Lands(602, "Talisman of Claws Rk. II", "Cleo", "Dara")
+        ]) with
+        {
+            BlockedBuffs =
+            [
+                new(Start.AddSeconds(602), "Cleo", "Talisman of Claws Rk. II", "Cleo`s warder", "Arcane Distillect Effect"),
+                new(Start.AddSeconds(602), "Cleo", "Talisman of Claws Rk. II", "Dara`s warder", "Arcane Distillect Effect"),
+                new(Start.AddSeconds(602), "Cleo", "Talisman of Claws Rk. II", "Cleo", "Arcane Distillect Effect")
+            ],
+            BlockRecorders = ["Cleo"]
+        };
+        var fight = RaidSupport.Build(new Analysis(raid), Groups(["Cleo", "Dara"]), Spells).Single();
+        CollectionAssert.AreEqual(new[] { "Cleo`s warder 1", "Dara`s warder 1" },
+            fight.Gifts.Where(g => g.Blocked is not null).Select(g => $"{Name(fight, g.Receiver)} {g.Blocked}").ToArray());
     }
 
     [TestMethod]

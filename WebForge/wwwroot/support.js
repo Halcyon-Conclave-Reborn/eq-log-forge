@@ -759,9 +759,10 @@
       'each buff reached, in the fights it reached them. Where something else a receiver held had the same effect at least as ' +
       'high, their swings then count on neither side; where it did for every effect the whole time, the buff says "covered by" ' +
       'it instead of an estimate. Dying takes off every buff, so after a receiver dies their swings count for no buff until ' +
-      'one lands on them again. Blocked counts the applications of the group buffs listed that the game said didn\'t take ' +
-      'hold, from the caster\'s own log, and their other buffs that didn\'t (single-target ones, say) are on a line under ' +
-      'them; "not recorded" means that log isn\'t here, not that nothing was blocked.'));
+      'one reaches them again (a song sung while they\'re dead gives them nothing). Blocked counts the applications of the ' +
+      'group buffs listed that the game said didn\'t take hold, from the caster\'s own log (one on a pet counts on the pet), ' +
+      'and their other buffs that didn\'t (single-target ones, say) are on a line under them; "not recorded" means that log ' +
+      'isn\'t here, not that nothing was blocked.'));
 
     const rows = [];
     for (const b of view.all ? all : all.slice(0, BUFFER_ROWS)) {
