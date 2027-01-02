@@ -232,6 +232,7 @@ public sealed class ServerTests
         Assert.IsTrue(manifest.Support);
         foreach (var name in Enumerable.Range(1, manifest.Fights).Select(Builder.Support).Append(Builder.SupportFile))
             Assert.IsTrue(files.Remove(name), name);
+        Assert.IsTrue(files.Remove(Builder.ClassesFile) && manifest.Classes, Builder.ClassesFile);
         CollectionAssert.AreEqual(new[] { manifest.FileName }, files.ToArray());
         Assert.IsTrue(manifest.Fights >= 1);
         Assert.IsFalse(File.ReadAllText(Path.Combine(output, Builder.Note)).Contains('\r'));

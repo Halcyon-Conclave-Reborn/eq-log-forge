@@ -18,6 +18,9 @@
 //     amount, owner }): the rows of the class asked for, sorted as asked, their total, the Class column and the classes'
 //     row; null without a catalog. redraw() draws the table again once the classes are in, if they change it.
 //   ForgeClasses.params(tab) -> the class and sort to keep when a row of the table opens.
+//   ForgeClasses.stored(dumped, spells) -> a promise of one raider's guess from what a shared raid stored (classes.json,
+//     Core/RaidClasses.cs): the class a raid dump gave them, else the spells they used, one per family, guessed as above.
+//     Null when neither tells it, or without a spell catalog. For loot.html, which reads no fights.
 //   ForgeClasses.lines(metric, list) -> the graph's lines ({ name, pet }) of the class the meter shows, else the list.
 //   'forge:meter-class' { tab, changed } tells the graph that the class shown changed (or was just worked out).
 (function () {
@@ -159,6 +162,23 @@
     const told = await Promise.all(names.map((n) => Promise.resolve().then(() => catalog.describe(n)).then(evidence, () => null)));
     const lists = new Map(names.map((n, i) => [n, told[i]]));
     return new Map([...used].map(([who, mine]) => [who, guess([...mine.values()].map((n) => lists.get(n)).filter(Boolean))]));
+  }
+
+  // ---------- A class from what a shared raid stored (loot.html) ----------
+
+  const described = new WeakMap();   // the catalog -> Map(spell name -> a promise of its evidence)
+  async function stored(dumped, spells) {
+    const code = typeof dumped === 'string' ? CODES.get(squeeze(dumped)) : null;
+    if (code) return { code, name: CLASSES[code], dump: true };
+    const catalog = window.ForgeSpells;
+    if (!catalog?.describe || !Array.isArray(spells) || !spells.length) return null;
+    let known = described.get(catalog);
+    if (!known) described.set(catalog, known = new Map());
+    const told = await Promise.all(spells.map((n) => {
+      if (!known.has(n)) known.set(n, Promise.resolve().then(() => catalog.describe(n)).then(evidence, () => null));
+      return known.get(n);
+    }));
+    return guess(told.filter(Boolean));
   }
 
   // ---------- The meters' Class column and classes ----------
@@ -361,5 +381,5 @@
     return list.filter((a) => lower(who(a.name, a.pet ?? null).guess?.name) === lower(only));
   }
 
-  window.ForgeClasses = { of: classes, inferredText, source, known: knownClasses, meter, params, lines };
+  window.ForgeClasses = { of: classes, inferredText, source, known: knownClasses, meter, params, lines, stored };
 })();
