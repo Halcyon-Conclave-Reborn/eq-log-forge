@@ -22,9 +22,10 @@ it holds this PC's setup and the work in progress.
   charts are SVG or canvas.
 - **Never commit real character names, log file names or paths.** Tests and examples use made-up names. Real logs
   are read through git-ignored `Tools\local.json` and `Tools\local-data\` (copy `Tools\local.example.json`).
-- Spell data (`Core\SpellTable.bin`, `Core\MezSpells.txt`, `Core\CharmSpells.txt`, `WebForge\wwwroot\spells\`) is
-  Daybreak's, not MIT; rebuild it with `Tools\SpellTable` (README), which credits rumstil/eqspellparser. So is the
-  spell rune reward lines table (`RuneRewards` in `Core\LootKinds.cs`), typed in from Allakhazam's Spensur quests.
+- Spell data (`Core\SpellTable.bin`, `Core\MezSpells.txt`, `Core\CharmSpells.txt`, `WebForge\wwwroot\spells\`,
+  `Server\SpellClasses.bin`) is Daybreak's, not MIT; rebuild it with `Tools\SpellTable` (README), which credits
+  rumstil/eqspellparser. So is the spell rune reward lines table (`RuneRewards` in `Core\LootKinds.cs`), typed in
+  from Allakhazam's Spensur quests.
 
 ## Layout
 - `Core\`: parsing (`EqParser`), merging (`Raid`), and the plain C# records behind every view.

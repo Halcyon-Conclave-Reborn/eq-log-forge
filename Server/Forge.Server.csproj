@@ -28,6 +28,10 @@
     <InternalsVisibleTo Include="Forge.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Which classes can use each spell (Core/SpellClasses.cs), written by Tools/SpellTable: for classes.json. -->
+    <EmbeddedResource Include="SpellClasses.bin" LogicalName="ForgeServer.SpellClasses.bin" />
+  </ItemGroup>
+  <ItemGroup>
     <None Update="host.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="local.settings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>

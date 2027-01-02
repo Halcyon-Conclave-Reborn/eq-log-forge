@@ -368,12 +368,19 @@
       lines: kinds.runeRewards.lines } : null;
   }
 
-  // A raid's classes.json by upper name: the raid dumps' classes and the spells each raider cast.
+  // A raid's classes.json by upper name: each raider's class as the raid server told it (raiders: from a raid dump, else
+  // inferred as the raid's page does), and the class spells each cast with the classes they name ({ name, codes }), to put
+  // several raids together. A raid merged before the server told classes (old) keeps the raid dumps' classes and the
+  // spells' names alone, which take the spell catalog.
   function classIndex(got) {
     if (!got.classIndex) {
       const c = got.classes;
-      const spells = (list) => (Array.isArray(list) ? list : []).map((i) => c.spells[i]).filter((n) => typeof n === 'string' && n);
+      const told = !!c.raiders && typeof c.raiders === 'object' && Array.isArray(c.evidence);
+      const spells = (list) => (Array.isArray(list) ? list : []).filter((i) => typeof c.spells[i] === 'string' && c.spells[i])
+        .map((i) => told ? { name: c.spells[i], codes: c.evidence[i] } : c.spells[i]);
       got.classIndex = {
+        old: !told,
+        raiders: new Map(told ? Object.entries(c.raiders).map(([n, r]) => [upper(n), window.ForgeClasses.told(r)]).filter(([, g]) => g) : []),
         dumps: new Map(Object.entries(c.dumps ?? {}).filter(([, v]) => typeof v === 'string').map(([n, v]) => [upper(n), v])),
         used: new Map(Object.entries(c.used ?? {}).map(([n, list]) => [upper(n), spells(list)]))
       };
@@ -383,16 +390,19 @@
 
   // One person's class over the raids read, as the raid page tells it (classes.js): each raid's raid dump, else the spells
   // they cast there; if no raid tells it alone, the spells they cast in all of them together. A character's class can
-  // change between raids (Personas), so raids that disagree leave it unclear. { guess, raids, dumped, together } for one
-  // class, { unclear: [[class, raids], …] }, or { unknown: 'old' | 'spells' }.
-  async function classOver(p, entries) {
+  // change between raids (Personas), so raids that disagree leave it unclear. The raid server tells each raid's; only a
+  // raid merged before it did needs the spell catalog, asked for those who got a spell rune (runed) alone. { guess, raids,
+  // dumped, together } for one class, { unclear: [[class, raids], …] }, or { unknown: 'old' | 'early' | 'spells' }.
+  async function classOver(p, entries, runed) {
     const read = entries.filter((e) => e.got.classes && p.raids.has(e.raid.id));
     if (!read.length || !window.ForgeClasses?.stored) return { unknown: 'old' };
     const key = upper(p.name);
-    const each = await Promise.all(read.map(async ({ got }) => {
+    const usable = read.filter(({ got }) => runed || !classIndex(got).old);
+    if (!usable.length) return { unknown: 'early' };
+    const each = await Promise.all(usable.map(async ({ got }) => {
       const index = classIndex(got);
       const spells = index.used.get(key) ?? [];
-      return { spells, guess: await window.ForgeClasses.stored(index.dumps.get(key), spells) };
+      return { spells, guess: index.old ? await window.ForgeClasses.stored(index.dumps.get(key), spells) : index.raiders.get(key) ?? null };
     }));
     const by = new Map();
     for (const x of each.filter((e) => e.guess)) by.set(x.guess.name, [...(by.get(x.guess.name) ?? []), x.guess]);
@@ -402,13 +412,16 @@
       return { guess: list[0], raids: list.length, dumped: list.filter((g) => g.dump).length, together: false };
     }
     const seen = new Set();
-    const all = each.flatMap((x) => x.spells).filter((n) => !seen.has(upper(family(n))) && seen.add(upper(family(n))));
-    const together = read.length > 1 ? await window.ForgeClasses.stored(null, all) : null;
-    return together ? { guess: together, raids: read.length, dumped: 0, together: true } : { unknown: 'spells' };
+    const familyOf = (s) => upper(family(typeof s === 'string' ? s : s.name));
+    const all = each.flatMap((x) => x.spells).filter((s) => !seen.has(familyOf(s)) && seen.add(familyOf(s)));
+    const together = usable.length > 1 ? await window.ForgeClasses.stored(null, all) : null;
+    return together ? { guess: together, raids: usable.length, dumped: 0, together: true } : { unknown: 'spells' };
   }
 
   function classTitle(c, p) {
     if (c.unknown === 'old') return `${p.name}'s raids here were merged before classes were kept`;
+    if (c.unknown === 'early') return `${p.name}'s raids here were merged before the raid server worked out classes, and ` +
+      'they got no spell runes in them, so their class wasn\'t looked up';
     if (c.unknown) return `No raid dump names ${p.name}, and the spells they cast don't point to one class`;
     if (c.unclear) return `The raids disagree (a character's class can change between raids): ` +
       c.unclear.map(([name, n]) => `${name} in ${plural(n, 'raid')}`).join(', ');
@@ -466,6 +479,7 @@
       links.flatMap(([n, q], i) => [i ? ', ' : '', el('a', { href: `${QUESTS}${q}`, rel: 'noopener noreferrer', target: '_blank' }, n)]),
       '), Daybreak Game Company\'s game data.');
     const old = read.filter((e) => !e.got.classes && !e.got.classesFailed).length;
+    const early = read.filter((e) => e.got.classes && classIndex(e.got).old).length;
     const failed = read.filter((e) => e.got.classesFailed).length;
     const notes = [
       old ? el('p', { class: 'notice warn', id: 'lr-runes-old' }, old === read.length
@@ -474,13 +488,19 @@
         : `${count(old)} of these ${plural(read.length, 'raid')} ${old === 1 ? 'was' : 'were'} merged before classes were ` +
           'kept, so their raiders\' classes come from the other raids only. Whoever has a raid\'s edit link can press Merge ' +
           'again on its page to add them.') : null,
+      early ? el('p', { class: 'notice', id: 'lr-runes-early' }, `${early === read.length ? early === 1 ? 'This raid was'
+        : 'These raids were' : `${count(early)} of these ${plural(read.length, 'raid')} ${early === 1 ? 'was' : 'were'}`} ` +
+        `merged before the raid server worked out classes. For ${early === 1 ? 'it' : 'them'}, only raiders who got a spell ` +
+        'rune have their class worked out here, which takes a little longer. Whoever has a raid\'s edit link can press Merge ' +
+        'again on its page to bring it up to date.') : null,
       failed ? el('p', { class: 'notice warn' }, `The classes of ${plural(failed, 'raid')} couldn't be read; press Show to try again.`)
         : null];
     const box = section('lr-runes', title, '', hint, source, ...notes.filter(Boolean),
       el('p', { class: 'hint', id: 'lr-runes-working' }, 'Working out classes from raid dumps and the spells cast…'));
     box.dataset.state = 'working';
     const people = [...t.people.values()].filter((p) => show(p.name));
-    Promise.all(people.map((p) => classOver(p, entries).catch(() => ({ unknown: 'spells' })))).then((classes) => {
+    const runed = (p) => table.runes.some((r) => (p.runes.get(upper(r))?.count ?? 0) > 0);
+    Promise.all(people.map((p) => classOver(p, entries, runed(p)).catch(() => ({ unknown: 'spells' })))).then((classes) => {
       if (asked !== state.asked || !box.isConnected) return;
       const rows = people.map((p, i) => ({ p, c: classes[i], name: classes[i].guess?.name ?? null }))
         .sort((a, b) => (a.name === null) - (b.name === null) || byName(a.name ?? '', b.name ?? '') || byName(a.p.name, b.p.name));

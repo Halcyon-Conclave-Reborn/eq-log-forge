@@ -5,14 +5,16 @@
 //     tab and group finding (SupportSpells.cs; embedded in Core too);
 //   WebForge/wwwroot/spells/*.js: the catalog the web pages load one piece at a time when a view describes a spell
 //     (wwwroot/spells.js): classes and levels, duration, target, resist, messages and what each effect does;
+//   Server/SpellClasses.bin: the catalog's class lists alone, for the raid server to infer raiders' classes as the pages
+//     do (Core/SpellClasses.cs; embedded in the Server, not Core, so the web page's engine doesn't grow);
 //   Core/MezSpells.txt: the mesmerize spells and the landing messages that are theirs, for the Crowd Control tab
 //     (embedded in Core, read by Core/MezSpells.cs);
 //   Core/CharmSpells.txt: the charm spells and the landing messages that are theirs, so a charmed mob isn't taken for a
 //     raider's pet (embedded in Core, read by Core/CharmSpells.cs).
 // The data is Daybreak Game Company's; the effect descriptions come from rumstil/eqspellparser's decoder (eqspellparser/).
 //   dotnet run -c Release --project Tools/SpellTable -- ["C:\Users\Public\EverQuest"] [--level 90] [--core Core/SpellTable.bin]
-//     [--support Core/SupportSpells.bin] [--catalog WebForge/wwwroot/spells] [--mez Core/MezSpells.txt]
-//     [--charm Core/CharmSpells.txt]
+//     [--support Core/SupportSpells.bin] [--catalog WebForge/wwwroot/spells] [--classes Server/SpellClasses.bin]
+//     [--mez Core/MezSpells.txt] [--charm Core/CharmSpells.txt]
 // --level is the server's level cap (Teek, on House of Thule: 90): durations and effects are worked out at it. Raise it
 // and rebuild when the cap rises.
 using System.Globalization;
@@ -27,6 +29,7 @@ var folder = @"C:\Users\Public\EverQuest";
 var core = Path.Combine("Core", "SpellTable.bin");
 var support = Path.Combine("Core", "SupportSpells.bin");
 var catalog = Path.Combine("WebForge", "wwwroot", "spells");
+var classesPath = Path.Combine("Server", "SpellClasses.bin");
 var mez = Path.Combine("Core", "MezSpells.txt");
 var charm = Path.Combine("Core", "CharmSpells.txt");
 var level = 90;
@@ -35,6 +38,7 @@ for (var i = 0; i < args.Length; i++)
     if (args[i] == "--core" && i + 1 < args.Length) core = args[++i];
     else if (args[i] == "--support" && i + 1 < args.Length) support = args[++i];
     else if (args[i] == "--catalog" && i + 1 < args.Length) catalog = args[++i];
+    else if (args[i] == "--classes" && i + 1 < args.Length) classesPath = args[++i];
     else if (args[i] == "--mez" && i + 1 < args.Length) mez = args[++i];
     else if (args[i] == "--charm" && i + 1 < args.Length) charm = args[++i];
     else if (args[i] == "--level" && i + 1 < args.Length && int.TryParse(args[i + 1], out var cap) && cap is >= 1 and <= Spell.MAX_LEVEL)
@@ -42,7 +46,7 @@ for (var i = 0; i < args.Length; i++)
     else if (!args[i].StartsWith("--", StringComparison.Ordinal)) folder = args[i];
     else
     {
-        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--support file] [--catalog folder] [--mez file] [--charm file]");
+        Console.Error.WriteLine("Usage: dotnet run -c Release --project Tools/SpellTable -- [EverQuest folder] [--level N] [--core file] [--support file] [--catalog folder] [--classes file] [--mez file] [--charm file]");
         return 1;
     }
 }
@@ -146,6 +150,10 @@ foreach (var piece in entries.GroupBy(p => Piece(p.Key)).OrderBy(g => g.Key))
     total += Encoding.UTF8.GetByteCount(text);
 }
 Console.WriteLine($"{chosen.Count:N0} spells, {entries.Count - chosen.Count:N0} other names -> {catalog} ({total:N0} bytes)");
+var classBytes = Forge.SpellClasses.Build(entries.Select(p => (p.Key, Piece(p.Key), (p.Value as Entry)?.Classes, (p.Value as Alias)?.See)));
+Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(classesPath))!);
+File.WriteAllBytes(classesPath, classBytes);
+Console.WriteLine($"The class lists -> {classesPath} ({classBytes.Length:N0} bytes)");
 
 // The mez list: spell families with the game's Mesmerize effect (31) that hold their target for more than a tick (the
 // blinds and flashes that last a moment, "is momentarily blinded.", are left out), each with its longest cast, longest

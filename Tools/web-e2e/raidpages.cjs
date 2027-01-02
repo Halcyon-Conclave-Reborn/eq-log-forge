@@ -29,7 +29,9 @@
 //   (which must equal the engine's), must list the stored master log's mez breaks and landings (cc.cjs); the stored
 //   roles-N.json must equal the engine's, and the Abilities tab's spell value, "used by most others of their class" and
 //   healing, and the Class column and class row of the Damage Done, Healing and Damage Taken tables, be what the stored
-//   files give, and a raid page built before the roles data was kept say so under a player's abilities (roles.cjs);
+//   files give, and a raid page built before the roles data was kept say so under a player's abilities (roles.cjs); the
+//   classes the stored classes.json holds, as the raid server inferred them, must be those the raid page works out from
+//   the raid dumps, the spells cast and the spell catalog, raider for raider (loot.cjs);
 // - each part is read in its tab of the report; every tab opens, the Damage Done, Healing and Damage Taken tables match
 //   the Summary, Back/Forward step through tabs and open rows, a copied address (tab, open row, pick) opens the same in
 //   a fresh page, the old raid.html#<id> still opens the report, and only another raid's address reloads (tabs.cjs);
@@ -729,6 +731,10 @@ function native(reference, start, end, clips, folder) {
     // then a raid page stored before the roles data was kept.
     const roleData = await roles.checkData(page);
     const roleViews = await roles.checkViews(page, folder);
+    // The raid server's classes (classes.json) against the page's, before the roles' check gives and forgets a raid dump.
+    const storedClasses = await loot.checkStoredClasses(page, manifest.classes ? await read('classes.json') : null);
+    r.page.storedClasses = storedClasses.r;
+    for (const p of storedClasses.problems) problem(`the stored classes.json: ${p}`);
     const roleClasses = await roles.checkClasses(page, folder);
     r.page.roles = { fights: roleData.fights, heals: roleData.heals, views: roleViews.r, classes: roleClasses.r };
     for (const p of [...roleData.problems, ...roleViews.problems, ...roleClasses.problems]) problem(`raid.html's roles: ${p}`);

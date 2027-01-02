@@ -742,6 +742,15 @@ public sealed class ServerTests
             Assert.IsTrue(stints.All(s => s.Group == 1));
             Assert.AreEqual(2, stints.Where(s => s.Source == 0).Select(s => s.Name).Distinct().Count());
         }
+        // classes.json takes their classes from it too, for loot.html.
+        var classes = (await storage.Results.GetBlobClient($"{raid.RowKey}/{after.BuiltSignature}/{Builder.ClassesFile}")
+            .DownloadContentAsync()).Value.Content.ToString();
+        using (var told = JsonDocument.Parse(classes))
+        {
+            var raiders = told.RootElement.GetProperty("raiders");
+            Assert.AreEqual(("WAR", "dump", "CLR"), (raiders.GetProperty("Borin").GetProperty("code").GetString(),
+                raiders.GetProperty("Borin").GetProperty("source").GetString(), raiders.GetProperty("Aria").GetProperty("code").GetString()));
+        }
 
         // Removing it takes the raid's edit link.
         await storage.Queue.ClearMessagesAsync();

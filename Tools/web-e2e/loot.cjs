@@ -14,8 +14,8 @@
 // - checkRaids({ browser, base, api, code, folder }), from raidpages.cjs with its local backend:
 //   - Two listed raid pages are started through the API, and each is sent its log zipped.
 //   - Once merged, the stored loot.json must carry the spell rune and key lists and the rune reward lines, the items
-//     never looted and the late looted lines that complete an award; manifest.json who was there; and classes.json the
-//     spells each raider cast, one per family.
+//     never looted and the late looted lines that complete an award; manifest.json who was there; and classes.json each
+//     raider's class as the raid server inferred it, and the class spells each cast, one per family, with their classes.
 //   - raid.html's Loot tab must show raid A as the merge page did. With fewer reward lines for a Cleric than
 //     Quillfeather's runes, it must say he got more than a Cleric can use; without the reward lines, that the raid was
 //     merged before they were kept. As a raid merged before all this was kept (its loot.json without it), the tab must
@@ -25,8 +25,13 @@
 //     the raids read. Its first month, item and person filters, typing an item and "any date" must work. With raid B's
 //     classes.json naming classes from a raid dump (one disagreeing with raid A's spells) and fewer Cleric reward
 //     lines, it must show those classes, the disagreement and "more than a Cleric can use" (loot-across-classes.png).
+//     None of this may load the spell catalog (spells/NN.js): the raid server tells the classes.
 //   - loot.html must say so, and show what it can, when raid A was merged before all this, then when raid B was also
-//     merged before loot was kept (loot-across-*.png).
+//     merged before loot was kept (loot-across-*.png); and with both raids' classes.json as kept before the raid server
+//     told classes (the spells' names alone), the same classes from the spell catalog for the raiders who got a spell
+//     rune, and a plain word for the one who didn't (loot-across-early.png).
+// - checkStoredClasses(page, classes), from raidpages.cjs for each case: the classes a raid's classes.json holds must be
+//   the ones classes.js works out on its raid page (the Bridge's casts and the spell catalog), raider for raider.
 //   - Both raids are deleted afterwards.
 const fs = require('fs');
 const path = require('path');
@@ -283,8 +288,9 @@ const OLD_A = {
 };
 
 // The stored files (Server/Builder.cs): loot.json with the lists it was made with, the items never looted and the late
-// looted lines that complete an award, manifest.json's roster, and classes.json (Core/RaidClasses.cs): no raid dumps,
-// and each raider's spells, one per family, named once in a list of them, the raiders in name order.
+// looted lines that complete an award, manifest.json's roster, and classes.json (Core/RaidClasses.cs): no raid dumps;
+// each raider's spells, one per family, named once in a list of them, the raiders in name order, with the classes the
+// spell catalog lists for each (each only one, level 86); and so each one's class, 4 of their 4 class spells naming it.
 // The reward lines: Core/LootKinds.cs RuneRewards, from Allakhazam's Spensur quests.
 const REWARDS = {
   levels: [86, 87, 88, 89, 90], quests: [5137, 5138, 5139, 5140, 5141],
@@ -306,14 +312,18 @@ const STORED = {
         'Silence of the Dreamer Rk. III', 'Thornspur Rk. III', 'Scorching Sunray Rk. III', 'Nature\'s Harmony Rk. III',
         'Cyclonic Hail Rk. III', 'Earnest Remedy Rk. III', 'Word of Awakening Rk. III', 'Vow of Vanquishing Rk. III',
         'Symbol of Ealdun Rk. III'],
-      used: { Brindlewick: [0, 1, 2, 3], Fernwhistle: [4, 5, 6, 7], Quillfeather: [8, 9, 10, 11] }
+      evidence: ['BRD', 'BRD', 'BRD', 'BRD', 'DRU', 'DRU', 'DRU', 'DRU', 'CLR', 'CLR', 'CLR', 'CLR'],
+      used: { Brindlewick: [0, 1, 2, 3], Fernwhistle: [4, 5, 6, 7], Quillfeather: [8, 9, 10, 11] },
+      raiders: { Brindlewick: { code: 'BRD', source: 'inferred', votes: 4, of: 4 },
+        Fernwhistle: { code: 'DRU', source: 'inferred', votes: 4, of: 4 },
+        Quillfeather: { code: 'CLR', source: 'inferred', votes: 4, of: 4 } }
     }
   },
   b: {
     notLooted: [`2031-03-06 20:05:00|Brindlewick|Lesser Tangible Dream Fragment|1|Given|${FROM_B}`],
     settles: [],
     roster: ['Brindlewick', 'Marrowdeep', 'Quillfeather', 'Tosspot'],
-    classes: { dumps: {}, spells: [], used: {} }
+    classes: { dumps: {}, spells: [], evidence: [], used: {}, raiders: {} }
   }
 };
 
@@ -364,7 +374,8 @@ const ACROSS = {
   ],
   runesData: ['Brindlewick|Bard|0,1,0,1,0|6,6,6,4,6|6,5,6,3,6', 'Quillfeather|Cleric|1,2,1,0,0|6,6,6,6,6|5,4,5,6,6',
     'Fernwhistle|Druid|0,0,1,0,0|6,6,6,6,6|6,6,5,6,6', 'Marrowdeep|unknown|0,0,0,0,0||', 'Tosspot|unknown|0,0,0,0,1||'],
-  runesOld: ''
+  runesOld: '',
+  runesEarly: ''
 };
 const ACROSS_VIEWS = [
   // No address: the month up to the newest raid.
@@ -428,7 +439,9 @@ const ACROSS_NOLOOT = {
 // Raid B's classes.json naming classes from a raid dump (Marrowdeep a Shadow Knight, Tosspot a Rogue by its code, and
 // Brindlewick an Enchanter, though raid A's songs say Bard), and raid B's loot.json giving a Cleric a single Lesser
 // reward line: Quillfeather's 2 are more than a Cleric can use, and Brindlewick's class is unclear.
-const B_CLASSES = { dumps: { marrowdeep: 'Shadow Knight', Tosspot: 'ROG', Brindlewick: 'Enchanter' }, spells: [], used: {} };
+const B_CLASSES = { dumps: { marrowdeep: 'Shadow Knight', Tosspot: 'ROG', Brindlewick: 'Enchanter' }, spells: [], evidence: [],
+  used: {}, raiders: { Brindlewick: { code: 'ENC', source: 'dump' }, marrowdeep: { code: 'SHD', source: 'dump' },
+    Tosspot: { code: 'ROG', source: 'dump' } } };
 const ACROSS_CLASSES = {
   ...ACROSS,
   runes: [
@@ -446,6 +459,20 @@ const ACROSS_CLASSES = {
   runesTitles: ['Cleric, inferred from the spells they cast', 'Druid, inferred from the spells they cast',
     'Rogue, from raid dump', 'Shadow Knight, from raid dump',
     'The raids disagree (a character\'s class can change between raids): Bard in 1 raid, Enchanter in 1 raid']
+};
+// Both raids' classes.json as kept before the raid server told classes: the raid dumps' classes and the spells' names
+// alone. The raiders who got a spell rune get the same classes from the spell catalog; Marrowdeep, who got none, is
+// said to be unknown for that.
+const EARLY = { a: { dumps: {}, spells: STORED.a.classes.spells, used: STORED.a.classes.used }, b: { dumps: {}, spells: [], used: {} } };
+const ACROSS_EARLY = {
+  ...ACROSS,
+  runesTitles: ['Bard, inferred from the spells they cast', 'Cleric, inferred from the spells they cast',
+    'Druid, inferred from the spells they cast', 'Marrowdeep\'s raids here were merged before the raid server worked out ' +
+    'classes, and they got no spell runes in them, so their class wasn\'t looked up',
+    'No raid dump names Tosspot, and the spells they cast don\'t point to one class'],
+  runesEarly: 'These raids were merged before the raid server worked out classes. For them, only raiders who got a spell ' +
+    'rune have their class worked out here, which takes a little longer. Whoever has a raid\'s edit link can press Merge ' +
+    'again on its page to bring it up to date.'
 };
 
 // ---------- Helpers ----------
@@ -473,6 +500,17 @@ function writeLog(file, raid) {
   const written = new Date(new Date(y, m - 1, d, h, mi, s).getTime() + 437);
   fs.utimesSync(file, written, written);
 }
+
+// The spell catalog's pieces (spells/NN.js) a page asks for, as they're asked.
+function catalogReads(page) {
+  const asked = [];
+  page.on('request', (request) => {
+    if (/\/spells\/[0-9a-f]{2}\.js$/.test(new URL(request.url()).pathname)) asked.push(request.url());
+  });
+  return asked;
+}
+const noCatalog = (asked, what) => asked.length
+  ? [`${what} read ${asked.length} pieces of the spell catalog (${asked[0]}…), though the raid server tells the classes`] : [];
 
 // Errors in a page are problems, except those expected (such as a 404 the check makes on purpose).
 function watch(page, problems, what, expected = null) {
@@ -700,6 +738,7 @@ function readAcross() {
       ['person', 'class', 'got', 'can', 'left'].map((k) => tr.dataset[k]).join('|')),
     runesTitles: [...document.querySelectorAll('#lr-runes-table td.lr-class')].map((td) => td.title),
     runesOld: text(document.getElementById('lr-runes-old')),
+    runesEarly: text(document.getElementById('lr-runes-early')),
     ids: Object.fromEntries([...document.querySelectorAll('#lr-raids-table tbody tr')].map((tr) => [tr.dataset.raid, tr.dataset.state])),
     // Words a missing value turns into when it's drawn, read text node by text node and title by title.
     junk: [status, document.getElementById('lr-results')].flatMap((root) => {
@@ -797,6 +836,9 @@ async function checkRaids({ browser, base, api, code, folder }) {
       await lootShown(page);
       r.raidPage = await page.evaluate(readLoot);
       problems.push(...compare(r.raidPage, VIEW_A, 'raid.html, raid A'));
+      const classesA = await checkStoredClasses(page, r.storedA?.classes);
+      r.raidPageClasses = classesA.r;
+      problems.push(...classesA.problems.map((p) => `raid A's stored classes.json: ${p}`));
       await setLimit(page, 1);
       const limited = await page.evaluate(readLoot);
       r.raidPageLimited = limited.players;
@@ -845,6 +887,7 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
       const page = await context.newPage();
       watch(page, problems, 'loot.html');
+      const asked = catalogReads(page);
       await page.goto(`${base}loot.html`);
       r.across = {};
       for (const [name, hash, want] of ACROSS_VIEWS) {
@@ -877,6 +920,8 @@ async function checkRaids({ browser, base, api, code, folder }) {
       if (failed.length) problems.push(`loot.html (any date): ${failed.length} raids couldn't be read`);
       if (!r.across.all.status.startsWith('ready|')) problems.push(`loot.html (any date) says ${r.across.all.status}`);
       problems.push(...compare(r.across.all, {}, 'loot.html (any date)'));
+      r.across.catalogPieces = asked.length;
+      problems.push(...noCatalog(asked, 'loot.html'));
       await context.close();
     }
 
@@ -885,6 +930,7 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
       const page = await context.newPage();
       watch(page, problems, `loot.html (${name})`, noLoot ? /status of 404/ : null);
+      const asked = catalogReads(page);
       await page.route((url) => url.href === `${a.base}loot.json`, (route) => mergedBefore(route));
       if (noLoot) {
         await page.route((url) => url.href === `${b.base}loot.json`, (route) =>
@@ -894,6 +940,7 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const seen = await across(page, null);
       r.across[name] = seen;
       problems.push(...compare(seen, want, `loot.html (${name})`));
+      problems.push(...noCatalog(asked, `loot.html (${name})`));
       await page.screenshot({ path: path.join(folder, `loot-across-${name}.png`), fullPage: true });
       await context.close();
     }
@@ -904,6 +951,7 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
       const page = await context.newPage();
       watch(page, problems, 'loot.html (classes)');
+      const asked = catalogReads(page);
       await page.route((url) => url.href === `${b.base}classes.json`, (route) =>
         route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
           body: JSON.stringify(B_CLASSES) }));
@@ -917,7 +965,28 @@ async function checkRaids({ browser, base, api, code, folder }) {
       const seen = await across(page, null);
       r.across.classes = seen;
       problems.push(...compare(seen, ACROSS_CLASSES, 'loot.html (classes)'));
+      problems.push(...noCatalog(asked, 'loot.html (classes)'));
       await page.locator('#lr-runes').screenshot({ path: path.join(folder, 'loot-across-classes.png') });
+      await context.close();
+    }
+
+    // loot.html with both raids' classes.json as kept before the raid server told classes: the spell catalog then.
+    {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+      const page = await context.newPage();
+      watch(page, problems, 'loot.html (early)');
+      const asked = catalogReads(page);
+      for (const m of made) {
+        await page.route((url) => url.href === `${m.base}classes.json`, (route) =>
+          route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            body: JSON.stringify(EARLY[m.raid.name]) }));
+      }
+      await page.goto(`${base}loot.html${RANGE}`);
+      const seen = await across(page, null);
+      r.across.early = { ...seen, catalogPieces: asked.length };
+      problems.push(...compare(seen, ACROSS_EARLY, 'loot.html (early)'));
+      if (!asked.length) problems.push('loot.html (early): the spell catalog wasn\'t read for the classes kept as spell names');
+      await page.locator('#lr-runes').screenshot({ path: path.join(folder, 'loot-across-early.png') });
       await context.close();
     }
   } catch (e) {
@@ -931,4 +1000,28 @@ async function checkRaids({ browser, base, api, code, folder }) {
   return { r, problems };
 }
 
-module.exports = { checkForge, checkRaids };
+// The classes a raid's classes.json holds (the raid server's, Core/RaidClasses.cs) against those classes.js works out on
+// its raid page for the whole raid, from the raid dumps and the spells cast: the same raiders, each with the same class
+// and, inferred, the same votes out of the same number of class spells.
+async function checkStoredClasses(page, stored) {
+  const problems = [];
+  if (!stored?.raiders) return { r: null, problems: ['the raid stored no classes.json with its raiders\' classes'] };
+  const told = (c) => c.dump || c.source === 'dump' ? `${c.code} from raid dump` : `${c.code} ${c.votes} of ${c.of}`;
+  const page0 = await page.evaluate(async () => {
+    const known = window.ForgeClasses?.of(window.ForgeViews.segments.breakdown());
+    if (!known) return null;
+    await known.promise;
+    return [...known.result].filter(([, c]) => c).map(([name, c]) => [name, c]);
+  });
+  if (!page0) return { r: null, problems: ['the raid page works out no classes'] };
+  const seen = Object.fromEntries(page0.map(([name, c]) => [name, told(c)]).sort((x, y) => x[0].localeCompare(y[0])));
+  const want = Object.fromEntries(Object.entries(stored.raiders).map(([name, c]) => [name.toLowerCase(), told(c)])
+    .sort((x, y) => x[0].localeCompare(y[0])));
+  for (const name of new Set([...Object.keys(seen), ...Object.keys(want)])) {
+    if (seen[name] !== want[name]) problems.push(`${name} is ${want[name] ?? 'not there'} in it, but ${seen[name] ?? 'not told'} on the raid page`);
+  }
+  return { r: { raiders: Object.keys(want).length, inferred: Object.values(want).filter((x) => !x.endsWith('raid dump')).length },
+    problems: problems.slice(0, 10) };
+}
+
+module.exports = { checkForge, checkRaids, checkStoredClasses };

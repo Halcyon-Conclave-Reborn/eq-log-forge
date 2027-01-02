@@ -45,8 +45,8 @@ public sealed record Manifest(string Reference, string Start, string End, bool C
     // And every fight's support-N.json and the raid's support.json, the Support tab's buffs, groups and raid dumps: not for
     // raids built before it, nor when they failed.
     public bool Support { get; init; }
-    // And the raid's classes.json, what its raiders' classes are told from (RaidClasses), for loot.html's spell runes by
-    // class: not for raids built before it, nor when the casts or it failed.
+    // And the raid's classes.json, its raiders' classes (RaidClasses), for loot.html's spell runes by class: not for raids
+    // built before it, nor when the casts or it failed.
     public bool Classes { get; init; }
     // How far each merged log's clock is from the reference's, in seconds to add to its times (Alignment.Offset), by
     // character: what RaidTimeZone reads the raid's time zone from. Not stored in manifest.json.
@@ -88,8 +88,15 @@ public static class Builder
     // over the night and its raid dumps (RaidSupport.Overview).
     public static string Support(int number) => $"support-{number}.json";
     public const string SupportFile = "support.json";
-    // The raid dumps' classes and everyone else's spells to infer theirs from (RaidClasses).
+    // Every raider's class, from the raid dumps or inferred from the spells they used (RaidClasses).
     public const string ClassesFile = "classes.json";
+    // Which classes can use each spell, as the pages' spell catalog says (SpellClasses.bin, written by Tools/SpellTable).
+    internal static SpellClasses SpellClasses => spellClasses.Value;
+    private static readonly Lazy<SpellClasses> spellClasses = new(() =>
+    {
+        using var stream = typeof(Builder).Assembly.GetManifestResourceStream("ForgeServer.SpellClasses.bin");
+        return stream is null ? SpellClasses.Empty : SpellClasses.Load(stream);
+    });
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -317,7 +324,7 @@ public static class Builder
         {
             try
             {
-                Write(ClassesFile, JsonSerializer.Serialize(RaidClasses.Build(casts, dumped),
+                Write(ClassesFile, JsonSerializer.Serialize(RaidClasses.Build(casts, dumped, SpellClasses),
                     RaidClassesJson.Default.RaidClassEvidence));
                 classes = true;
             }
