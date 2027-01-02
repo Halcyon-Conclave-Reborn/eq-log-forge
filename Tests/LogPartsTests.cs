@@ -50,13 +50,15 @@ public sealed class LogPartsTests
     private byte[] Zip(ClipPart part, string name) => File.ReadAllBytes(RaidClip.Save([part], Path.Combine(folder, name)).Path);
 
     // Thirty minutes of a raid, a crash, logging back in (where EQLogParser's log archiving moves the log away) and
-    // being invited back, with the same hit twice in one second on each side of the login.
+    // being invited back, with the same hit twice in one second on each side of the login, and chat on both sides, so
+    // each part reads as a raw log (BlockEvidence).
     private static (int, string)[] Raid() =>
     [
         (-1200, "You have entered Plane of Hate."), (-900, "Bob tells you, 'ready?'"), (-5, Invite), (0, Join), (10, Hit),
         (10, Hit), (20, "a giant says, 'You will all die, mortals!'"), (30, "Bob hits a giant for 77 points of damage."),
         (1800, Hit), (1800, Hit), (1895, "You are not currently assigned to an adventure."), (1898, "Autojoining channels..."),
-        (1900, Welcome), (1902, "You have entered Plane of Hate."), (2100, Invite), (2110, Join), (2120, Hit), (2120, Hit),
+        (1900, Welcome), (1902, "You have entered Plane of Hate."), (2100, Invite), (2105, "Bob tells you, 'wb'"),
+        (2110, Join), (2120, Hit), (2120, Hit),
         (3600, "You hit a giant for 900 points of damage."), (4000, "Bob tells you, 'gg'")
     ];
 

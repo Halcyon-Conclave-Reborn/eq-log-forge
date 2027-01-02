@@ -5,17 +5,76 @@ using System.Text.RegularExpressions;
 
 namespace Forge;
 
-// What a log's lines in a window say about whether it keeps its owner's spells that did not take hold. Keeps: it has
-// some, it is a clip that says so (Marked: it begins with RaidClip.Header), or it is the game's own log. A clip holds
-// only lines Forge reads, so a log where a share of the Lines are ones no clip keeps (Dropped: chat, most system
-// messages) is raw: a raid night's raw log drops a few in a hundred, a clip of it read again next to none. A short
-// stretch of nothing but combat can't tell, and counts as not keeping them. One log in several files is judged as one.
-internal readonly record struct BlockEvidence(bool Marked, int Blocks, int Dropped, int Lines)
+// What one file's lines in a window say about whether it keeps its owner's spells that did not take hold: it is a clip
+// that says so (Marked: it begins with RaidClip.Header), or it is the game's own log. A clip holds only lines Forge
+// reads, so a file where a share of the Lines are ones no clip keeps (Dropped: chat, most system messages) is raw: a
+// raid night's raw log drops a few in a hundred, a clip of it read again next to none. A short stretch of nothing but
+// combat can't tell, and counts as not keeping them; so does a clip without the header even when it holds blocks (one
+// made from an older clip and a raw log together, RaidClip.Collect). Coverage: the times the Lines cover.
+internal readonly record struct BlockEvidence(bool Marked, int Dropped, int Lines, Coverage Coverage)
 {
-    public bool Keeps => Marked || Blocks > 0 || Dropped >= 3 && Dropped * 200L >= Lines;
+    private bool LooksRaw => Dropped > 0 && Dropped * 200L >= Lines;
 
-    public static BlockEvidence operator +(BlockEvidence a, BlockEvidence b) =>
-        new(a.Marked || b.Marked, a.Blocks + b.Blocks, a.Dropped + b.Dropped, a.Lines + b.Lines);
+    // One character's files: each is judged on its own, so an older clip beside a raw log or a newer clip keeps none,
+    // except that the files which each look raw are judged together, so a log cut into small pieces still counts.
+    public static bool[] Judge(IReadOnlyList<BlockEvidence> files)
+    {
+        var raw = files.Where(f => f.LooksRaw).Sum(f => (long)f.Dropped) >= 3;
+        return [.. files.Select(f => f.Marked || raw && f.LooksRaw)];
+    }
+
+    // The times the files that don't keep blocks show and the ones that do don't: empty when every file keeps them, or
+    // when the ones that don't are covered by ones that do (an older clip beside the raw log it was made from).
+    public static List<(DateTime From, DateTime To)> Unkept(IReadOnlyList<BlockEvidence> files, bool[] keeps) =>
+        Coverage.Except(files.Where((_, i) => !keeps[i]).Select(f => f.Coverage),
+            files.Where((_, i) => keeps[i]).Select(f => f.Coverage));
+}
+
+// The stretches of time a file's lines cover: stamps at most Gap apart run together. A clip's lines are a raw log's, so
+// a clip's stretches always lie within the stretches of the raw log it was made from; a quiet minute splits both. Every
+// clip keeps casts, so a blocked spell's cast always lies within a stretch.
+internal sealed class Coverage
+{
+    private static readonly TimeSpan Gap = TimeSpan.FromMinutes(1);
+    private readonly List<(DateTime From, DateTime To)> spans = [];
+
+    public void Add(DateTime time)
+    {
+        if (spans.Count > 0 && time >= spans[^1].From - Gap && time <= spans[^1].To + Gap)
+            spans[^1] = (time < spans[^1].From ? time : spans[^1].From, time > spans[^1].To ? time : spans[^1].To);
+        else spans.Add((time, time));
+    }
+
+    // Sorted, with stretches at most Gap apart joined (lines out of order: a clock set back).
+    private static List<(DateTime From, DateTime To)> Join(IEnumerable<Coverage> files)
+    {
+        var joined = new List<(DateTime From, DateTime To)>();
+        foreach (var (from, to) in files.SelectMany(f => f?.spans ?? []).OrderBy(s => s.From))
+            if (joined.Count > 0 && from <= joined[^1].To + Gap)
+                joined[^1] = (joined[^1].From, to > joined[^1].To ? to : joined[^1].To);
+            else joined.Add((from, to));
+        return joined;
+    }
+
+    // The times some of these files cover and none of those do.
+    public static List<(DateTime From, DateTime To)> Except(IEnumerable<Coverage> these, IEnumerable<Coverage> those)
+    {
+        var covered = Join(those);
+        var left = new List<(DateTime From, DateTime To)>();
+        foreach (var (from, to) in Join(these))
+        {
+            var rest = from;
+            foreach (var (a, b) in covered)
+            {
+                if (b < rest || a > to) continue;
+                if (a > rest) left.Add((rest, a));
+                if (b >= to) { rest = DateTime.MaxValue; break; }
+                rest = b;
+            }
+            if (rest <= to) left.Add((rest, to));
+        }
+        return left;
+    }
 }
 
 public static partial class LogReader
@@ -92,7 +151,8 @@ public static partial class LogReader
         var said = new List<(DateTime Time, int Number, string Action, bool Notice)>();
         Observation? priorZone = null;
         DateTime? first = null, last = null;
-        int lines = 0, dropped = 0, blocks = 0;
+        int lines = 0, dropped = 0;
+        var covered = new Coverage();
         var marked = Scan(source, token, (time, number, action) =>
         {
             if (!first.HasValue || time < first) first = time;
@@ -107,12 +167,12 @@ public static partial class LogReader
             if (time >= start)
             {
                 lines++;
+                covered.Add(time);
                 speakers.See(text, e);
                 // What a clip would leave out (RaidClip's allowlist), telling a raw log from a clip.
                 var notice = e is null && SessionFinder.IsRaidNotice(action, source.Character);
                 if (e is null && MobSpeech.MaybeSpeech(text)) said.Add((time, number, text, notice));
                 else if (e is null && !notice) dropped++;
-                else if (e is { Kind: EventKind.Blocked }) blocks++;
             }
             if (e is null) return;
             if (time >= start) events.Add(e);
@@ -136,7 +196,7 @@ public static partial class LogReader
         return new Capture(source, events)
         {
             PriorZone = priorZone, FirstStamp = first, LastStamp = last,
-            BlockEvidence = new(marked, blocks, dropped, lines)
+            BlockFiles = [new(marked, dropped, lines, covered)]
         };
     }
 

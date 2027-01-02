@@ -19,10 +19,22 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
     // Never in the master log.
     public IReadOnlyList<BlockedBuff> BlockedBuffs { get; init; } = [];
     // The observers whose logs would show a blocked spell had there been one: a raw log, or a clip that keeps them
-    // (RaidClip.Header). Older clips and raids merged before never had them: "not recorded" there, never 0.
+    // (RaidClip.Header). Older clips and raids merged before never had them: "not recorded" there, never 0. An observer's
+    // files are judged one by one, so one who sent an older clip and a raw log or newer clip is here, with the times only
+    // the older clip covers in BlocksNotRecorded.
     public IReadOnlyCollection<string> BlockRecorders { get; init; } = [];
+    // For those of BlockRecorders with files that don't keep blocks beside ones that do: the times, on the reference
+    // clock within the raid's window, only the ones that don't cover. Absent for the rest.
+    public IReadOnlyDictionary<string, IReadOnlyList<FileSpan>> BlocksNotRecorded { get; init; } =
+        new Dictionary<string, IReadOnlyList<FileSpan>>(StringComparer.OrdinalIgnoreCase);
+    // Whether the character's log keeps blocks for any of the raid.
     public bool RecordsBlocks(string character) =>
         BlockRecorders.Contains(character, StringComparer.OrdinalIgnoreCase);
+    // Whether it keeps them for all of from..to (reference clock): none of it is in BlocksNotRecorded. Times none of the
+    // character's files cover (before they logged in, after they left) count as recorded, as with a single log.
+    public bool RecordsBlocks(string character, DateTime from, DateTime to) =>
+        RecordsBlocks(character) && !(BlocksNotRecorded.TryGetValue(character, out var gaps) &&
+            gaps.Any(g => g.First <= to && g.Last >= from));
     public int Observers => Sources.Select(s => s.Character).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
     public static Raid Build(IReadOnlyList<LogSource> sources, string reference, DateTime start, DateTime end,
@@ -70,13 +82,35 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
         }
         var boundaries = GetBoundaries(captures, result, start, end);
         (result, var own) = GetOwnEffects(captures, result, start, end, SpellTable.Game);
+        var (recorders, unrecorded) = GetBlockRecorders(captures, result, start, end);
         return new(primary.First().Server, primary.Key, start, end, sources.ToArray(), result, boundaries)
         {
             FileSpans = spans, OwnEffects = own, PetOwners = GetPetOwners(captures, result, start, end),
             BlockedBuffs = GetBlockedBuffs(captures, result, start, end),
-            BlockRecorders = [.. captures.Where(c => c.KeepsBlocks &&
-                result.Alignments.Single(a => a.Character == c.Source.Character).Offset is int).Select(c => c.Source.Character)]
+            BlockRecorders = recorders, BlocksNotRecorded = unrecorded
         };
+    }
+
+    // The aligned observers whose logs keep blocks, and for each the times on the reference clock in the window that
+    // only their files that don't keep them cover.
+    internal static (string[], Dictionary<string, IReadOnlyList<FileSpan>>) GetBlockRecorders(
+        IEnumerable<Capture> captures, Reconstruction result, DateTime start, DateTime end)
+    {
+        var recorders = new List<string>();
+        var unrecorded = new Dictionary<string, IReadOnlyList<FileSpan>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var capture in captures)
+        {
+            var name = capture.Source.Character;
+            if (!capture.KeepsBlocks || result.Alignments.Single(a => a.Character == name).Offset is not int shift)
+                continue;
+            recorders.Add(name);
+            FileSpan[] gaps = [.. capture.BlocksUnkept
+                .Select(g => (From: g.From.AddSeconds(shift), To: g.To.AddSeconds(shift)))
+                .Where(g => g.To >= start && g.From <= end)
+                .Select(g => new FileSpan(g.From < start ? start : g.From, g.To > end ? end : g.To))];
+            if (gaps.Length > 0) unrecorded[name] = gaps;
+        }
+        return ([.. recorders], unrecorded);
     }
 
     // Each observer's own spells that did not take hold within the window, on the reference clock.
@@ -216,7 +250,7 @@ public sealed record Raid(string Server, string Reference, DateTime Start, DateT
             PriorZone = ordered.Select(p => p.PriorZone).OfType<Observation>().MaxBy(e => e.Time),
             FirstStamp = ordered.Select(p => p.FirstStamp).Min(),
             LastStamp = ordered.Select(p => p.LastStamp).Max(),
-            BlockEvidence = ordered.Aggregate(default(BlockEvidence), (sum, p) => sum + p.BlockEvidence)
+            BlockFiles = [.. ordered.SelectMany(p => p.BlockFiles)]
         };
     }
 
