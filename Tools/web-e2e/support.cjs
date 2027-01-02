@@ -6,19 +6,22 @@
 //   number is the nearest dump's, gifts are ordered, unique and never a buffer's own, a cast is in the first fight it could
 //   buff, an aura is coverage only (up from its invoke, never reaching its caster, no estimate; what else covered its
 //   effect on a receiver no longer than they had it); blocks only for a buffer whose own log has those lines (recorded),
-//   summed by what blocked them; coverage by what covered which effect how surely, no longer than the buff was held, and
+//   summed by what blocked them, and their other buffs' blocks (otherBlocks) only for them too, never a group buff listed
+//   there, each once; coverage by what covered which effect how surely, no longer than the buff was held, and
 //   "covered" only with no estimate and every effect covered the whole time.
 // - countLog: each fight's exact proc damage a receiver got from others' buffs is at most what the master log's lines of
 //   those buffs' procs by the receiver (or their pets) come to ("X hit Y for N points of T damage by <proc>.").
 // - checkViews: the tab over the whole raid against the same numbers summed as support.js sums them (buffers and buffs
 //   ordered by exact procs, never by estimates; an estimate shown as a number only when its 95% range is above zero, "no
 //   clear uplift" otherwise, the rule checked on its own too; Blocked a count, 0, "not recorded", or "—" for no one named,
-//   what blocked them on hover; "covered by" where something else covered every effect the whole time); the top buffer and
-//   its top buff opened (its receivers and what covered them, its blocks, its coverage, whom it was seen or likely to reach,
-//   casts and hover, and its first cast's Events button marking that cast's line in the Events tab); the Auras section
-//   (checkAuras: a row for each caster's aura, no estimate, the one that reached the most opened, what covered it on each
-//   receiver); the Groups view and a group opened (its members' classes those the raid dump or classes.js gives);
-//   screenshots support-1280.png, support-1920.png, support-groups-1280.png and support-groups-1920.png.
+//   what blocked them on hover, its heading saying it counts the group buffs listed; the line under a buffer for their other
+//   buffs blocked, its top three and every one with whom on hover; "covered by" where something else covered every effect
+//   the whole time); the top buffer and its top buff opened (its receivers and what covered them, its blocks, its coverage,
+//   whom it was seen or likely to reach, casts and hover, and its first cast's Events button marking that cast's line in
+//   the Events tab); the Auras section (checkAuras: a row for each caster's aura, no estimate, the one that reached the
+//   most opened, what covered it on each receiver); the Groups view and a group opened (its members' classes those the
+//   raid dump or classes.js gives); screenshots support-1280.png, support-1920.png, support-groups-1280.png and
+//   support-groups-1920.png.
 // - checkDumpDrop (merge page): a broken raid dump refused; a made-up one of the raid's own groups dropped beside the logs,
 //   placed on the raid's clock, its groups exact from then and its classes known; then removed, which gives the raid's
 //   groups back (support-dump-groups.png, dumps.png).
@@ -26,12 +29,13 @@
 // - checkDumpUpload (raid.html): a raid dump from another server refused; one added, merged in and placed, its rows stored;
 //   not removable without the edit link; removed by the raid's creator, which gives the first merge back (raid-dumps.png).
 // - checkOld: a raid merged before the tab (its manifest without "support") says so (support-old.png); one merged before
-//   auras, blocks and coverage were kept (support-N.json without "auras" or "recorded", its gifts without blocks or
-//   coverage) shows its buffers, their blocks "not recorded", and says its auras weren't recorded.
+//   auras, blocks and coverage were kept (support-N.json without "auras", "recorded" or "otherBlocks", its gifts without
+//   blocks or coverage) shows its buffers, their blocks "not recorded", and says its auras weren't recorded.
 // - checkPrivate: a raider's own case (local-data/support.json beside the config: files, reference, start, end, report:
-//   buffers to report, expect: { buffers: { name: { buff: { exact, gain } } } }), against what it expects; screenshots
-//   support-own-1280.png and support-own-1920.png, and support-own-buffN-<width>.png: the first reported buffer's two
-//   largest buffs opened in turn; support-own-auras-<width>.png: their aura opened (else the one that reached the most).
+//   buffers to report, expect: { buffers: { name: { buff: { exact, gain } } }, otherBlocks: { name: { spell as written:
+//   count } } }), against what it expects; screenshots support-own-1280.png and support-own-1920.png, and
+//   support-own-buffN-<width>.png: the first reported buffer's two largest buffs opened in turn;
+//   support-own-auras-<width>.png: their aura opened (else the one that reached the most).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -113,6 +117,12 @@ const coveredText = (by, likely) => {
 const coverCellText = (list, whole) => list.length
   ? list.slice(0, 4).map((c) => coverText(c, whole)).join('; ') + (list.length > 4 ? `; and ${list.length - 4} more` : '') : '—';
 const blockedList = (by) => [...by].sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
+// support.js's line under a buffer for their other buffs that didn't take hold: "Other buffs blocked: Exigent Focusing Rk. III
+// ×25 (by Armor of the Earnest Rk. II)", "(by A ×2, not named ×1)" with more than one, no "by" with none named; the top three.
+const times = (list) => list.map(([k, n]) => `${k || 'not named'} ×${count(n)}`).join(', ');
+const othersText = (list) => `Other buffs blocked: ${list.slice(0, 3).map((o) => `${o.spell} ×${count(o.count)}` +
+  (!o.by.some(([k]) => k) ? '' : o.by.length === 1 ? ` (by ${o.by[0][0]})` : ` (by ${times(o.by)})`)).join('; ')}` +
+  (list.length > 3 ? `; and ${list.length - 3} more` : '');
 const letters = (id) => {
   let s = '';
   for (let n = id; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
@@ -203,7 +213,7 @@ function check({ raid, fights }) {
   const problems = [];
   const r = { fights: fights.length, players: 0, stints: { dump: 0, messages: 0, inferred: 0 }, groups: 0, numbered: 0, gifts: 0,
     procs: 0, exact: 0, estimates: 0, few: 0, casts: { landings: 0, group: 0, mass: 0 }, classes: 0, dumps: 0, notes: 0, auras: 0,
-    aurasConfirmed: 0, recorded: 0, blocked: 0, coverage: 0, covered: 0, auraCoverage: 0 };
+    aurasConfirmed: 0, recorded: 0, blocked: 0, otherBlocks: 0, coverage: 0, covered: 0, auraCoverage: 0 };
   if (!raid) return { r, problems: ['the raid has no support overview'] };
   const names = raid.names ?? [];
   const valid = (i, list) => Number.isInteger(i) && i >= 0 && i < list.length;
@@ -434,6 +444,34 @@ function check({ raid, fights }) {
       r.exact += proc;
     }
 
+    // Other blocks: [caster, spell as written, blocker (-1 none named), whom (-1 no one), count], only for casters whose own
+    // log keeps blocks here, never a group buff listed (those count with their gifts), each once, by caster then count.
+    if (s.otherBlocks != null) {
+      if (!Array.isArray(s.otherBlocks) || !s.otherBlocks.length) problems.push(`${where}: otherBlocks is ${JSON.stringify(s.otherBlocks)}`);
+      const listed = new Set([...(s.gifts ?? []).map((g) => lower(fn[g.spell])), ...(s.casts ?? []).map((c) => lower(fn[c[1]]))]);
+      const seen = new Set();
+      let last = null;
+      for (const row of Array.isArray(s.otherBlocks) ? s.otherBlocks : []) {
+        const [caster, spell, by, on, n] = Array.isArray(row) ? row : [];
+        if (!Array.isArray(row) || row.length !== 5 || !valid(caster, fn) || !valid(spell, fn) || !(by === -1 || valid(by, fn)) ||
+          !(on === -1 || valid(on, fn)) || !(Number.isInteger(n) && n > 0)) {
+          problems.push(`${where}: the other block ${JSON.stringify(row)} isn't one`);
+          continue;
+        }
+        const said = `${fn[caster]}'s ${fn[spell]} on ${on >= 0 ? fn[on] : 'no one named'}`;
+        if (!recorded.has(lower(fn[caster]))) problems.push(`${where}: ${said} was blocked, where ${fn[caster]}'s blocks aren't recorded`);
+        if (listed.has(lower(keyOf(fn[spell])))) problems.push(`${where}: ${said} is a group buff listed here, not another buff`);
+        const key = [caster, spell, by, on].map((i) => i >= 0 ? lower(fn[i]) : '').join('\n');
+        if (seen.has(key)) problems.push(`${where}: ${said} is listed twice`);
+        seen.add(key);
+        if (last && (cmp(fn[last[0]], fn[caster]) > 0 || (cmp(fn[last[0]], fn[caster]) === 0 && last[4] < n))) {
+          problems.push(`${where}: the other blocks are out of order at ${said}`);
+        }
+        last = row;
+        r.otherBlocks += n;
+      }
+    }
+
     // Casts: [caster, key, cast, at, how, ...reached], in the first fight they could buff, never reaching their caster.
     for (const c of s.casts ?? []) {
       const [caster, key, cast, at, how, ...reached] = c;
@@ -516,7 +554,7 @@ function sums(fights, overview) {
   const list = fights.filter((f) => f.s).map((f) => ({ number: f.number, data: f.s, start: seconds(f.s.start) * 1000,
     rows: new Map(f.s.players.map((p) => [f.s.names[p.name], p])) })).sort((a, b) => a.start - b.start || a.number - b.number);
   const byNumber = new Map(list.map((f) => [f.number, f]));
-  const buffers = new Map(), players = new Map(), groups = new Map(), auras = new Map();
+  const buffers = new Map(), players = new Map(), groups = new Map(), auras = new Map(), others = new Map();
   let total = 0, recorded = true;
   const spellOf = (buffer, key) => entry(entry(buffers, buffer || UNKNOWN, () => ({ key: buffer || UNKNOWN, name: buffer, spells: new Map() })).spells,
     key, () => ({ key, spellings: new Map(), giftCast: '', proc: 0, procs: 0, receivers: new Map(), casts: [], reached: new Set(), seen: new Set(),
@@ -618,6 +656,15 @@ function sums(fights, overview) {
         s.touched.add(`${f.number}\n${name}`);
       }
     }
+    // A buffer's other buffs' blocks, by the spell as written: how many, by what, on whom.
+    for (const [caster, spell, by, on, n] of d.otherBlocks ?? []) {
+      const o = entry(entry(others, lower(names[caster]), () => new Map()), names[spell], () => ({ spell: names[spell], count: 0, by: new Map(),
+        on: new Map() }));
+      const k = by >= 0 ? names[by] : '', w = on >= 0 ? names[on] : '';
+      o.count += n;
+      o.by.set(k, (o.by.get(k) ?? 0) + n);
+      o.on.set(w, (o.on.get(w) ?? 0) + n);
+    }
     if (!d.auras) recorded = false;
     for (const a of d.auras ?? []) {
       const caster = names[a.caster], key = names[a.spell];
@@ -682,7 +729,9 @@ function sums(fights, overview) {
     for (const s of spells) for (const [k, n] of s.blockedBy) by.set(k, (by.get(k) ?? 0) + n);
     return { key: b.key, name: b.name, spells, best, exact, estimated: spells.some((s) => s.estimated),
       casts: spells.reduce((n, s) => n + s.casts.length, 0), reached: new Set(spells.flatMap((s) => [...s.reached])),
-      recorded, partial: recorded && kept.size < fights.size, blocked: spells.reduce((n, s) => n + s.blocked, 0), blockedBy: blockedList(by) };
+      recorded, partial: recorded && kept.size < fights.size, blocked: spells.reduce((n, s) => n + s.blocked, 0), blockedBy: blockedList(by),
+      others: b.name ? [...others.get(lower(b.name))?.values() ?? []].map((o) => ({ spell: o.spell, count: o.count, by: blockedList(o.by),
+        on: blockedList(o.on) })).sort((x, y) => y.count - x.count || byName(x.spell, y.spell)) : [] };
   }).sort((a, b) => (a.key === UNKNOWN) - (b.key === UNKNOWN) || b.exact - a.exact || b.casts - a.casts || byName(a.key, b.key));
 
   const span = list.length ? [list[0].start, Math.max(...list.map((f) => f.start + f.data.seconds * 1000))] : [0, 0];
@@ -739,7 +788,7 @@ function sums(fights, overview) {
     // As support.js's snapshot (current()) has them.
     buffers: finished.map((b) => ({ name: b.name || null, exact: b.exact, casts: b.casts, reached: b.reached.size,
       best: b.best ? { spell: b.best.key, gain: b.best.gain, range: Math.round(b.best.range) } : null, estimated: b.estimated,
-      blocked: b.recorded ? b.blocked : null,
+      blocked: b.recorded ? b.blocked : null, others: b.others,
       spells: b.spells.map((s) => ({ spell: s.key, cast: s.cast, casts: s.casts.length, reached: s.reached.size, exact: s.proc, procs: s.procs,
         gain: s.estimated ? s.gain : null, range: s.estimated ? Math.round(s.range) : null, clear: s.estimated ? s.clear : null, few: s.few,
         damage: s.damage, receivers: s.receiverNames, seen: s.seen.size, blocked: s.recorded ? s.blocked : null, blockedBy: s.blockedBy,
@@ -1001,7 +1050,30 @@ async function checkViews(page, folder, data) {
   r.blocks = { buffers: want.finished.filter((b) => b.name && b.recorded).length, notRecorded: want.finished.filter((b) => b.name && !b.recorded).length,
     blocked: want.finished.reduce((n, b) => n + b.blocked, 0),
     top: want.finished.filter((b) => b.blocked).sort((x, y) => y.blocked - x.blocked).slice(0, 5)
-      .map((b) => `${b.name} ${b.blocked}: ${b.blockedBy.slice(0, 3).map(([k, n]) => `${k || 'not named'} ${n}`).join(', ')}`) };
+      .map((b) => `${b.name} ${b.blocked}: ${b.blockedBy.slice(0, 3).map(([k, n]) => `${k || 'not named'} ${n}`).join(', ')}`),
+    others: want.finished.filter((b) => b.others.length).map((b) => `${b.name}: ${othersText(b.others)}`) };
+  // A buffer's other buffs that didn't take hold: a line under their row, open or not, the top three, every one on hover; and
+  // the Blocked heading says it counts the group buffs listed.
+  const lines = await page.locator(`${VIEW} tr.sp-buffer`).evaluateAll((list) => list.map((row) => {
+    const next = row.nextElementSibling;
+    return next?.classList.contains('sp-others') && next.dataset.buffer === row.dataset.buffer
+      ? { text: next.innerText.trim(), title: next.cells[0]?.title ?? '' } : null;
+  }));
+  lines.forEach((line, i) => {
+    const b = want.finished[i];
+    if (!b) return;
+    const text = b.others.length ? othersText(b.others) : null;
+    if ((line?.text ?? null) !== text) problems.push(`the line under ${b.name || 'Not known'} says ${JSON.stringify(line?.text ?? null)}, not ${JSON.stringify(text)}`);
+    else if (line && !b.others.every((o) => line.title.includes(`\n${o.spell} ×${count(o.count)}: `) &&
+      line.title.includes(`on ${o.on.map(([k, n]) => `${k || 'no one named'} ×${count(n)}`).join(', ')}`))) {
+      problems.push(`the line under ${b.name} says ${JSON.stringify(line.title)} on hover`);
+    }
+  });
+  const heading = want.finished.length ? await page.locator(`${VIEW} table.sp-buffers thead th`).nth(3).getAttribute('title', { timeout: 5000 })
+    .catch(() => null) : '';
+  if (want.finished.length && !heading?.startsWith('Applications of the group buffs listed')) {
+    problems.push(`the Blocked heading says ${JSON.stringify(heading)} on hover, not that it counts the group buffs listed`);
+  }
   r.covered = { spells: want.finished.reduce((n, b) => n + b.spells.filter((s) => s.coverage.length).length, 0),
     whole: want.finished.flatMap((b) => b.spells.filter((s) => s.covered).map((s) => `${b.name || UNKNOWN} / ${s.key} ${s.covered}` +
       `${s.estimated ? '' : ' (no estimate)'}: ${coveredText(s.coveredBy, s.likely)}`)).slice(0, 12) };
@@ -1571,6 +1643,7 @@ async function checkOld(browser, url, stored, folder) {
     const json = await response.json();
     delete json.auras;
     delete json.recorded;
+    delete json.otherBlocks;
     json.gifts = json.gifts.filter((g) => g.procs || g.estimate).map(({ blocked, blockedBy, coverage, held, covered, ...g }) => g);
     await route.fulfill({ response, json });
   });
@@ -1583,7 +1656,8 @@ async function checkOld(browser, url, stored, folder) {
   const state = await before.evaluate(() => window.ForgeViews?.support?.current?.() ?? null);
   if (state?.auras !== null || !state?.buffers?.length) problems.push(`without auras kept the tab's state has auras ${JSON.stringify(state?.auras)?.slice(0, 80)} and ${state?.buffers?.length} buffers`);
   if (await before.locator(`${VIEW} table.sp-auras`).count()) problems.push('without auras kept the tab shows an auras\' table');
-  const kept = (state?.buffers ?? []).filter((b) => b.blocked !== null || b.spells.some((s) => s.blocked !== null || s.coverage.length || s.covered));
+  const kept = (state?.buffers ?? []).filter((b) => b.blocked !== null || b.others?.length ||
+    b.spells.some((s) => s.blocked !== null || s.coverage.length || s.covered));
   if (kept.length) problems.push(`without blocks kept the tab has blocks or coverage for ${kept.map((b) => b.name).join(', ')}`);
   const blocked = await before.locator(`${VIEW} tr.sp-buffer`).evaluateAll((rows) => rows.map((row) => [row.dataset.buffer, row.cells[3]?.innerText.trim()]));
   const wrong = blocked.filter(([, text], i) => text !== (state?.buffers?.[i]?.name ? 'not recorded' : '—'));
@@ -1675,6 +1749,15 @@ async function checkPrivate(browser, base, configPath, folder) {
       else if ('gain' in want && want.gain !== null && Math.abs(s.gain - want.gain) > 1) problems.push(`${name}'s ${key} shows ≈${s.gain}, the case expects ≈${want.gain}`);
     }
   }
+  // Their other buffs that didn't take hold, whole raid ({ buffer: { spell as written: count } } when the case expects some).
+  r.otherBlocks = Object.fromEntries((got.buffers ?? []).filter((b) => b.others?.length)
+    .map((b) => [b.name, Object.fromEntries(b.others.map((o) => [o.spell, o.count]))]));
+  for (const [name, spells] of Object.entries(c.expect?.otherBlocks ?? {})) {
+    const shown = Object.entries(r.otherBlocks).find(([k]) => lower(k) === lower(name))?.[1] ?? {};
+    for (const [spell, n] of Object.entries(spells)) {
+      if (shown[spell] !== n) problems.push(`the line under ${name} shows ${spell} ×${shown[spell] ?? 0}, the case expects ×${n}`);
+    }
+  }
   // The first buffer asked about opened alone, on each of their two largest buffs in turn, for the screenshots: the
   // whole view, then the buffers' table cut down to its headings and that buffer's rows.
   const mine = got.buffers?.find((x) => x.name && lower(x.name) === lower(who[0] ?? ''));
@@ -1707,13 +1790,13 @@ async function checkPrivate(browser, base, configPath, folder) {
       if (!buff) continue;
       // The other buffers' rows hidden (through the style object: the page's CSP refuses style sheets added to it).
       await page.evaluate(({ sel, name }) => {
-        for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer`)) {
+        for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer, ${sel} table.sp-buffers tr.sp-others`)) {
           if (row.dataset.buffer !== name) row.style.display = 'none';
         }
       }, { sel: VIEW, name: mine.name });
       await pageShot(page, `${VIEW} table.sp-buffers`, path.join(folder, `support-own-buff${n + 1}-${width}.png`));
       await page.evaluate((sel) => {
-        for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer`)) row.style.display = '';
+        for (const row of document.querySelectorAll(`${sel} table.sp-buffers tr.sp-buffer, ${sel} table.sp-buffers tr.sp-others`)) row.style.display = '';
       }, VIEW);
     }
   }

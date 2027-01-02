@@ -985,19 +985,29 @@ public static class RaidSupport
             }
             foreach (var cast in given)
                 if (Place(cast.Time, cast.Seconds) is { } i) placed[i].Add(cast);
-            // Blocks of raiders' group buffs on others, by receiver ("" when the line names none).
+            // Blocks of raiders' group buffs on others, by receiver ("" when the line names none); and of their other buffs
+            // (any spell not a group buff listed), by whom the line names.
             var blocked = periods.Select(_ => new List<(BlockedBuff Block, string Receiver)>()).ToArray();
+            var others = periods.Select(_ => new List<BlockedBuff>()).ToArray();
+            var whole = (int)Math.Ceiling((raid.End - raid.Start).TotalSeconds) + 1;
             foreach (var block in blocks.All)
             {
-                if (!side.Players.Contains(block.Caster) || lookup.Find(block.Spell) is not { } found || !SupportSpells.IsGroup(found)) continue;
+                if (!side.Players.Contains(block.Caster)) continue;
+                if (lookup.Find(block.Spell) is not { } found || !SupportSpells.IsGroup(found))
+                {
+                    // As long as the game's spell files say it lasts; the raid through when they don't say.
+                    if (Place(block.Time, SpellBook.Game.Find(block.Spell)?.DurationSeconds ?? whole) is { } j) others[j].Add(block);
+                    continue;
+                }
                 var receiver = block.Target.Length == 0 ? "" : Player(block.Target);
                 if (receiver is null || Names.Equals(receiver, block.Caster)) continue;
                 if (Place(block.Time, Seconds(found)) is { } i) blocked[i].Add((block, receiver));
             }
-            return [.. periods.Select((period, i) => Fight(period, i + 1, placed[i], blocked[i]))];
+            return [.. periods.Select((period, i) => Fight(period, i + 1, placed[i], blocked[i], others[i]))];
         }
 
-        private SupportFight Fight(Period period, int number, List<Given> fightCasts, List<(BlockedBuff Block, string Receiver)> fightBlocks)
+        private SupportFight Fight(Period period, int number, List<Given> fightCasts, List<(BlockedBuff Block, string Receiver)> fightBlocks,
+            List<BlockedBuff> otherBlocks)
         {
             var table = new Breakdowns.Table(spelling);
             var stats = new Dictionary<string, (long Damage, long Healing, int Deaths)>(Names);
@@ -1098,10 +1108,20 @@ public static class RaidSupport
                 .OrderBy(a => a.Caster, Names).ThenBy(a => a.Kind.Invoke, Names).ThenBy(a => a.Start).Select(a => Aura(a, period, table)).ToArray();
             // Whose logs keep block lines, of the buffers here: any other's blocks are "not recorded", never none.
             var recorded = raid.BlockRecorders.Where(r => side.Players.Contains(r) &&
-                    (players.Contains(r, Names) || all.Any(k => Names.Equals(k.Buffer, r))))
-                .Distinct(Names).Select(table.Name).Order().ToArray();
+                    (players.Contains(r, Names) || all.Any(k => Names.Equals(k.Buffer, r)) || otherBlocks.Any(b => Names.Equals(b.Caster, r))))
+                .Distinct(Names).ToArray();
+            var recordedRows = recorded.Select(table.Name).Order().ToArray();
+            // Their other buffs' blocks: [caster, spell as written, what blocked it (-1 none named), whom (-1 no one named), count].
+            var others = otherBlocks.Where(b => recorded.Contains(b.Caster, Names))
+                .GroupBy(b => $"{b.Caster}\n{b.Spell}\n{b.BlockedBy}\n{b.Target}", Names).Select(g => (Block: g.First(), Count: g.Count()))
+                .OrderBy(g => g.Block.Caster, Names).ThenByDescending(g => g.Count).ThenBy(g => g.Block.Spell, Names)
+                .ThenBy(g => g.Block.BlockedBy, Names).ThenBy(g => g.Block.Target, Names)
+                .Select(g => (int[])[table.Name(g.Block.Caster), table.Text(g.Block.Spell), g.Block.BlockedBy.Length == 0 ? -1 : table.Text(g.Block.BlockedBy),
+                    g.Block.Target.Length == 0 ? -1 : table.Name(g.Block.Target), g.Count])
+                .ToArray();
             return new(number, period.Start.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-                (int)(period.End - period.Start).TotalSeconds + 1, table.ToArray(), rows, fightGroups, [.. rowsOut], castRows, up, recorded);
+                (int)(period.End - period.Start).TotalSeconds + 1, table.ToArray(), rows, fightGroups, [.. rowsOut], castRows, up,
+                recordedRows, others.Length > 0 ? others : null);
         }
 
         // What covered a buffer's holds (mine) of a buff on a receiver in a fight (Covers), by component and what covered
@@ -1332,9 +1352,13 @@ public static class RaidSupport
 // ByGroup or ByMass), then everyone else it reached]. Auras: those up in the fight, coverage only (null in support built
 // before auras were read, which the page says weren't recorded). Recorded: the buffers and players here whose own logs keep
 // block lines (Raid.RecordsBlocks); anyone else's blocks, and everyone's in support built before blocks were read (null),
-// are "not recorded", never none.
+// are "not recorded", never none. OtherBlocks: those recorded casters' applications of buffs other than the group buffs
+// listed (a single-target buff, say) that didn't take hold, each in the fight it would have buffed first, as a cast is:
+// [caster, spell as written, what blocked it (-1 when the game names none), whom the line names (-1 no one), count], by
+// caster, then count (null with none).
 public sealed record SupportFight(int Number, string Start, int Seconds, string[] Names, SupportPlayer[] Players,
-    SupportGroup[] Groups, SupportGift[] Gifts, int[][] Casts, SupportAura[]? Auras = null, int[]? Recorded = null);
+    SupportGroup[] Groups, SupportGift[] Gifts, int[][] Casts, SupportAura[]? Auras = null, int[]? Recorded = null,
+    int[][]? OtherBlocks = null);
 
 // An aura up in a fight (RaidSupport): Caster, Spell (its invoke as shown) and Cast (as cast), From and To the seconds after
 // the fight's Start it went up and came down (below zero before it, past its Seconds after; To null when the logs don't show

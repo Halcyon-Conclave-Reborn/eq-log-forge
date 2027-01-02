@@ -348,6 +348,40 @@ public sealed class RaidSupportTests
     }
 
     [TestMethod]
+    public void BlocksOfABuffTheTabDoesntListCountUnderTheirCasterOnlyWhereTheirOwnLogKeepsBlocks()
+    {
+        var raid = Raid([
+            .. Fight(590, 800),
+            Line(600, "Cleo begins casting Talisman of Claws Rk. II."),
+            .. Lands(602, "Talisman of Claws Rk. II", "Cleo", "Dara", "Eno")
+        ]) with
+        {
+            BlockedBuffs =
+            [
+                // Before the fight (a buff not in the game's spell files lasts the raid through), in it, and after it.
+                new(Start.AddSeconds(500), "Cleo", "Made Up Ward Rk. III", "Dara", "Better Made Up Ward"),
+                new(Start.AddSeconds(610), "Cleo", "Made Up Ward Rk. III", "Dara", "Better Made Up Ward"),
+                new(Start.AddSeconds(620), "Cleo", "Made Up Ward Rk. III", "Eno", "Better Made Up Ward"),
+                new(Start.AddSeconds(630), "Cleo", "Made Up Ward Rk. III", "", ""),
+                new(Start.AddSeconds(900), "Cleo", "Made Up Ward Rk. III", "Dara", "Better Made Up Ward"),
+                // A listed group buff's block counts with it, not here; Dara's log isn't one that keeps blocks.
+                new(Start.AddSeconds(640), "Cleo", "Talisman of Claws Rk. II", "Eno", "Arcane Distillect Effect"),
+                new(Start.AddSeconds(650), "Dara", "Made Up Ward Rk. III", "Eno", "Better Made Up Ward")
+            ],
+            BlockRecorders = ["Cleo"]
+        };
+        var fight = RaidSupport.Build(new Analysis(raid), Groups(["Cleo", "Dara", "Eno"]), Spells).Single();
+        CollectionAssert.AreEqual(new[]
+            {
+                "Cleo Made Up Ward Rk. III Better Made Up Ward Dara 2", "Cleo Made Up Ward Rk. III - - 1",
+                "Cleo Made Up Ward Rk. III Better Made Up Ward Eno 1"
+            },
+            fight.OtherBlocks!.Select(r => string.Join(" ", r[..4].Select(i => i < 0 ? "-" : Name(fight, i))) + $" {r[4]}").ToArray());
+        var gift = fight.Gifts.Single(g => g.Blocked is not null);
+        Assert.AreEqual(("Eno", 1), (Name(fight, gift.Receiver), gift.Blocked));
+    }
+
+    [TestMethod]
     public void SwingsWhileSomethingElseTheReceiverHeldCoveredTheBuffCountOnNeitherSideAndUnknownNeverCovers()
     {
         // Eagle Eye lands on Dara halfway through her swings with Hunter's Focus: the last 10 of them count on neither side.

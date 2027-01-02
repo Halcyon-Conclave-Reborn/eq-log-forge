@@ -9,10 +9,12 @@
 //   mark). Whom it reached is seen (its landings, its procs) or likely (same group: a song's or a buff's whose landings the
 //   logs don't show). Blocked: its applications that didn't take hold ("… did not take hold on X. (Blocked by Y.)" in the
 //   caster's own log), with what blocked them, apart from its reach; "not recorded" when the caster's log doesn't keep
-//   those lines (not merged in, or a raid merged before they were read), never 0. Covered: what else a receiver held
-//   covered its effect (the same best-only effect, at least as high) for part of the time, which the estimate leaves out
-//   on both sides; covered in every effect the whole time, it has no estimate but "covered by" (or "likely covered by")
-//   what covered it.
+//   those lines (not merged in, or a raid merged before they were read), never 0. Under a buffer whose log keeps them, a
+//   line for their other buffs that didn't take hold (single-target buffs and any not listed here: "Other buffs blocked:
+//   Exigent Focusing Rk. III ×25 (by Armor of the Earnest Rk. II)"), the top three, every one with whom on hover; Blocked
+//   counts only the group buffs listed. Covered: what else a receiver held covered its effect (the same best-only effect, at
+//   least as high) for part of the time, which the estimate leaves out on both sides; covered in every effect the whole
+//   time, it has no estimate but "covered by" (or "likely covered by") what covered it.
 // - Below it, auras as coverage only: who had each aura up, how long, how it came down and whom it likely reached (the
 //   caster's group while neither was dead or elsewhere), with the receivers' own proc lines of it as confirmation, and what
 //   else each receiver held that covered its effects. Never an estimate: receivers log nothing of most auras. Support
@@ -128,6 +130,20 @@
   // What blocked a buff, most first: "Arcane Distillect Effect 2, not named 1".
   const blockedList = (by) => [...by].sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
   const blockedText = (by) => blockedList(by).map(([k, n]) => `${k || 'not named'} ${count(n)}`).join(', ');
+  // A buffer's other buffs that didn't take hold, as the line under their row says them: "Exigent Focusing Rk. III ×25 (by
+  // Armor of the Earnest Rk. II)", "… ×3 (by A ×2, not named ×1)", or no "by" when the game named nothing; the top three,
+  // "and 2 more"; on hover every one, with whom it was on.
+  const OTHERS_SHOWN = 3;
+  const times = (list) => list.map(([k, n]) => `${k || 'not named'} ×${count(n)}`).join(', ');
+  const otherOne = (o) => `${o.spell} ×${count(o.count)}` + (!o.by.some(([k]) => k) ? '' :
+    o.by.length === 1 ? ` (by ${o.by[0][0]})` : ` (by ${times(o.by)})`);
+  const othersText = (list) => `Other buffs blocked: ${list.slice(0, OTHERS_SHOWN).map(otherOne).join('; ')}` +
+    (list.length > OTHERS_SHOWN ? `; and ${list.length - OTHERS_SHOWN} more` : '');
+  const othersTitle = (name, list, partial) => `${name}'s buffs other than the group buffs listed here that didn't take hold, ` +
+    `from their own log:\n${list.map((o) => `${o.spell} ×${count(o.count)}: ` +
+      `${o.by.some(([k]) => k) ? `blocked by ${times(o.by)}` : 'the game named nothing that blocked it'}; on ` +
+      `${o.on.map(([k, n]) => `${k || 'no one named'} ×${count(n)}`).join(', ')}`).join('\n')}` +
+    (partial ? '\nNot every one of these fights has their log with those lines, so it may be more.' : '');
   // A group's label when no raid dump numbered it: A, B, … Z, AA…
   const letters = (id) => {
     let s = '';
@@ -335,6 +351,7 @@
     const players = new Map();   // name -> { name, cls, damage, healing, deaths }
     const groups = new Map();    // group id (0: none known) -> its members and support over the pick
     const auras = new Map();     // caster and aura -> its invokes, time up and whom it likely reached over the pick
+    const others = new Map();    // a buffer's name, lower case -> their other buffs' blocks, by the spell as written
     let recorded = true;         // every picked fight's support has its auras (support built before them has none)
     let seconds = 0;
     const spellOf = (buffer, key) => entry(entry(buffers, buffer || UNKNOWN, () => ({ key: buffer || UNKNOWN, name: buffer,
@@ -442,6 +459,14 @@
           s.touched.add(`${f.number}\n${name}`);
         }
       }
+      for (const [caster, spell, by, on, n] of d.otherBlocks ?? []) {
+        const o = entry(entry(others, lower(names[caster]), () => new Map()), names[spell], () => ({ spell: names[spell], count: 0,
+          by: new Map(), on: new Map() }));
+        const k = by >= 0 ? names[by] : '', w = on >= 0 ? names[on] : '';
+        o.count += n;
+        o.by.set(k, (o.by.get(k) ?? 0) + n);
+        o.on.set(w, (o.on.get(w) ?? 0) + n);
+      }
       if (!d.auras) recorded = false;
       for (const a of d.auras ?? []) {
         const caster = names[a.caster], key = names[a.spell];
@@ -478,7 +503,7 @@
     return {
       fights, seconds, partial: fights.some((f) => f.partial), players, overview: overviewData,
       // By the exact procs, then casts: estimates are associations, never a ranking.
-      buffers: [...buffers.values()].map((b) => finishBuffer(b, damageOf)).sort((a, b) =>
+      buffers: [...buffers.values()].map((b) => finishBuffer(b, damageOf, others.get(lower(b.name)))).sort((a, b) =>
         (a.key === UNKNOWN) - (b.key === UNKNOWN) || b.exact - a.exact || b.casts - a.casts || byName(a.key, b.key)),
       // By caster and aura: coverage, never ranked.
       recorded, auras: [...auras.values()].map(finishAura).sort((a, b) => byName(a.caster, b.caster) || byName(a.key, b.key)),
@@ -495,7 +520,7 @@
       seconds: x.seconds, pets: x.pets, receivers, confirmed: receivers.reduce((n, r) => n + r.confirmed, 0) };
   }
 
-  function finishBuffer(b, damageOf) {
+  function finishBuffer(b, damageOf, others) {
     const spells = [...b.spells.values()].map((s) => {
       let gain = 0, variance = 0, swings = 0, few = 0, more = 0, crits = 0, hits = 0, estimated = 0;
       for (const r of s.receivers.values()) {
@@ -538,7 +563,10 @@
       blockedBy: blockedList(spells.reduce((m, s) => {
         for (const [k, n] of s.blockedBy) m.set(k, (m.get(k) ?? 0) + n);
         return m;
-      }, new Map()))
+      }, new Map())),
+      // Their other buffs' blocks (none without a name), most first.
+      others: b.name ? [...others?.values() ?? []].map((o) => ({ spell: o.spell, count: o.count, by: blockedList(o.by), on: blockedList(o.on) }))
+        .sort((x, y) => y.count - x.count || byName(x.spell, y.spell)) : []
     };
   }
 
@@ -616,7 +644,7 @@
       old: false, view: view.view, fights: got.fights.map((f) => f.number), buffer: view.buffer, spell: view.spell, group: view.group,
       buffers: got.buffers.map((b) => ({ name: b.name || null, exact: b.exact, casts: b.casts, reached: b.reached.size,
         best: b.best ? { spell: b.best.key, gain: b.best.gain, range: Math.round(b.best.range) } : null, estimated: b.estimated,
-        blocked: b.recorded ? b.blocked : null,
+        blocked: b.recorded ? b.blocked : null, others: b.others.map((o) => ({ spell: o.spell, count: o.count, by: o.by, on: o.on })),
         spells: b.spells.map((s) => ({ spell: s.key, cast: s.cast, casts: s.casts.length, reached: s.reached.size, exact: s.proc,
           procs: s.procs, gain: s.estimated ? s.gain : null, range: s.estimated ? Math.round(s.range) : null,
           clear: s.estimated ? s.clear : null, few: s.few,
@@ -677,13 +705,17 @@
       'sp-names', list.map((c) => `${coverText(c, whole)}: ${coverTitle(c)}`).join('\n'))
     : td('—', 'muted');
   // A buff's (or buffer's) blocked cell: its applications that didn't take hold, with what blocked them on hover; "not
-  // recorded" when none of these fights has the caster's own log with those lines, never 0; "—" for no one named.
-  function blockedCell(x, known) {
+  // recorded" when none of these fights has the caster's own log with those lines, never 0; "—" for no one named. A
+  // buffer's counts only the group buffs listed: their other buffs' blocks have their own line under them.
+  function blockedCell(x, known, buffer = false) {
     if (!known) return td('—', 'num muted', 'Blocks are in the caster\'s own log, and no one is named for these procs.');
     if (!x.recorded) return td('not recorded', 'num muted sp-unrecorded', NOT_RECORDED);
     const part = x.partial ? ' Not every one of these fights has their log with those lines, so it may be more.' : '';
-    if (!x.blocked) return td('0', 'num muted', `None of its applications was blocked.${part}`);
-    return td(count(x.blocked), 'num', `Didn't take hold ${plural(x.blocked, 'time')}: blocked by ${blockedText(x.blockedBy)}.${part}`);
+    const whose = buffer ? 'their applications of the group buffs listed' : 'its applications';
+    const rest = buffer && x.others.length ? ' Their other buffs\' blocks are on the line below.' : '';
+    if (!x.blocked) return td('0', 'num muted', `None of ${whose} was blocked.${part}${rest}`);
+    return td(count(x.blocked), 'num', `${whose[0].toUpperCase()}${whose.slice(1)} didn't take hold ${plural(x.blocked, 'time')}: ` +
+      `blocked by ${blockedText(x.blockedBy)}.${part}${rest}`);
   }
   // A buffer's estimate cell: their largest clear estimate, labelled as one; "no clear uplift" when they have estimates but
   // none is clear.
@@ -726,9 +758,9 @@
       'each buff reached, in the fights it reached them. Where something else a receiver held had the same effect at least as ' +
       'high, their swings then count on neither side; where it did for every effect the whole time, the buff says "covered by" ' +
       'it instead of an estimate. Dying takes off every buff, so after a receiver dies their swings count for no buff until ' +
-      'one lands on them again. Blocked ' +
-      'counts the applications the game said didn\'t take hold, from the caster\'s own log; "not recorded" means that log ' +
-      'isn\'t here, not that nothing was blocked.'));
+      'one lands on them again. Blocked counts the applications of the group buffs listed that the game said didn\'t take ' +
+      'hold, from the caster\'s own log, and their other buffs that didn\'t (single-target ones, say) are on a line under ' +
+      'them; "not recorded" means that log isn\'t here, not that nothing was blocked.'));
 
     const rows = [];
     for (const b of view.all ? all : all.slice(0, BUFFER_ROWS)) {
@@ -749,9 +781,14 @@
         `${open ? '▾' : '▸'} ${b.name || 'Not known'}`), classTag(got, b.name)),
         td(count(b.casts), 'num'),
         td(count(b.reached.size), 'num', [...b.reached].sort(byName).join(', ') || null),
-        blockedCell(b, !!b.name),
+        blockedCell(b, !!b.name, true),
         exactCell(b.exact, b.procs, b.damage),
         bestCell(b)));
+      // Their other buffs that didn't take hold, open or not.
+      if (b.others.length) {
+        rows.push(el('tr', { class: 'sp-others', 'data-buffer': b.key }, el('td', { colspan: '6',
+          title: othersTitle(b.name, b.others, b.partial) }, el('span', { class: 'sp-others-text' }, othersText(b.others)))));
+      }
       if (!open) continue;
       for (const s of b.spells) {
         const on = view.buffer === b.key && view.spell === s.key;
@@ -772,8 +809,8 @@
       el('thead', {}, el('tr', {},
         th('Buffer / buff'), th('Casts', 'num', 'Casts that buffed these fights'),
         th('Reached', 'num', 'Players its casts reached, the caster not counted: seen (its landings or procs) or likely (same group)'),
-        th('Blocked', 'num', 'Its applications that didn\'t take hold, from the caster\'s own log; "not recorded" when that log ' +
-          'isn\'t here'),
+        th('Blocked', 'num', 'Applications of the group buffs listed that didn\'t take hold, from the caster\'s own log; "not ' +
+          'recorded" when that log isn\'t here. A buffer\'s other buffs that didn\'t take hold are on a line under them'),
         th('Procs (exact)', 'num', 'The damage of the procs it added to the others\' hits, and its share of their damage'),
         th('Estimated gain', 'num', 'What its crit and damage effects added, with a 95% range; "no clear uplift" when that range ' +
           'reaches zero; "covered by" when something else they held had its effects the whole time'))),
