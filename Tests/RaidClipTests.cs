@@ -95,7 +95,9 @@ public sealed class RaidClipTests
         {
             var entry = zip.Entries.Single();
             using var reader = new StreamReader(entry.Open());
-            CollectionAssert.AreEqual(kept, reader.ReadToEnd().Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
+            // A raw log keeps the spells that did not take hold, so the clip says it does.
+            CollectionAssert.AreEqual(new[] { RaidClip.Header }.Concat(kept).ToArray(),
+                reader.ReadToEnd().Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
         }
         // The archive is recognized by name and its raid is found again.
         var shared = LogReader.Discover([clip.Path]).Single();
@@ -132,7 +134,8 @@ public sealed class RaidClipTests
 
         var part = RaidClip.Collect(LogReader.Discover([path]).Single(), Start, Start.AddMinutes(1));
 
-        CollectionAssert.AreEqual(kept, LogReader.LegacyEncoding.GetString(part.Text).Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
+        CollectionAssert.AreEqual(new[] { RaidClip.Header }.Concat(kept).ToArray(),
+            LogReader.LegacyEncoding.GetString(part.Text).Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
         // The server's filter keeps the clip as it is.
         var clip = RaidClip.Save([part], folder);
         var shared = LogReader.Discover([clip.Path]).Single();
@@ -203,7 +206,7 @@ public sealed class RaidClipTests
         var size = new FileInfo(path).Length;
 
         var plain = RaidClip.Filter(source, "a.txt");
-        var kept = combat.Sum(l => l.Length + 2);
+        var kept = RaidClip.Header.Length + 2 + combat.Sum(l => l.Length + 2);
         var exact = RaidClip.Filter(source, "a.txt", default, new ClipBudget(size, kept));
         CollectionAssert.AreEqual(File.ReadAllBytes(RaidClip.Save([plain], Path.Combine(folder, "plain")).Path),
             File.ReadAllBytes(RaidClip.Save([exact], Path.Combine(folder, "exact")).Path));

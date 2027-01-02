@@ -214,6 +214,8 @@
           <li>Spell messages, exactly the game's text: a spell landing on someone (“Orlen is sanctified.”), on you, or
             wearing off you, and one of your own spells wearing off someone (“Your Mesmerize spell has worn off of a
             gnoll.”)</li>
+          <li>Your own spells that did not take hold, and what blocked them (“Your Mammoth's Force Rk. III spell did not
+            take hold on Nova. (Blocked by Arcane Distillect Effect.)”)</li>
           <li>Zoning, plus your raid and group join, leave and leader messages, and the game's note that you saved a raid
             dump (“Outputfile Complete: RaidRoster_…”)</li>
           <li>Your shared tasks being assigned, timed, ended or left (later expansions' raids are shared tasks)</li>
