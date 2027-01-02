@@ -66,7 +66,8 @@
   const COMPONENT = { critChance: 'crit chance', critDamage: 'crit damage', meleeDamage: 'melee damage', spellDamage: 'spell damage',
     haste: 'haste', doubleAttack: 'double attack' };
   const NOT_RECORDED = 'Whether its applications took hold isn\'t recorded: its caster\'s own log, which says when one didn\'t, ' +
-    'isn\'t merged in, or the raid was merged before those lines were read.';
+    'isn\'t merged in, only an older clip of theirs (which leaves those lines out) covers part of these fights, or the raid was ' +
+    'merged before those lines were read.';
   const BUFFER_ROWS = 40, CAST_ROWS = 12, LIST_ROWS = 8, CHANGE_ROWS = 16;
   const OLD = `This raid was merged before the ${TITLE} tab existed. It will appear after the next merge, for example when ` +
     'someone adds a log.';

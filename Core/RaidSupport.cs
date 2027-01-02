@@ -26,7 +26,9 @@ namespace Forge;
 // take hold on Nova. (Blocked by Arcane Distillect Effect.)", Raid.BlockedBuffs). That one application, of that rank on
 // that receiver (a pet is itself), makes no hold, in landings, a song's group or a proc's buffer; it never ends an earlier
 // hold nor another caster's landing. Blocks are counted apart from reach, with what blocked them; one tied to no receiver
-// is counted, not assigned. Logs that never kept block lines (older clips, raids merged before) show "not recorded".
+// is counted, not assigned. Logs that never kept block lines (older clips, raids merged before) show "not recorded", and so
+// does a fight part of which only an older clip of the caster's covers (Raid.RecordsBlocks over the fight). Their other
+// buffs' blocks (a single-target buff, say) are listed apart, under the caster, where their blocks are recorded.
 // Coverage: what else the logs show a receiver holding (landings, their own casts of their group's buffs, familiar summons,
 // their own auras; nothing inferred) may cover a buff's effect (Stacking.Compare: the same best-only effect, at least as
 // high). Swings while a measured effect was covered count on neither side of its estimate, and a buff covered in every
@@ -1071,8 +1073,21 @@ public static class RaidSupport
                     if (covered.Rows.Length > 0) coverage[(caster, key, receiver)] = (covered.Rows, covered.Held, estimate is null ? covered.Full : null);
                 }
             }
+            // Whether a caster's own log kept block lines all through the fight and from the first of their casts and blocks
+            // it counts (Raid.RecordsBlocks over that span): where an older clip of theirs alone covers part of it, their
+            // blocks here are "not recorded" and left out, never a count that may be short.
+            var keeps = new Dictionary<string, bool>(Names);
+            bool Keeps(string caster)
+            {
+                if (keeps.TryGetValue(caster, out var known)) return known;
+                var from = fightCasts.Where(c => Names.Equals(c.Caster, caster)).Select(c => c.Time)
+                    .Concat(fightBlocks.Where(b => Names.Equals(b.Block.Caster, caster)).Select(b => b.Block.Time))
+                    .Concat(otherBlocks.Where(b => Names.Equals(b.Caster, caster)).Select(b => b.Time))
+                    .Append(period.Start).Min();
+                return keeps[caster] = raid.RecordsBlocks(caster, from, period.End);
+            }
             var blockedBy = new Dictionary<(string Buffer, string Key, string Receiver), Dictionary<string, int>>(TripleComparer.Instance);
-            foreach (var (block, receiver) in fightBlocks)
+            foreach (var (block, receiver) in fightBlocks.Where(b => Keeps(b.Block.Caster)))
             {
                 if (!blockedBy.TryGetValue((block.Caster, Key(block.Spell), receiver), out var by))
                     blockedBy[(block.Caster, Key(block.Spell), receiver)] = by = new(StringComparer.Ordinal);
@@ -1106,9 +1121,10 @@ public static class RaidSupport
                 (int)Math.Floor((c.Time - period.Start).TotalSeconds), c.How, .. c.Reached.Select(table.Name)]).ToArray();
             var up = auras.Where(a => a.Start <= period.End && (a.End is not { } end || end > period.Start))
                 .OrderBy(a => a.Caster, Names).ThenBy(a => a.Kind.Invoke, Names).ThenBy(a => a.Start).Select(a => Aura(a, period, table)).ToArray();
-            // Whose logs keep block lines, of the buffers here: any other's blocks are "not recorded", never none.
+            // Whose logs keep block lines here, of the buffers and players here: any other's blocks are "not recorded", never none.
             var recorded = raid.BlockRecorders.Where(r => side.Players.Contains(r) &&
-                    (players.Contains(r, Names) || all.Any(k => Names.Equals(k.Buffer, r)) || otherBlocks.Any(b => Names.Equals(b.Caster, r))))
+                    (players.Contains(r, Names) || all.Any(k => Names.Equals(k.Buffer, r)) || otherBlocks.Any(b => Names.Equals(b.Caster, r))) &&
+                    Keeps(r))
                 .Distinct(Names).ToArray();
             var recordedRows = recorded.Select(table.Name).Order().ToArray();
             // Their other buffs' blocks: [caster, spell as written, what blocked it (-1 none named), whom (-1 no one named), count].
@@ -1351,8 +1367,9 @@ public static class RaidSupport
 // spell as cast, seconds after Start it began (below zero before the fight), how its reach is known (RaidSupport.ByLandings,
 // ByGroup or ByMass), then everyone else it reached]. Auras: those up in the fight, coverage only (null in support built
 // before auras were read, which the page says weren't recorded). Recorded: the buffers and players here whose own logs keep
-// block lines (Raid.RecordsBlocks); anyone else's blocks, and everyone's in support built before blocks were read (null),
-// are "not recorded", never none. OtherBlocks: those recorded casters' applications of buffs other than the group buffs
+// block lines all through the fight and from the first of their casts and blocks it counts (Raid.RecordsBlocks over that
+// span); anyone else's blocks (left out), and everyone's in support built before blocks were read (null), are "not
+// recorded", never none. OtherBlocks: those recorded casters' applications of buffs other than the group buffs
 // listed (a single-target buff, say) that didn't take hold, each in the fight it would have buffed first, as a cast is:
 // [caster, spell as written, what blocked it (-1 when the game names none), whom the line names (-1 no one), count], by
 // caster, then count (null with none).

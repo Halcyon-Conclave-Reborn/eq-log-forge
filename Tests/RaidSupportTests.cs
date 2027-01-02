@@ -382,6 +382,46 @@ public sealed class RaidSupportTests
     }
 
     [TestMethod]
+    public void AFightPartOfWhichOnlyAnOlderClipOfTheCastersCoversHasTheirBlocksNotRecorded()
+    {
+        var raid = Raid([
+            // The first fight, part of it only in Cleo's older clip: not recorded there.
+            .. Fight(590, 700),
+            Line(600, "Cleo begins casting Talisman of Claws Rk. II."),
+            .. Lands(602, "Talisman of Claws Rk. II", "Cleo", "Dara", "Eno"),
+            // The second, her raw log all through it and from her cast before the pull: recorded.
+            .. Fight(800, 900),
+            Line(780, "Cleo begins casting Talisman of Claws Rk. II."),
+            .. Lands(782, "Talisman of Claws Rk. II", "Cleo", "Dara", "Eno"),
+            // The third, her log all through the fight but only the older clip between her cast and the pull.
+            .. Fight(1000, 1100),
+            Line(985, "Cleo begins casting Talisman of Claws Rk. II."),
+            .. Lands(987, "Talisman of Claws Rk. II", "Cleo", "Dara", "Eno")
+        ]) with
+        {
+            BlockedBuffs =
+            [
+                new(Start.AddSeconds(610), "Cleo", "Talisman of Claws Rk. II", "Dara", "Arcane Distillect Effect"),
+                new(Start.AddSeconds(650), "Cleo", "Made Up Ward Rk. III", "Eno", "Better Made Up Ward"),
+                new(Start.AddSeconds(850), "Cleo", "Talisman of Claws Rk. II", "Eno", "Arcane Distillect Effect"),
+                new(Start.AddSeconds(860), "Cleo", "Made Up Ward Rk. III", "Dara", "Better Made Up Ward"),
+                new(Start.AddSeconds(1010), "Cleo", "Talisman of Claws Rk. II", "Dara", "Arcane Distillect Effect")
+            ],
+            BlockRecorders = ["Cleo"],
+            BlocksNotRecorded = new Dictionary<string, IReadOnlyList<FileSpan>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Cleo"] = [new(Start.AddSeconds(640), Start.AddSeconds(645)), new(Start.AddSeconds(760), Start.AddSeconds(765)),
+                    new(Start.AddSeconds(990), Start.AddSeconds(992))]
+            }
+        };
+        var fights = RaidSupport.Build(new Analysis(raid), Groups(["Cleo", "Dara", "Eno"]), Spells);
+        Assert.AreEqual(3, fights.Length);
+        string Blocks(SupportFight f) =>
+            $"{string.Join(",", f.Recorded!.Select(i => Name(f, i)))}|{f.Gifts.Sum(g => g.Blocked ?? 0)}|{f.OtherBlocks?.Sum(r => r[4]) ?? 0}";
+        CollectionAssert.AreEqual(new[] { "|0|0", "Cleo|1|1", "|0|0" }, fights.Select(Blocks).ToArray());
+    }
+
+    [TestMethod]
     public void SwingsWhileSomethingElseTheReceiverHeldCoveredTheBuffCountOnNeitherSideAndUnknownNeverCovers()
     {
         // Eagle Eye lands on Dara halfway through her swings with Hunter's Focus: the last 10 of them count on neither side.
