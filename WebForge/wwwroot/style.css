@@ -2059,6 +2059,7 @@ details.cc-landings > summary { font-size: 1rem; font-weight: 600; margin-bottom
 /* An opened buff's receivers: long headings wrap so the table fits the report's width. */
 .ac-table.sp-receivers th { white-space: normal; vertical-align: bottom; }
 .ac-table td.sp-names { white-space: normal; min-width: 14em; max-width: 36em; font-size: 0.86rem; }
+.ac-table td.sp-covered { white-space: normal; min-width: 12em; max-width: 22em; }
 .ac-table td.sp-exact { color: #7ee2a8; }
 .ac-table td.sp-inferred { color: var(--gold-2); font-style: italic; }
 .sp-spell { text-decoration: underline dotted rgba(255, 255, 255, 0.35); text-underline-offset: 3px; cursor: help; }

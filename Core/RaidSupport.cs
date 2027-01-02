@@ -19,7 +19,18 @@ namespace Forge;
 // duration or until the next; a buff whose landings the logs never show (most songs) reached its caster's group
 // (RaidGroups), and a heal over time's ticks show who had it too. A cast after Tranquil Blessings or Mass Group Buff reached
 // everyone nearby. Landings of one spell at once reaching more than a group otherwise were several casters' (the logs may
-// show only one of them begin it): each goes to the caster in the receiver's group, else to no one known.
+// show only one of them begin it): each goes to the caster in the receiver's group, else to no one known. A hold ends sooner
+// at its receiver's death, its fading in their own log, or a landing on them of a buff in a stacking group with it. A
+// receiver who died lost every buff: until a buff reaches them again, their swings count on neither side of its estimate.
+// Blocks: a caster's own log says when their buff didn't take hold on someone ("Your Mammoth's Force Rk. III spell did not
+// take hold on Nova. (Blocked by Arcane Distillect Effect.)", Raid.BlockedBuffs). That one application, of that rank on
+// that receiver (a pet is itself), makes no hold, in landings, a song's group or a proc's buffer; it never ends an earlier
+// hold nor another caster's landing. Blocks are counted apart from reach, with what blocked them; one tied to no receiver
+// is counted, not assigned. Logs that never kept block lines (older clips, raids merged before) show "not recorded".
+// Coverage: what else the logs show a receiver holding (landings, their own casts of their group's buffs, familiar summons,
+// their own auras; nothing inferred) may cover a buff's effect (Stacking.Compare: the same best-only effect, at least as
+// high). Swings while a measured effect was covered count on neither side of its estimate, and a buff covered in every
+// effect the whole time it was held has no estimate: "covered by" what covered it.
 public static class RaidSupport
 {
     // Swings this long before and after a buffer's buff on a receiver, in the same fight, while no one's was on them, are
@@ -49,13 +60,14 @@ public static class RaidSupport
 
     // An aura the Support tab shows as coverage only (SupportAura): its invoke as shown (Key), the effects it puts on its
     // caster's group (the spell catalog's "Aura Effect:" line; their fading in the caster's own log ends it too), the procs
-    // that effect adds (a receiver's own line of one shows they had it) and whether it's for their pets instead.
-    private sealed record AuraKind(string Invoke, string[] Effects, string[] Procs, bool Pets = false);
+    // that effect adds (a receiver's own line of one shows they had it), whether it's for their pets instead, and the
+    // effects only its caster gets (Self; the others are its group's).
+    private sealed record AuraKind(string Invoke, string[] Effects, string[] Procs, bool Pets = false, string[]? Self = null);
 
     // Checked in the logs and the game's spell files; item circles and stationary traps are left out.
     private static readonly AuraKind[] Auras =
     [
-        new("Invoke Pact of the Wolf", ["Pact of the Wolf", "Group Pact of the Wolf"], []),
+        new("Invoke Pact of the Wolf", ["Pact of the Wolf", "Group Pact of the Wolf"], [], Self: ["Pact of the Wolf"]),
         new("Aura of the Composer", ["Aura of the Composer Effect"], []),
         new("Aura of Renewal", ["Aura of Renewal Effect"], []),
         new("Aura of the Pious", ["Aura of the Pious Effect"], []),
@@ -80,7 +92,11 @@ public static class RaidSupport
 
     // groups: RaidGroups.Build's for the same raid; spells: the group spells, which tests pass their own of.
     public static SupportFight[] Build(Analysis view, GroupTimeline groups, SupportSpells spells) =>
-        new Reader(view, groups, spells).Fights();
+        Build(view, groups, spells, SupportStacking.Game);
+
+    // stacking: what buffs do and which cover which, which tests pass their own of.
+    public static SupportFight[] Build(Analysis view, GroupTimeline groups, SupportSpells spells, SupportStacking stacking) =>
+        new Reader(view, groups, spells, stacking).Fights();
 
     // The raid's groups and raid dumps (SupportRaid), from RaidGroups.Build's timeline of it.
     public static SupportRaid Overview(Raid raid, GroupTimeline groups)
@@ -115,15 +131,24 @@ public static class RaidSupport
     public static string Key(string spell) =>
         spell.Contains(" / ", StringComparison.Ordinal) ? spell : SpellTable.Base(SpellBook.Family(spell));
 
-    // A buff's landing on a receiver (a player; a pet's is its owner's), by Caster ("" when unknown).
-    private sealed record Landing(DateTime Time, string Label, string Caster, string Receiver);
+    // A buff's landing on a receiver (a player; a pet's is its owner's), by Caster ("" when unknown); Target as the line
+    // names it (a pet is itself), for blocks.
+    private sealed record Landing(DateTime Time, string Label, string Caster, string Receiver, string Target);
 
     // One cast of a group buff: its spell as cast (Spell) and as shown (Key), how its reach is known and whom it reached.
     private sealed record Given(DateTime Time, string Caster, string Key, string Spell, int How, string[] Reached, int Seconds);
 
     // A stretch a receiver held a buff Caster gave ("" when unknown): from a landing to its duration's end or the next.
-    // Wide: from a cast that reached more than a group, which says nothing of whose group the receiver was in.
-    private sealed record Hold(string Caster, DateTime Start, DateTime End, bool Wide);
+    // Wide: from a cast that reached more than a group, which says nothing of whose group the receiver was in. Spell: as
+    // cast, rank included, when known.
+    private sealed record Hold(string Caster, DateTime Start, DateTime End, bool Wide, string Spell = "");
+
+    // A buff the logs show a player holding (a landing, their own cast of their group's buff or a familiar, their own aura),
+    // for what it covers: its effects (Spell) and its name as shown (Key), from Start to End.
+    private sealed record Known(BuffSpell Spell, string Key, DateTime Start, DateTime End);
+
+    // A stretch in which Other, held by a receiver, covered a buff's component (Answer: Stacking.Compare's), From to To.
+    private sealed record Cover(BuffComponent Component, Known Other, StackAnswer Answer, DateTime From, DateTime To);
 
     // A proc's damage, and who gave its holder the buff ("" when unknown).
     private sealed record Proc(DateTime Time, string Holder, string Buffer, string Key, string Spell, long Amount);
@@ -159,6 +184,17 @@ public static class RaidSupport
         public readonly int Hits => Swings - Crits;
         public readonly double Crit => CritSum / Crits;
         public readonly double Hit => HitSum / Hits;
+
+        public void Add(Tally other)
+        {
+            Swings += other.Swings;
+            Crits += other.Crits;
+            CritSum += other.CritSum;
+            CritSquares += other.CritSquares;
+            HitSum += other.HitSum;
+            HitSquares += other.HitSquares;
+        }
+
         // The variance of the average crit, and of the average other hit.
         public readonly double CritError => Variance(Crits, CritSum, CritSquares) / Crits;
         public readonly double HitError => Variance(Hits, HitSum, HitSquares) / Hits;
@@ -194,13 +230,27 @@ public static class RaidSupport
         private readonly Dictionary<string, List<(DateTime Time, string Holder)>> auraProcs = new(Names);
         // When each player was dead or known to be elsewhere (Away), worked out when first asked.
         private Dictionary<string, List<(DateTime From, DateTime To)>>? away;
+        private readonly SupportStacking stacking;
+        private readonly BuffBlocks blocks;
+        // Each player's deaths, and each caster's interrupts of each spell (by Key), in time order.
+        private readonly Dictionary<string, List<DateTime>> deaths = new(Names);
+        private readonly Dictionary<(string Caster, string Key), List<DateTime>> interrupts = new(PairComparer.Instance);
+        // Buffs fading in each player's own log (by Key; lines naming one spell only), in time order.
+        private readonly Dictionary<(string Player, string Key), List<DateTime>> fades = new(PairComparer.Instance);
+        // Landings on each player of buffs with effects (SpellEffects), in time order: what they held, and which landings
+        // overwrote others.
+        private readonly Dictionary<string, List<(DateTime Time, BuffSpell Spell)>> landed = new(Names);
+        // What the logs show each player holding (Known), by Start.
+        private readonly Dictionary<string, List<Known>> known = new(Names);
+        private readonly Dictionary<(int Other, int Buff, BuffComponent Component), StackAnswer> answers = [];
 
-        public Reader(Analysis view, GroupTimeline groups, SupportSpells spells)
+        public Reader(Analysis view, GroupTimeline groups, SupportSpells spells, SupportStacking stacking)
         {
             this.view = view;
             raid = view.Raid;
             this.groups = groups;
             this.spells = spells;
+            this.stacking = stacking;
             side = RaidSide.Of(raid);
             owner = Breakdowns.Owners(raid, side);
             lookup = new(spells);
@@ -208,12 +258,16 @@ public static class RaidSupport
             mass = [.. RaidGroups.MassCasts(casts, lookup)];
             byGroup = groups.Stints.ToLookup(s => s.Group);
             spelling = Breakdowns.Spelling(raid);
+            blocks = new(raid.BlockedBuffs);
             Durations();
+            Ends();
+            Landed();
             Reached();
             Ticks();
             Swings();
             Procs();
             Up();
+            Holding();
         }
 
         // The player a name is, or whose pet it is; null for anyone else.
@@ -282,6 +336,165 @@ public static class RaidSupport
             }
         }
 
+        // Players' deaths, casters' interrupts, and buffs fading in their owners' own logs.
+        private void Ends()
+        {
+            foreach (var item in raid.Result.Events)
+            {
+                var e = item.Representative;
+                if (e.Kind == EventKind.Death && side.Players.Contains(e.Target)) Entry(deaths, e.Target).Add(item.Time);
+                else if (e.Kind == EventKind.Interrupt && e.Spell is { Length: > 0 } cut) Entry(interrupts, (e.Actor, Key(cut))).Add(item.Time);
+            }
+            foreach (var own in raid.OwnEffects.OrderBy(o => o.Time))
+                if (own is { Amount: 0, Target.Length: 0, Spell: { } spell } && !spell.Contains(" / ", StringComparison.Ordinal))
+                    Entry(fades, (own.Character, Key(spell))).Add(own.Time);
+        }
+
+        // Landings on players of buffs with effects (SpellEffects), of the rank cast just before (Ranked).
+        private void Landed()
+        {
+            if (stacking.Effects.Count == 0) return;
+            void Land(string player, DateTime time, string label, string actor)
+            {
+                foreach (var spell in stacking.Effects.Held(Ranked(label, actor, time))) Entry(landed, player).Add((time, spell));
+            }
+            foreach (var item in raid.Result.Events)
+            {
+                var e = item.Representative;
+                if (e is { Kind: EventKind.Effect, Amount: not 0, Spell.Length: > 0 } && side.Players.Contains(e.Target))
+                    Land(e.Target, item.Time, e.Spell!, e.Actor);
+            }
+            foreach (var own in raid.OwnEffects)
+                if (own is { Amount: not 0, Target.Length: 0, Spell.Length: > 0 } && side.Players.Contains(own.Character))
+                    Land(own.Character, own.Time, own.Spell!, "");
+            foreach (var list in landed.Values) list.Sort((a, b) => a.Time.CompareTo(b.Time));
+        }
+
+        // The spell a landing the logs name as label was, rank included: the one cast of it just before (by actor, when the
+        // line names them), else as named; "" when casts of several ranks could have been it.
+        private string Ranked(string label, string actor, DateTime time)
+        {
+            var cast = RaidGroups.Between(casts, time - RaidGroups.CastWindow, time).Select(i => casts[i])
+                .Where(c => same.Same(label, c.Spell)).ToArray();
+            var theirs = actor.Length > 0 ? cast.Where(c => Names.Equals(c.Actor, actor)).ToArray() : [];
+            var named = (theirs.Length > 0 ? theirs : cast).Select(c => c.Spell).Distinct(Names).ToArray();
+            return named.Length switch { 0 => label, 1 => named[0], _ => "" };
+        }
+
+        // Where a hold of a buff (as shown: key; spell: its effects, when known) on a player from start ends, at the latest
+        // end: sooner at their death, its fading in their own log, or a landing on them of another buff in a stacking group
+        // with it (landing evidence only: no block is predicted).
+        private DateTime Cut(string player, string key, BuffSpell? spell, DateTime start, DateTime end)
+        {
+            if (Next(deaths.GetValueOrDefault(player), start) is { } died && died < end) end = died;
+            if (Next(fades.GetValueOrDefault((player, key)), start) is { } faded && faded < end) end = faded;
+            if (spell is not { Groups.Count: > 0 } || !landed.TryGetValue(player, out var list)) return end;
+            int low = 0, high = list.Count;
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if (list[middle].Time <= start) low = middle + 1;
+                else high = middle;
+            }
+            for (var i = low; i < list.Count && list[i].Time < end; i++)
+                if (!Names.Equals(Key(list[i].Spell.Name), key) && list[i].Spell.Groups.Any(g => spell.Groups.Any(h => h.Group == g.Group)))
+                    return list[i].Time;
+            return end;
+        }
+
+        // The first time after a time in a list in time order; null when none.
+        private static DateTime? Next(List<DateTime>? list, DateTime time)
+        {
+            if (list is null) return null;
+            int low = 0, high = list.Count;
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if (list[middle] <= time) low = middle + 1;
+                else high = middle;
+            }
+            return low < list.Count ? list[low] : null;
+        }
+
+        // Whether caster's application of spell (as cast) on target (as the line names them; a pet is itself), cast at from
+        // and landing by to, did not take hold.
+        private bool Blocked(string caster, string spell, string target, DateTime from, DateTime to) =>
+            blocks.All.Count > 0 && blocks.Veto(caster, spell, target, from, to) is not null;
+
+        // How long a buff lasts: as a group spell (Seconds), else as the game's spell files say, the raid through for one that
+        // doesn't wear off with time; null when unknown.
+        private int? Duration(BuffSpell spell)
+        {
+            if (lookup.Find(spell.Name) is { } found && Seconds(found) is > 0 and var seconds) return seconds;
+            if (SpellBook.Game.Find(spell.Name) is not { } info) return null;
+            return info.DurationSeconds ?? (int)Math.Ceiling((raid.End - raid.Start).TotalSeconds) + 1;
+        }
+
+        // What the logs show each player holding, for coverage (Known): the buffs landing on them (Landed); their own casts of
+        // their own group's buffs and of familiars (what those grant), unless interrupted or blocked on themselves; and their
+        // own auras' effects on them. Each from its start for its duration, or sooner (Cut). Nothing inferred counts: a buff
+        // from someone's group, or an aura's effect on its group, is unknown, and unknown never covers.
+        private void Holding()
+        {
+            if (stacking.Effects.Count == 0) return;
+            void Hold(string player, BuffSpell spell, DateTime start, DateTime? until)
+            {
+                var key = Key(spell.Name);
+                var end = until ?? (Duration(spell) is { } seconds ? start.AddSeconds(seconds) : null);
+                if (end is not { } last) return;
+                last = Cut(player, key, spell, start, last);
+                if (last > start) Entry(known, player).Add(new(spell, key, start, last));
+            }
+            foreach (var (player, list) in landed)
+                foreach (var (time, spell) in list) Hold(player, spell, time, null);
+            foreach (var cast in casts)
+            {
+                if (!side.Players.Contains(cast.Actor) || Auras.Any(k => Names.Equals(k.Invoke, Key(cast.Spell)))) continue;
+                if (lookup.Find(cast.Spell)?.Kind != SupportSpells.CasterGroup && stacking.Effects.Of(cast.Spell) is not { Grants.Count: > 0 })
+                    continue;
+                var key = Key(cast.Spell);
+                if (Next(interrupts.GetValueOrDefault((cast.Actor, key)), cast.Time.AddTicks(-1)) is { } cut && cut - cast.Time < AuraRepeat ||
+                    Blocked(cast.Actor, cast.Spell, cast.Actor, cast.Time, cast.Time + RaidGroups.CastWindow)) continue;
+                foreach (var spell in stacking.Effects.Held(cast.Spell)) Hold(cast.Actor, spell, cast.Time, null);
+            }
+            foreach (var aura in auras)
+                foreach (var spell in AuraEffects(aura, caster: true)) Hold(aura.Caster, spell, aura.Start, aura.End ?? raid.End);
+            foreach (var list in known.Values) list.Sort((a, b) => a.Start.CompareTo(b.Start));
+        }
+
+        // An aura's effects (SpellEffects) on its caster (those its kind names Self, else all), or on the rest of its group
+        // (its kind's Effects but Self).
+        private IEnumerable<BuffSpell> AuraEffects(AuraSpan aura, bool caster) =>
+            stacking.Effects.Held(aura.Spell).Where(s => caster
+                ? aura.Kind.Self is not { } self || self.Contains(Key(s.Name), Names)
+                : aura.Kind.Effects.Contains(Key(s.Name), Names) && aura.Kind.Self?.Contains(Key(s.Name), Names) != true);
+
+        private StackAnswer Answer(BuffSpell other, BuffSpell buff, BuffComponent component)
+        {
+            if (!answers.TryGetValue((other.Id, buff.Id, component), out var answer))
+                answers[(other.Id, buff.Id, component)] = answer = stacking.Compare(other, buff, component);
+            return answer;
+        }
+
+        // The stretches from `from` to `to` in which something a player held (Known), not the buff itself, covered one of the
+        // buff's components: the same best-only effect at least as high (Stacking.Compare), sure or likely. Unknown never
+        // covers.
+        private List<Cover> Covers(string player, BuffSpell buff, DateTime from, DateTime to)
+        {
+            var found = new List<Cover>();
+            if (!known.TryGetValue(player, out var list) || stacking.Components(buff) is not { Count: > 0 } components) return found;
+            var key = Key(buff.Name);
+            foreach (var other in list)
+            {
+                if (other.Start >= to) break;
+                if (other.End <= from || Names.Equals(other.Key, key)) continue;
+                foreach (var component in components)
+                    if (Answer(other.Spell, buff, component) is { Verdict: StackVerdict.Covered, Confidence: not StackConfidence.None } answer)
+                        found.Add(new(component, other, answer, other.Start > from ? other.Start : from, other.End < to ? other.End : to));
+            }
+            return found;
+        }
+
         // Every group buff's casts and landings: whom each cast reached, and the holds they gave.
         private void Reached()
         {
@@ -291,18 +504,18 @@ public static class RaidSupport
                 var e = item.Representative;
                 if (e is not { Kind: EventKind.Effect, Target.Length: > 0 } || e.Amount == 0 || !SupportSpells.IsGroup(lookup.Find(e.Spell)))
                     continue;
-                if (Player(e.Target) is { } who) landings.Add(new(item.Time, e.Spell!, Player(e.Actor) ?? "", who));
+                if (Player(e.Target) is { } who) landings.Add(new(item.Time, e.Spell!, Player(e.Actor) ?? "", who, e.Target));
             }
             foreach (var own in raid.OwnEffects)
                 if (own is { Amount: not 0, Target.Length: 0 } && SupportSpells.IsGroup(lookup.Find(own.Spell)) && Player(own.Character) is { } who)
-                    landings.Add(new(own.Time, own.Spell!, "", who));
+                    landings.Add(new(own.Time, own.Spell!, "", who, own.Character));
             landings.Sort((a, b) => a.Time.CompareTo(b.Time));
             var labels = landings.Select(l => l.Label).Distinct(Names).ToArray();
-            var landed = new Dictionary<string, bool>(Names);
+            var seen = new Dictionary<string, bool>(Names);
             bool Lands(string spell)
             {
-                if (!landed.TryGetValue(spell, out var seen)) landed[spell] = seen = labels.Any(l => same.Same(l, spell));
-                return seen;
+                if (!seen.TryGetValue(spell, out var any)) seen[spell] = any = labels.Any(l => same.Same(l, spell));
+                return any;
             }
             // A spell's landings within LandingWindow of the first are one burst, whoever cast them.
             var open = new Dictionary<string, List<Landing>>(Names);
@@ -318,13 +531,13 @@ public static class RaidSupport
                 bursts.Add(run);
             }
             var taken = new HashSet<int>();
-            var starts = new Dictionary<(string Receiver, string Key), List<(DateTime Time, string Caster, int Seconds, bool Wide)>>(
+            var starts = new Dictionary<(string Receiver, string Key), List<(DateTime Time, string Caster, int Seconds, bool Wide, string Spell)>>(
                 PairComparer.Instance);
-            void Start(string receiver, string key, DateTime time, string caster, int seconds, bool wide)
+            void Start(string receiver, string key, DateTime time, string caster, int seconds, bool wide, string spell)
             {
                 if (seconds <= 0) return;
                 if (!starts.TryGetValue((receiver, key), out var list)) starts[(receiver, key)] = list = [];
-                list.Add((time, caster, seconds, wide));
+                list.Add((time, caster, seconds, wide, spell));
             }
             foreach (var burst in bursts)
             {
@@ -336,13 +549,18 @@ public static class RaidSupport
                 var reached = burst.Select(l => l.Receiver).Distinct(Names).ToArray();
                 var massive = candidates.Any(i => mass.Contains(casts[i]));
                 var wide = reached.Count(groups.Known) > RaidGroups.GroupSize + 1;
+                var castBy = casters.ToDictionary(c => c, c => candidates.Where(i => Names.Equals(Player(casts[i].Actor), c))
+                    .Select(i => (RaidGroups.CastLine?)casts[i]).LastOrDefault(), Names);
                 string CasterOf(Landing landing)
                 {
-                    if (casters.Length == 1 && (!wide || massive)) return casters[0];
-                    if (casters.Length == 0) return "";
-                    if (casters.Contains(landing.Receiver, Names)) return landing.Receiver;
+                    // A caster whose application on the receiver didn't take hold gave them none: the landing was another's.
+                    var able = casters.Where(c => castBy[c] is not { } cast || !Blocked(c, cast.Spell, landing.Target, cast.Time, landing.Time))
+                        .ToArray();
+                    if (able.Length == 1 && (!wide || massive)) return able[0];
+                    if (able.Length == 0) return "";
+                    if (able.Contains(landing.Receiver, Names)) return landing.Receiver;
                     var group = GroupOf(landing.Receiver, landing.Time);
-                    var mates = group is null ? [] : casters.Where(c => GroupOf(c, landing.Time) == group).ToArray();
+                    var mates = group is null ? [] : able.Where(c => GroupOf(c, landing.Time) == group).ToArray();
                     return mates.Length == 1 ? mates[0] : "";
                 }
                 var by = burst.Select(l => (Landing: l, Caster: CasterOf(l))).ToArray();
@@ -353,7 +571,7 @@ public static class RaidSupport
                     var key = Key(spell);
                     var seconds = Seconds(spell);
                     foreach (var (landing, _) in by.Where(b => Names.Equals(b.Caster, caster)))
-                        Start(landing.Receiver, key, landing.Time, caster, seconds, wide || massive);
+                        Start(landing.Receiver, key, landing.Time, caster, seconds, wide || massive, spell);
                     if (caster.Length == 0) continue;
                     taken.UnionWith(own);
                     var how = own.Any(i => mass.Contains(casts[i])) ? ByMass : ByLandings;
@@ -364,7 +582,7 @@ public static class RaidSupport
                 }
             }
             // Casts no landings showed: of a spell whose landings the logs show, none were seen; of one whose landings they
-            // never show (most songs), it reached its caster's group.
+            // never show (most songs), it reached its caster's group, but for those its caster's log says it didn't.
             for (var i = 0; i < casts.Count; i++)
             {
                 if (taken.Contains(i) || lookup.Find(casts[i].Spell) is not { } found || !SupportSpells.IsGroup(found) ||
@@ -382,12 +600,14 @@ public static class RaidSupport
                     given.Add(new(cast.Time, caster, key, cast.Spell, ByMass, [], seconds));
                     continue;
                 }
-                var mates = Mates(caster, cast.Time).Where(m => !Names.Equals(m, caster)).ToArray();
-                foreach (var mate in mates) Start(mate, key, cast.Time, caster, seconds, false);
+                var mates = Mates(caster, cast.Time).Where(m => !Names.Equals(m, caster) &&
+                    !Blocked(caster, cast.Spell, m, cast.Time, cast.Time + RaidGroups.CastWindow)).ToArray();
+                foreach (var mate in mates) Start(mate, key, cast.Time, caster, seconds, false, cast.Spell);
                 given.Add(new(cast.Time, caster, key, cast.Spell, ByGroup, mates, seconds));
             }
             given.Sort((a, b) => a.Time.CompareTo(b.Time));
-            // A landing holds until its duration ends or the next landing of it on the receiver, whoever's, replaces it.
+            // A landing holds until its duration ends or the next landing of it on the receiver, whoever's, replaces it, or
+            // sooner (Cut).
             foreach (var (pair, list) in starts)
             {
                 list.Sort((a, b) => a.Time.CompareTo(b.Time));
@@ -396,7 +616,8 @@ public static class RaidSupport
                 {
                     var end = list[i].Time.AddSeconds(list[i].Seconds);
                     if (i + 1 < list.Count && list[i + 1].Time < end) end = list[i + 1].Time;
-                    if (end > list[i].Time) held.Add(new(list[i].Caster, list[i].Time, end, list[i].Wide));
+                    end = Cut(pair.Receiver, pair.Key, stacking.Effects.Of(list[i].Spell), list[i].Time, end);
+                    if (end > list[i].Time) held.Add(new(list[i].Caster, list[i].Time, end, list[i].Wide, list[i].Spell));
                 }
                 holds[pair] = held;
             }
@@ -419,7 +640,7 @@ public static class RaidSupport
                 var at = After(list, item.Time);
                 var end = item.Time + Tick;
                 if (at < list.Count && list[at].Start < end) end = list[at].Start;
-                list.Insert(at, new(healer, item.Time - Tick, end, false));
+                list.Insert(at, new(healer, item.Time - Tick, end, false, spell));
             }
         }
 
@@ -496,9 +717,12 @@ public static class RaidSupport
                 var key = Key(granting[0].Name);
                 // Casts twice its duration back could still have given it: a recast the logs missed would have.
                 var seconds = granting.Max(Seconds);
+                // A caster whose every application of it on the holder didn't take hold gave them none.
                 var candidates = RaidGroups.Between(casts, item.Time - TimeSpan.FromSeconds(2 * seconds) - Tick, item.Time)
-                    .Where(i => granting.Any(g => Names.Equals(g.Name, casts[i].Spell)))
-                    .Select(i => Player(casts[i].Actor)).OfType<string>().Distinct(Names).ToArray();
+                    .Where(i => granting.Any(g => Names.Equals(g.Name, casts[i].Spell)) && Player(casts[i].Actor) is not null)
+                    .GroupBy(i => Player(casts[i].Actor)!, Names)
+                    .Where(g => g.Any(i => !Blocked(casts[i].Actor, casts[i].Spell, e.Actor, casts[i].Time, casts[i].Time + RaidGroups.CastWindow)))
+                    .Select(g => g.Key).ToArray();
                 procs.Add(new(item.Time, holder, Buffer(holder, item.Time, key, granting[0].Kind, candidates), key, granting[0].Name, e.Amount));
             }
         }
@@ -541,26 +765,20 @@ public static class RaidSupport
         private void Up()
         {
             var kinds = Auras.ToDictionary(k => k.Invoke, Names);
-            var interrupts = new Dictionary<(string, string), List<DateTime>>(PairComparer.Instance);
-            var deaths = new Dictionary<string, List<DateTime>>(Names);
             foreach (var item in raid.Result.Events)
             {
                 var e = item.Representative;
-                if (e.Kind == EventKind.Interrupt && e.Spell is { } cut && kinds.ContainsKey(Key(cut)))
-                    Entry(interrupts, (e.Actor, Key(cut))).Add(item.Time);
-                else if (e.Kind == EventKind.Death && side.Players.Contains(e.Target))
-                    Entry(deaths, e.Target).Add(item.Time);
-                else if (e.Kind == EventKind.Damage && side.Players.Contains(e.Actor) && Breakdowns.SpellOf(e) is { Length: > 0 } proc &&
-                         Auras.FirstOrDefault(k => k.Procs.Contains(Key(proc), Names)) is { } kind)
+                if (e.Kind == EventKind.Damage && side.Players.Contains(e.Actor) && Breakdowns.SpellOf(e) is { Length: > 0 } proc &&
+                    Auras.FirstOrDefault(k => k.Procs.Contains(Key(proc), Names)) is { } kind)
                     Entry(auraProcs, kind.Invoke).Add((item.Time, e.Actor));
             }
-            var fades = new Dictionary<(string, string), List<DateTime>>(PairComparer.Instance);
+            var auraFades = new Dictionary<(string, string), List<DateTime>>(PairComparer.Instance);
             foreach (var own in raid.OwnEffects)
             {
                 if (own is not { Amount: 0, Target.Length: 0, Spell: { } spell }) continue;
                 foreach (var part in spell.Split(" / "))
                     if (Auras.FirstOrDefault(k => Names.Equals(k.Invoke, Key(part)) || k.Effects.Contains(Key(part), Names)) is { } kind)
-                        Entry(fades, (own.Character, kind.Invoke)).Add(own.Time);
+                        Entry(auraFades, (own.Character, kind.Invoke)).Add(own.Time);
             }
             var invokes = casts.Where(c => side.Players.Contains(c.Actor) && kinds.ContainsKey(Key(c.Spell)))
                 .GroupBy(c => (c.Actor, Key(c.Spell)), PairComparer.Instance);
@@ -579,7 +797,7 @@ public static class RaidSupport
                     starts.Add(list[i]);
                 }
                 var died = deaths.GetValueOrDefault(caster) ?? [];
-                var faded = fades.GetValueOrDefault((caster, key)) ?? [];
+                var faded = auraFades.GetValueOrDefault((caster, key)) ?? [];
                 for (var i = 0; i < starts.Count; i++)
                 {
                     var from = starts[i].Time;
@@ -708,20 +926,32 @@ public static class RaidSupport
             var from = aura.Start > period.Start ? aura.Start : period.Start;
             var to = aura.End is { } end && end < period.End ? end : period.End;
             var likely = new Dictionary<string, double>(Names);
+            var spans = new Dictionary<string, List<(DateTime From, DateTime To)>>(Names);
             foreach (var stint in groups.Stints.Where(s => Names.Equals(s.Player, aura.Caster) && s.Start < to && s.End > from))
                 foreach (var (a, b) in Outside(stint.Start > from ? stint.Start : from, stint.End < to ? stint.End : to, Away(aura.Caster)))
                     foreach (var mate in byGroup[stint.Group].Where(s => !Names.Equals(s.Player, aura.Caster) && s.Start < b && s.End > a))
                         foreach (var (c, d) in Outside(mate.Start > a ? mate.Start : a, mate.End < b ? mate.End : b, Away(mate.Player)))
+                        {
                             likely[mate.Player] = likely.GetValueOrDefault(mate.Player) + (d - c).TotalSeconds;
+                            Entry(spans, mate.Player).Add((c, d));
+                        }
             var confirmed = new Dictionary<string, int>(Names);
             foreach (var (time, holder) in auraProcs.GetValueOrDefault(aura.Kind.Invoke) ?? [])
                 if (time >= from && time <= to && Gave(aura, holder, time)) confirmed[holder] = confirmed.GetValueOrDefault(holder) + 1;
+            // What else a receiver held covered its effects on them (Covers), while it likely reached them.
+            var effects = aura.Kind.Pets ? [] : AuraEffects(aura, caster: false).ToArray();
+            SupportCover[]? Covered(string player) =>
+                effects.Length > 0 && spans.TryGetValue(player, out var list) &&
+                Rows(Merge(list).SelectMany(s => effects.SelectMany(e => Covers(player, e, s.From, s.To))), table) is { Length: > 0 } rows
+                    ? rows
+                    : null;
             int At(DateTime time) => (int)Math.Floor((time - period.Start).TotalSeconds);
             var reach = likely.Keys.Concat(confirmed.Keys).Distinct(Names)
                 .Select(p => (Player: p, Seconds: (int)Math.Round(likely.GetValueOrDefault(p)), Confirmed: confirmed.GetValueOrDefault(p)))
                 .Where(r => r.Seconds > 0 || r.Confirmed > 0)
                 .OrderByDescending(r => r.Seconds).ThenByDescending(r => r.Confirmed).ThenBy(r => r.Player, Names)
-                .Select(r => new SupportReach(table.Name(r.Player), r.Seconds, r.Confirmed)).ToArray();
+                .Select(r => new SupportReach(table.Name(r.Player), r.Seconds, r.Confirmed, Covered(r.Player)))
+                .ToArray();
             return new(table.Name(aura.Caster), table.Text(aura.Kind.Invoke), table.Text(aura.Spell), At(aura.Start),
                 aura.End is { } e ? At(e) : null, aura.How, (int)Math.Round((to - from).TotalSeconds), aura.Kind.Pets ? true : null, reach);
         }
@@ -742,19 +972,32 @@ public static class RaidSupport
         public SupportFight[] Fights()
         {
             var periods = view.Periods;
-            // Each cast goes to the fight it buffed first: cast in it, or before it within its duration.
+            // Each cast goes to the fight it buffed first: cast in it, or before it within its duration; each block too.
             var placed = periods.Select(_ => new List<Given>()).ToArray();
-            foreach (var cast in given)
+            int? Place(DateTime time, int seconds)
+            {
                 for (var i = 0; i < periods.Count; i++)
                 {
-                    if (cast.Time > periods[i].End) continue;
-                    if (cast.Time >= periods[i].Start.AddSeconds(-cast.Seconds)) placed[i].Add(cast);
-                    break;
+                    if (time > periods[i].End) continue;
+                    return time >= periods[i].Start.AddSeconds(-seconds) ? i : null;
                 }
-            return [.. periods.Select((period, i) => Fight(period, i + 1, placed[i]))];
+                return null;
+            }
+            foreach (var cast in given)
+                if (Place(cast.Time, cast.Seconds) is { } i) placed[i].Add(cast);
+            // Blocks of raiders' group buffs on others, by receiver ("" when the line names none).
+            var blocked = periods.Select(_ => new List<(BlockedBuff Block, string Receiver)>()).ToArray();
+            foreach (var block in blocks.All)
+            {
+                if (!side.Players.Contains(block.Caster) || lookup.Find(block.Spell) is not { } found || !SupportSpells.IsGroup(found)) continue;
+                var receiver = block.Target.Length == 0 ? "" : Player(block.Target);
+                if (receiver is null || Names.Equals(receiver, block.Caster)) continue;
+                if (Place(block.Time, Seconds(found)) is { } i) blocked[i].Add((block, receiver));
+            }
+            return [.. periods.Select((period, i) => Fight(period, i + 1, placed[i], blocked[i]))];
         }
 
-        private SupportFight Fight(Period period, int number, List<Given> fightCasts)
+        private SupportFight Fight(Period period, int number, List<Given> fightCasts, List<(BlockedBuff Block, string Receiver)> fightBlocks)
         {
             var table = new Breakdowns.Table(spelling);
             var stats = new Dictionary<string, (long Damage, long Healing, int Deaths)>(Names);
@@ -799,42 +1042,117 @@ public static class RaidSupport
                 gifts[(proc.Buffer, proc.Key, proc.Holder)] = (gift.Proc + proc.Amount, gift.Procs + 1, proc.Spell);
             }
             var estimates = new Dictionary<(string Buffer, string Key, string Receiver), SupportEstimate>(TripleComparer.Instance);
+            var coverage = new Dictionary<(string Buffer, string Key, string Receiver), (SupportCover[] Rows, int Held, string? Covered)>(
+                TripleComparer.Instance);
+            // Coverage only for the fight's players: a hold on someone not in it says nothing of what the buff did here.
+            var here = new HashSet<string>(players, Names);
             foreach (var ((receiver, key), list) in holds)
             {
-                if (lookup.Find(key) is not { Effects.Length: > 0 } found || !swings.TryGetValue(receiver, out var own)) continue;
+                var found = lookup.Find(key);
+                var own = swings.GetValueOrDefault(receiver);
                 foreach (var caster in list.Where(h => h.Caster.Length > 0 && !Names.Equals(h.Caster, receiver) &&
                              h.Start <= period.End && h.End >= period.Start).Select(h => h.Caster).Distinct(Names))
                 {
                     var mine = list.Where(h => Names.Equals(h.Caster, caster) && h.Start <= period.End && h.End >= period.Start).ToArray();
-                    if (Estimate(own, list, mine, found.Effects, period) is { } estimate) estimates[(caster, key, receiver)] = estimate;
+                    var estimate = found is { Effects.Length: > 0 } && own is not null ? Estimate(own, list, mine, found.Effects, period, receiver) : null;
+                    if (estimate is not null) estimates[(caster, key, receiver)] = estimate;
+                    if (!here.Contains(receiver)) continue;
+                    var covered = Coverage(receiver, mine, period, table);
+                    if (covered.Rows.Length > 0) coverage[(caster, key, receiver)] = (covered.Rows, covered.Held, estimate is null ? covered.Full : null);
                 }
+            }
+            var blockedBy = new Dictionary<(string Buffer, string Key, string Receiver), Dictionary<string, int>>(TripleComparer.Instance);
+            foreach (var (block, receiver) in fightBlocks)
+            {
+                if (!blockedBy.TryGetValue((block.Caster, Key(block.Spell), receiver), out var by))
+                    blockedBy[(block.Caster, Key(block.Spell), receiver)] = by = new(StringComparer.Ordinal);
+                by[block.BlockedBy] = by.GetValueOrDefault(block.BlockedBy) + 1;
             }
             // The spell as its buffer cast it most in the fight, for what it does.
             string Cast(string buffer, string key, string fallback) =>
                 fightCasts.Where(c => Names.Equals(c.Caster, buffer) && Names.Equals(c.Key, key)).GroupBy(c => c.Spell, Names)
                     .OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? fallback;
-            var all = gifts.Keys.Concat(estimates.Keys).Distinct<(string Buffer, string Key, string Receiver)>(TripleComparer.Instance)
-                .OrderBy(k => k.Buffer.Length == 0).ThenBy(k => k.Buffer, Names).ThenBy(k => k.Key, Names).ThenBy(k => k.Receiver, Names);
+            var all = gifts.Keys.Concat(estimates.Keys).Concat(blockedBy.Keys).Concat(coverage.Keys)
+                .Distinct<(string Buffer, string Key, string Receiver)>(TripleComparer.Instance)
+                .OrderBy(k => k.Buffer.Length == 0).ThenBy(k => k.Buffer, Names).ThenBy(k => k.Key, Names).ThenBy(k => k.Receiver, Names)
+                .ToArray();
             var rowsOut = new List<SupportGift>();
             foreach (var k in all)
             {
                 var gift = gifts.GetValueOrDefault(k);
                 var estimate = estimates.GetValueOrDefault(k);
+                var by = blockedBy.GetValueOrDefault(k);
+                var spell = gift.Spell ?? fightBlocks.Where(b => Names.Equals(b.Block.Caster, k.Buffer) && Names.Equals(Key(b.Block.Spell), k.Key))
+                    .Select(b => b.Block.Spell).FirstOrDefault() ?? k.Key;
+                var covered = coverage.TryGetValue(k, out var cover) ? cover : default;
                 rowsOut.Add(new(k.Buffer.Length == 0 ? -1 : table.Name(k.Buffer), table.Text(k.Key),
-                    table.Text(Cast(k.Buffer, k.Key, gift.Spell ?? k.Key)), table.Name(k.Receiver), gift.Proc, gift.Procs, estimate));
+                    table.Text(Cast(k.Buffer, k.Key, spell)), k.Receiver.Length == 0 ? -1 : table.Name(k.Receiver), gift.Proc, gift.Procs,
+                    estimate, by?.Values.Sum(),
+                    by?.OrderByDescending(p => p.Value).ThenBy(p => p.Key, Names).Select(p => (int[])[p.Key.Length == 0 ? -1 : table.Text(p.Key), p.Value])
+                        .ToArray(),
+                    covered.Rows, covered.Rows is null ? null : covered.Covered, covered.Rows is null ? null : covered.Held));
             }
             var castRows = fightCasts.Select(c => (int[])[table.Name(c.Caster), table.Text(c.Key), table.Text(c.Spell),
                 (int)Math.Floor((c.Time - period.Start).TotalSeconds), c.How, .. c.Reached.Select(table.Name)]).ToArray();
             var up = auras.Where(a => a.Start <= period.End && (a.End is not { } end || end > period.Start))
                 .OrderBy(a => a.Caster, Names).ThenBy(a => a.Kind.Invoke, Names).ThenBy(a => a.Start).Select(a => Aura(a, period, table)).ToArray();
+            // Whose logs keep block lines, of the buffers here: any other's blocks are "not recorded", never none.
+            var recorded = raid.BlockRecorders.Where(r => side.Players.Contains(r) &&
+                    (players.Contains(r, Names) || all.Any(k => Names.Equals(k.Buffer, r))))
+                .Distinct(Names).Select(table.Name).Order().ToArray();
             return new(number, period.Start.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-                (int)(period.End - period.Start).TotalSeconds + 1, table.ToArray(), rows, fightGroups, [.. rowsOut], castRows, up);
+                (int)(period.End - period.Start).TotalSeconds + 1, table.ToArray(), rows, fightGroups, [.. rowsOut], castRows, up, recorded);
         }
+
+        // What covered a buffer's holds (mine) of a buff on a receiver in a fight (Covers), by component and what covered
+        // it: for how long, how sure (the least), and Stacking's source (the first); the seconds the receiver held it in the
+        // fight; and "sure" or "likely" when every component it has was covered the whole time (Full).
+        private (SupportCover[] Rows, int Held, string? Full) Coverage(string receiver, Hold[] mine, Period period, Breakdowns.Table table)
+        {
+            var found = new List<Cover>();
+            var spans = new List<(DateTime From, DateTime To)>();
+            var full = true;
+            foreach (var hold in mine)
+            {
+                var (from, to) = (hold.Start > period.Start ? hold.Start : period.Start, hold.End < period.End ? hold.End : period.End);
+                if (to <= from) continue;
+                spans.Add((from, to));
+                var buff = stacking.Effects.Of(hold.Spell);
+                var covers = buff is null ? [] : Covers(receiver, buff, from, to);
+                found.AddRange(covers);
+                full = full && buff is not null && stacking.Components(buff) is { Count: > 0 } components && components.All(c =>
+                    Merge([.. covers.Where(x => x.Component == c).Select(x => (x.From, x.To))]) is [var (a, b)] && a <= from && b >= to);
+            }
+            if (found.Count == 0) return ([], 0, null);
+            return (Rows(found, table), Seconds(spans), spans.Count > 0 && full ? Sure(found.Min(x => x.Answer.Confidence)) : null);
+        }
+
+        // Covers by component and what covered it: for how long (overlaps once), how sure (the least), and Stacking's source
+        // (the first).
+        private static SupportCover[] Rows(IEnumerable<Cover> found, Breakdowns.Table table) =>
+        [
+            .. found.GroupBy(x => (x.Component, x.Other.Key))
+                .Select(g => (g.Key.Component, By: g.Key.Key, Seconds: Seconds(g.Select(x => (x.From, x.To))),
+                    Confidence: g.Min(x => x.Answer.Confidence), g.OrderBy(x => x.From).First().Answer.Source))
+                .Where(r => r.Seconds > 0)
+                .OrderBy(r => r.Component).ThenByDescending(r => r.Seconds).ThenBy(r => r.By, Names)
+                .Select(r => new SupportCover(table.Text(r.By), Camel(r.Component), Sure(r.Confidence), r.Seconds, table.Text(r.Source)))
+        ];
+
+        // The seconds some stretches span, overlaps once.
+        private static int Seconds(IEnumerable<(DateTime From, DateTime To)> spans) =>
+            (int)Math.Round(Merge([.. spans]).Sum(s => (s.To - s.From).TotalSeconds));
+
+        private static string Sure(StackConfidence confidence) => confidence == StackConfidence.Sure ? "sure" : "likely";
+
+        private static string Camel(BuffComponent component) =>
+            component.ToString() is var name ? char.ToLowerInvariant(name[0]) + name[1..] : "";
 
         // What a buffer's holds (mine) on a receiver added to the receiver's swings (own) in the fight, against the
         // receiver's swings within Around of them while no one's hold of the buff (all) was on; null when no attack had
-        // enough swings either side for any part the buff's effects change.
-        private SupportEstimate? Estimate(List<Swing> own, List<Hold> all, Hold[] mine, string effects, Period period)
+        // enough swings either side for any part the buff's effects change. A part (crit chance, crits, other hits) a
+        // swing's covered buff (Covers) didn't change then leaves that swing out of it, either side.
+        private SupportEstimate? Estimate(List<Swing> own, List<Hold> all, Hold[] mine, string effects, Period period, string receiver)
         {
             var parts = new Dictionary<char, (bool Chance, bool Crits, bool Hits)>
             {
@@ -845,62 +1163,91 @@ public static class RaidSupport
                     effects.Contains(SupportSpells.SpellDamage)),
                 ['d'] = (effects.Contains(SupportSpells.DotCrit), effects.Contains(SupportSpells.DotCrit), false)
             };
-            var with = new Dictionary<int, Tally>();
-            var without = new Dictionary<int, Tally>();
-            var outside = new HashSet<int>();
+            // By attack and the parts the swings count in.
+            var with = new Dictionary<(int Skill, int Parts), Tally>();
+            var without = new Dictionary<(int Skill, int Parts), Tally>();
+            var outside = new Dictionary<int, int>();
+            // A receiver who died lost every buff: until this one reaches them again, their swings would credit it with all
+            // of them, so they count on neither side.
+            var died = deaths.GetValueOrDefault(receiver);
+            bool Stripped(DateTime time)
+            {
+                if (died is null) return false;
+                DateTime? last = null;
+                foreach (var d in died)
+                    if (d <= time) last = d;
+                    else break;
+                return last is { } death && !all.Any(h => h.Start > death && h.Start <= time);
+            }
             foreach (var hold in mine)
             {
+                var buff = stacking.Effects.Of(hold.Spell);
+                var components = buff is null ? [] : stacking.Components(buff);
+                var covers = components.Count == 0 ? [] : Covers(receiver, buff!, hold.Start - Around, hold.End + Tick + Around);
+                int Counts(Swing s) => Active(parts, s.Kind) & ~Covered(s.Kind, components, covers, s.Time);
                 var (from, to) = (hold.Start > period.Start ? hold.Start : period.Start, hold.End < period.End ? hold.End : period.End);
                 for (var i = First(own, from); i < own.Count && own[i].Time <= to; i++)
                 {
                     var s = own[i];
-                    if (!Changes(parts, s.Kind)) continue;
-                    var t = with.GetValueOrDefault(s.Skill);
+                    if (Counts(s) is not (> 0 and var counts)) continue;
+                    var t = with.GetValueOrDefault((s.Skill, counts));
                     t.Add(s);
-                    with[s.Skill] = t;
+                    with[(s.Skill, counts)] = t;
                 }
                 // Only the same fight's: another fight's swings were at other mobs, with other buffs and burns, and after
                 // deaths and rezzes, which say nothing about this buff. A buff held all fight has none to compare with.
                 foreach (var (a, b) in new[] { (hold.Start - Around, hold.Start), (hold.End + Tick, hold.End + Tick + Around) })
                     for (var i = First(own, a > period.Start ? a : period.Start); i < own.Count && own[i].Time <= b && own[i].Time <= period.End; i++)
-                        if (Changes(parts, own[i].Kind) && Covering(all, own[i].Time, Tick) is null) outside.Add(i);
+                        if (Active(parts, own[i].Kind) != 0 && Covering(all, own[i].Time, Tick) is null && !Stripped(own[i].Time))
+                            outside[i] = Counts(own[i]) & (outside.TryGetValue(i, out var before) ? before : ~0);
             }
-            foreach (var i in outside)
+            foreach (var (i, counts) in outside)
             {
-                var t = without.GetValueOrDefault(own[i].Skill);
+                if (counts == 0) continue;
+                var t = without.GetValueOrDefault((own[i].Skill, counts));
                 t.Add(own[i]);
-                without[own[i].Skill] = t;
+                without[(own[i].Skill, counts)] = t;
             }
             double more = 0, bigger = 0, hits = 0, variance = 0;
             Tally inTotal = default, outTotal = default;
             var used = false;
-            foreach (var (skill, a) in with)
+            foreach (var skill in with.Keys.Select(k => k.Skill).Distinct())
             {
-                if (!without.TryGetValue(skill, out var b) || a.Swings < MinSide || b.Swings < MinSide) continue;
+                Tally Sum(Dictionary<(int Skill, int Parts), Tally> side, int bits)
+                {
+                    Tally sum = default;
+                    foreach (var (k, t) in side)
+                        if (k.Skill == skill && (k.Parts & bits) != 0) sum.Add(t);
+                    return sum;
+                }
                 var (chance, crits, normal) = parts[skills[skill][0]];
-                var counted = false;
-                if (chance && b.Crits >= MinCrits && b.Hits >= MinHits)
+                var counted = 0;
+                if (chance && Sum(with, Chance) is { Swings: >= MinSide } a1 && Sum(without, Chance) is { Swings: >= MinSide } b1 &&
+                    b1.Crits >= MinCrits && b1.Hits >= MinHits)
                 {
-                    double p1 = (double)a.Crits / a.Swings, p0 = (double)b.Crits / b.Swings, spread = b.Crit - b.Hit;
-                    more += a.Swings * (p1 - p0) * spread;
-                    variance += (double)a.Swings * a.Swings * (spread * spread * (p1 * (1 - p1) / a.Swings + p0 * (1 - p0) / b.Swings) +
-                        (p1 - p0) * (p1 - p0) * (b.CritError + b.HitError));
-                    counted = true;
+                    double p1 = (double)a1.Crits / a1.Swings, p0 = (double)b1.Crits / b1.Swings, spread = b1.Crit - b1.Hit;
+                    more += a1.Swings * (p1 - p0) * spread;
+                    variance += (double)a1.Swings * a1.Swings * (spread * spread * (p1 * (1 - p1) / a1.Swings + p0 * (1 - p0) / b1.Swings) +
+                        (p1 - p0) * (p1 - p0) * (b1.CritError + b1.HitError));
+                    counted |= Chance;
                 }
-                if (crits && a.Crits >= MinCrits && b.Crits >= MinCrits)
+                if (crits && Sum(with, Crits) is { Swings: >= MinSide } a2 && Sum(without, Crits) is { Swings: >= MinSide } b2 &&
+                    a2.Crits >= MinCrits && b2.Crits >= MinCrits)
                 {
-                    bigger += a.Crits * (a.Crit - b.Crit);
-                    variance += (double)a.Crits * a.Crits * (a.CritError + b.CritError);
-                    counted = true;
+                    bigger += a2.Crits * (a2.Crit - b2.Crit);
+                    variance += (double)a2.Crits * a2.Crits * (a2.CritError + b2.CritError);
+                    counted |= Crits;
                 }
-                if (normal && a.Hits >= MinHits && b.Hits >= MinHits)
+                if (normal && Sum(with, Hits) is { Swings: >= MinSide } a3 && Sum(without, Hits) is { Swings: >= MinSide } b3 &&
+                    a3.Hits >= MinHits && b3.Hits >= MinHits)
                 {
-                    hits += a.Hits * (a.Hit - b.Hit);
-                    variance += (double)a.Hits * a.Hits * (a.HitError + b.HitError);
-                    counted = true;
+                    hits += a3.Hits * (a3.Hit - b3.Hit);
+                    variance += (double)a3.Hits * a3.Hits * (a3.HitError + b3.HitError);
+                    counted |= Hits;
                 }
-                if (!counted) continue;
+                if (counted == 0) continue;
                 used = true;
+                var (a, b) = (Sum(with, counted), Sum(without, counted));
                 inTotal.Swings += a.Swings;
                 inTotal.Crits += a.Crits;
                 inTotal.CritSum += a.CritSum;
@@ -916,9 +1263,37 @@ public static class RaidSupport
                 (long)inTotal.HitSum, outTotal.Swings, outTotal.Crits, (long)outTotal.CritSum, (long)outTotal.HitSum);
         }
 
-        private static bool Changes(Dictionary<char, (bool Chance, bool Crits, bool Hits)> parts, char kind) =>
-            parts.TryGetValue(kind, out var p) && (p.Chance || p.Crits || p.Hits);
+        // The parts of an attack's damage an estimate measures: more crits (crit chance), bigger crits, bigger other hits.
+        private const int Chance = 1, Crits = 2, Hits = 4;
 
+        // The parts a buff's effects (parts) change of an attack of a kind.
+        private static int Active(Dictionary<char, (bool Chance, bool Crits, bool Hits)> parts, char kind) =>
+            parts.TryGetValue(kind, out var p) ? (p.Chance ? Chance : 0) | (p.Crits ? Crits : 0) | (p.Hits ? Hits : 0) : 0;
+
+        // The components (Stacking) a buff changes a part of an attack of a kind through: melee crit chance, melee crit
+        // damage and damage, spell damage. Spell crit chance and damage over time have none, so are never covered.
+        private static BuffComponent[] Needs(char kind, int part) => (kind, part) switch
+        {
+            ('m', Chance) => [BuffComponent.CritChance],
+            ('m', Crits) => [BuffComponent.CritDamage, BuffComponent.MeleeDamage],
+            ('m', Hits) => [BuffComponent.MeleeDamage],
+            ('s', Crits or Hits) => [BuffComponent.SpellDamage],
+            _ => []
+        };
+
+        // The parts of an attack of a kind a buff (its components) didn't change at a time: every component it changes that
+        // part through was covered then.
+        private static int Covered(char kind, IReadOnlyList<BuffComponent> components, List<Cover> covers, DateTime time)
+        {
+            if (covers.Count == 0) return 0;
+            var covered = 0;
+            foreach (var part in (int[])[Chance, Crits, Hits])
+            {
+                var needs = Needs(kind, part).Where(components.Contains).ToArray();
+                if (needs.Length > 0 && needs.All(c => covers.Any(x => x.Component == c && x.From <= time && time < x.To))) covered |= part;
+            }
+            return covered;
+        }
         // The first swing at or after a time.
         private static int First(List<Swing> list, DateTime time)
         {
@@ -955,9 +1330,11 @@ public static class RaidSupport
 // something are indexes into it. Casts: one row per cast of a group buff that buffed the fight, [caster, spell as shown,
 // spell as cast, seconds after Start it began (below zero before the fight), how its reach is known (RaidSupport.ByLandings,
 // ByGroup or ByMass), then everyone else it reached]. Auras: those up in the fight, coverage only (null in support built
-// before auras were read, which the page says weren't recorded).
+// before auras were read, which the page says weren't recorded). Recorded: the buffers and players here whose own logs keep
+// block lines (Raid.RecordsBlocks); anyone else's blocks, and everyone's in support built before blocks were read (null),
+// are "not recorded", never none.
 public sealed record SupportFight(int Number, string Start, int Seconds, string[] Names, SupportPlayer[] Players,
-    SupportGroup[] Groups, SupportGift[] Gifts, int[][] Casts, SupportAura[]? Auras = null);
+    SupportGroup[] Groups, SupportGift[] Gifts, int[][] Casts, SupportAura[]? Auras = null, int[]? Recorded = null);
 
 // An aura up in a fight (RaidSupport): Caster, Spell (its invoke as shown) and Cast (as cast), From and To the seconds after
 // the fight's Start it went up and came down (below zero before it, past its Seconds after; To null when the logs don't show
@@ -969,8 +1346,8 @@ public sealed record SupportAura(int Caster, int Spell, int Cast, int From, int?
 
 // A player an aura likely reached in a fight: Seconds in its caster's group while it was up, neither of them dead or known to
 // be elsewhere (likely, same group); Confirmed the lines of its effect's procs they made then, the only sign receivers log of
-// most auras.
-public sealed record SupportReach(int Receiver, int Seconds, int Confirmed);
+// most auras; Coverage what else they held covered its effects then (null when nothing did).
+public sealed record SupportReach(int Receiver, int Seconds, int Confirmed, SupportCover[]? Coverage = null);
 
 // A player in the fight, their pets' numbers in theirs: their group's Id in the fight (where they were longest; 0 in none
 // known), damage, healing, deaths, and class when a raid dump gives it ("" otherwise).
@@ -981,9 +1358,27 @@ public sealed record SupportPlayer(int Name, int Group, long Damage, long Healin
 public sealed record SupportGroup(int Id, int Number, string Source, int[] Members);
 
 // What one buffer's buff (Spell, as shown; Cast, as cast) added to one receiver's damage in the fight: the exact damage of
-// its procs (Proc, over Procs hits) and an estimate of what its effects added (null when it changes no damage, or there
-// were too few swings). Buffer is -1 for procs whose buff the logs can't say who gave.
-public sealed record SupportGift(int Buffer, int Spell, int Cast, int Receiver, long Proc, int Procs, SupportEstimate? Estimate);
+// its procs (Proc, over Procs hits) and an estimate of what its effects added (null when it changes no damage, there were
+// too few swings, or it was covered). Buffer is -1 for procs whose buff the logs can't say who gave; Receiver -1 for blocks
+// whose line names no one. Blocked: how many of the buffer's applications of it on the receiver didn't take hold, apart
+// from its reach, and BlockedBy what blocked them, [the blocking spell as written (-1 when the game names none), count] by
+// count (both null with none). Coverage: what else the receiver, a player in the fight, held covered it (null when nothing
+// did), over Held, the seconds they held it in the fight. Covered: "sure" or "likely" when it was covered in every effect
+// the whole time, so has no estimate.
+public sealed record SupportGift(int Buffer, int Spell, int Cast, int Receiver, long Proc, int Procs, SupportEstimate? Estimate,
+    int? Blocked = null, int[][]? BlockedBy = null, SupportCover[]? Coverage = null, string? Covered = null, int? Held = null);
+
+// What covered a buff on a receiver for part of the time (RaidSupport): By the buff they held that did (as shown), the
+// Component it covered (critChance, critDamage, meleeDamage, spellDamage, haste, doubleAttack), Confidence ("sure" or
+// "likely"), Seconds how long in the fight, and Source where Stacking's rule comes from. Nothing covered is left out.
+public sealed record SupportCover(int By, string Component, string Confidence, int Seconds, int Source);
+
+// What buffs do and which cover which (RaidSupport.Build): the game's (SpellEffects.Game, Stacking), or a test's own.
+public sealed record SupportStacking(SpellEffects Effects, Func<BuffSpell, IReadOnlyList<BuffComponent>> Components,
+    Func<BuffSpell, BuffSpell, BuffComponent, StackAnswer> Compare)
+{
+    public static SupportStacking Game { get; } = new(SpellEffects.Game, Stacking.Components, Stacking.Compare);
+}
 
 // An estimate (RaidSupport): Gain = MoreCrits + BiggerCrits + BiggerHits, Error its standard error. Swings, Crits and their
 // damage (crits', other hits') are the receiver's with the buff in the fight, the Without ones in the two minutes around

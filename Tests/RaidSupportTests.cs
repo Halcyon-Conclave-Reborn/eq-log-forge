@@ -10,11 +10,12 @@ public sealed class RaidSupportTests
     private static int lines;
 
     // Made up: a talisman on the target's group adding a proc, a song on the singer's group adding one (its landings never
-    // show), and a crit buff on the target's group.
+    // show), a crit buff on the target's group, and another that may cover it.
     private static readonly SupportSpells Spells = new([
         new("Talisman of Claws Rk. II", SupportSpells.TargetGroup, 30, "", ["Claw Bite II"]),
         new("Chorus of Embers Rk. II", SupportSpells.CasterGroup, 18, "", ["Ember Strike II"]),
         new("Hunter's Focus", SupportSpells.TargetGroup, 48, "cC", []),
+        new("Eagle Eye", SupportSpells.TargetGroup, 600, "", []),
         new("Tranquil Blessings", SupportSpells.Mass, null, "", [])
     ]);
 
@@ -279,6 +280,118 @@ public sealed class RaidSupportTests
         };
         var fight = RaidSupport.Build(new Analysis(raid), Groups(["Cleo", "Dara"]), Spells).Single();
         Assert.AreEqual("Cleo Frostfell Aura 10 110 2 100: Dara 100/0", Aura(fight, fight.Auras!.Single()));
+    }
+
+    // What buffs do for these tests: Hunter's Focus's crit chance and crit damage, Eagle Eye's (in the same stacking group
+    // when group is set), and every comparison answered as given.
+    private static SupportStacking Effects(StackAnswer answer, int group = 0)
+    {
+        BuffSpell Buff(int id, string name) =>
+            new(id, name, 0, BonusBucket.Spell, [new(1, 169, 10, 0, 0, 0)], group > 0 ? [new(group, 1, 0)] : [], []);
+        return new(new SpellEffects([Buff(1, "Hunter's Focus"), Buff(2, "Eagle Eye")]),
+            _ => [BuffComponent.CritChance, BuffComponent.CritDamage], (_, _, _) => answer);
+    }
+
+    private static readonly StackAnswer Sure = new(StackVerdict.Covered, StackConfidence.Sure, "Made up");
+
+    // Dara's slashes: 25 in the two minutes before Hunter's Focus lands on her at 700, 5 of them crits of 2000; then 20 with
+    // it, half of them crits of 3000. Other lines as given.
+    private static SupportFight Focus(SupportStacking stacking, params UnionEvent[] more)
+    {
+        var events = new List<UnionEvent>(more);
+        for (var i = 0; i < 25; i++)
+            events.Add(Line(580 + i * 4, i % 5 == 0 ? "Dara slashes a gnoll for 2000 points of damage. (Critical)" : "Dara slashes a gnoll for 1000 points of damage."));
+        events.Add(Line(699, "Cleo begins casting Hunter's Focus."));
+        events.AddRange(Lands(700, "Hunter's Focus", "Cleo", "Dara"));
+        for (var i = 0; i < 20; i++)
+            events.Add(Line(701 + i * 2, i % 2 == 0 ? "Dara slashes a gnoll for 3000 points of damage. (Critical)" : "Dara slashes a gnoll for 1000 points of damage."));
+        return RaidSupport.Build(new Analysis(Raid(events)), Groups(["Cleo", "Dara"]), Spells, stacking).Single();
+    }
+
+    [TestMethod]
+    public void ABlockedApplicationReachesNoOneAndIsCountedApartWithWhatBlockedIt()
+    {
+        var raid = Raid([
+            .. Fight(590, 800),
+            Line(600, "Cleo begins casting Talisman of Claws Rk. II."),
+            .. Lands(602, "Talisman of Claws Rk. II", "Cleo", "Dara", "Eno"),
+            Proc(610, "Dara", "Claw Bite II"),
+            Proc(611, "Eno", "Claw Bite II"),
+            // Her next application on Dara took hold.
+            Line(700, "Cleo begins casting Talisman of Claws Rk. II."),
+            .. Lands(702, "Talisman of Claws Rk. II", "Cleo", "Dara", "Eno"),
+            Proc(710, "Dara", "Claw Bite II")
+        ]) with
+        {
+            BlockedBuffs =
+            [
+                // Dara's landing at 602 was someone else's, out of every log's range.
+                new(Start.AddSeconds(602), "Cleo", "Talisman of Claws Rk. II", "Dara", "Arcane Distillect Effect"),
+                new(Start.AddSeconds(705), "Cleo", "Talisman of Claws Rk. II", "", "")
+            ],
+            BlockRecorders = ["Cleo"]
+        };
+        var fight = RaidSupport.Build(new Analysis(raid), Groups(["Cleo", "Dara", "Eno"]), Spells).Single();
+        CollectionAssert.AreEqual(new[]
+            {
+                "Cleo Talisman of Claws ? 0/0", "Cleo Talisman of Claws Dara 1100/1", "Cleo Talisman of Claws Eno 1100/1",
+                "? Talisman of Claws Dara 1100/1"
+            },
+            Gifts(fight));
+        Assert.AreEqual((1, "-1 1"), (fight.Gifts[0].Blocked, string.Join(" ", fight.Gifts[0].BlockedBy!.Single())));
+        Assert.AreEqual(1, fight.Gifts[1].Blocked);
+        Assert.AreEqual("Arcane Distillect Effect 1", $"{Name(fight, fight.Gifts[1].BlockedBy![0][0])} {fight.Gifts[1].BlockedBy![0][1]}");
+        Assert.IsNull(fight.Gifts[2].Blocked);
+        CollectionAssert.AreEqual(new[] { "Eno", "Dara,Eno" },
+            fight.Casts.Select(c => string.Join(",", c[5..].Select(i => Name(fight, i)))).ToArray());
+        Assert.AreEqual("Cleo", Name(fight, fight.Recorded!.Single()));
+    }
+
+    [TestMethod]
+    public void SwingsWhileSomethingElseTheReceiverHeldCoveredTheBuffCountOnNeitherSideAndUnknownNeverCovers()
+    {
+        // Eagle Eye lands on Dara halfway through her swings with Hunter's Focus: the last 10 of them count on neither side.
+        var covered = Focus(Effects(Sure), Lands(720, "Eagle Eye", "Dara"));
+        var estimate = covered.Gifts.Single().Estimate!;
+        Assert.AreEqual((8000L, 3000L, 5000L, 10, 5), (estimate.Gain, estimate.MoreCrits, estimate.BiggerCrits, estimate.Swings, estimate.Crits));
+        var gift = covered.Gifts.Single();
+        Assert.IsNull(gift.Covered);
+        CollectionAssert.AreEqual(new[] { "Eagle Eye critChance sure 19 Made up", "Eagle Eye critDamage sure 19 Made up" },
+            gift.Coverage!.Select(c => $"{Name(covered, c.By)} {c.Component} {c.Confidence} {c.Seconds} {Name(covered, c.Source)}").ToArray());
+        Assert.AreEqual(39, gift.Held);
+        // Not known to cover: as if it weren't there.
+        var unknown = Focus(Effects(new(StackVerdict.Unknown, StackConfidence.None, "")), Lands(720, "Eagle Eye", "Dara")).Gifts.Single();
+        Assert.AreEqual((16000L, 20), (unknown.Estimate!.Gain, unknown.Estimate.Swings));
+        Assert.IsNull(unknown.Coverage);
+    }
+
+    [TestMethod]
+    public void ABuffCoveredInEveryEffectTheWholeTimeHasNoEstimateButWhatCoveredIt()
+    {
+        // Fay held both too, but isn't in the fight (no group, no lines in it): nothing for her.
+        var fight = Focus(Effects(new(StackVerdict.Covered, StackConfidence.Likely, "Made up")),
+            [.. Lands(650, "Eagle Eye", "Dara", "Fay"), .. Lands(700, "Hunter's Focus", "Fay")]);
+        var gift = fight.Gifts.Single();
+        Assert.AreEqual("Cleo Hunter's Focus Dara 0/0", Gifts(fight).Single());
+        Assert.IsNull(gift.Estimate);
+        Assert.AreEqual(("likely", 39), (gift.Covered, gift.Held));
+        Assert.IsTrue(gift.Coverage!.All(c => c.Seconds == 39 && c.Confidence == "likely"));
+    }
+
+    [TestMethod]
+    public void AHoldEndsAtItsReceiversDeathOrALandingOfABuffInItsStackingGroup()
+    {
+        // Hunter's Focus would run on past her last swing; it ends at her death at 720, and her swings after it (she lost
+        // every buff) count on neither side.
+        var died = Focus(Effects(Sure), Line(720, "Dara has been slain by a gnoll!")).Gifts.Single().Estimate!;
+        Assert.AreEqual((10, 25), (died.Swings, died.Without));
+        var overwritten = Focus(Effects(Sure, group: 7), Lands(720, "Eagle Eye", "Dara")).Gifts.Single().Estimate!;
+        Assert.AreEqual(10, overwritten.Swings);
+        // Landing on her again at 725, it counts again: her last swing, after Eagle Eye took its place at 731, is without it.
+        var again = Focus(Effects(new(StackVerdict.Unknown, StackConfidence.None, ""), group: 7),
+            [Line(720, "Dara has been slain by a gnoll!"), Line(724, "Cleo begins casting Hunter's Focus."),
+            .. Lands(725, "Hunter's Focus", "Dara"), .. Lands(731, "Eagle Eye", "Dara")]).Gifts.Single().Estimate!;
+        Assert.AreEqual((14, 26), (again.Swings, again.Without));
     }
 
     [TestMethod]

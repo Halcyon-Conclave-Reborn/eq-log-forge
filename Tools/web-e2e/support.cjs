@@ -4,15 +4,20 @@
 //   auras) and the raid's groups (supportRaid / support.json: stints, numbers, classes, dumps, notes) against the engine's
 //   own rules (Core/RaidSupport.cs, Core/RaidGroups.cs): a player's group in a fight is where they were longest, a group's
 //   number is the nearest dump's, gifts are ordered, unique and never a buffer's own, a cast is in the first fight it could
-//   buff, an aura is coverage only (up from its invoke, never reaching its caster, no estimate).
+//   buff, an aura is coverage only (up from its invoke, never reaching its caster, no estimate; what else covered its
+//   effect on a receiver no longer than they had it); blocks only for a buffer whose own log has those lines (recorded),
+//   summed by what blocked them; coverage by what covered which effect how surely, no longer than the buff was held, and
+//   "covered" only with no estimate and every effect covered the whole time.
 // - countLog: each fight's exact proc damage a receiver got from others' buffs is at most what the master log's lines of
 //   those buffs' procs by the receiver (or their pets) come to ("X hit Y for N points of T damage by <proc>.").
 // - checkViews: the tab over the whole raid against the same numbers summed as support.js sums them (buffers and buffs
 //   ordered by exact procs, never by estimates; an estimate shown as a number only when its 95% range is above zero, "no
-//   clear uplift" otherwise, the rule checked on its own too); the top buffer and its top buff opened (its receivers,
+//   clear uplift" otherwise, the rule checked on its own too; Blocked a count, 0, "not recorded", or "—" for no one named,
+//   what blocked them on hover; "covered by" where something else covered every effect the whole time); the top buffer and
+//   its top buff opened (its receivers and what covered them, its blocks, its coverage, whom it was seen or likely to reach,
 //   casts and hover, and its first cast's Events button marking that cast's line in the Events tab); the Auras section
-//   (checkAuras: a row for each caster's aura, no estimate, the one that reached the most opened); the Groups view and a
-//   group opened (its members' classes those the raid dump or classes.js gives);
+//   (checkAuras: a row for each caster's aura, no estimate, the one that reached the most opened, what covered it on each
+//   receiver); the Groups view and a group opened (its members' classes those the raid dump or classes.js gives);
 //   screenshots support-1280.png, support-1920.png, support-groups-1280.png and support-groups-1920.png.
 // - checkDumpDrop (merge page): a broken raid dump refused; a made-up one of the raid's own groups dropped beside the logs,
 //   placed on the raid's clock, its groups exact from then and its classes known; then removed, which gives the raid's
@@ -21,7 +26,8 @@
 // - checkDumpUpload (raid.html): a raid dump from another server refused; one added, merged in and placed, its rows stored;
 //   not removable without the edit link; removed by the raid's creator, which gives the first merge back (raid-dumps.png).
 // - checkOld: a raid merged before the tab (its manifest without "support") says so (support-old.png); one merged before
-//   auras were kept (support-N.json without "auras") shows its buffers and says its auras weren't recorded.
+//   auras, blocks and coverage were kept (support-N.json without "auras" or "recorded", its gifts without blocks or
+//   coverage) shows its buffers, their blocks "not recorded", and says its auras weren't recorded.
 // - checkPrivate: a raider's own case (local-data/support.json beside the config: files, reference, start, end, report:
 //   buffers to report, expect: { buffers: { name: { buff: { exact, gain } } } }), against what it expects; screenshots
 //   support-own-1280.png and support-own-1920.png, and support-own-buffN-<width>.png: the first reported buffer's two
@@ -77,6 +83,36 @@ const range = (variance) => 1.96 * Math.sqrt(variance);
 // support.js's estimate text: a number only when the whole 95% range is above zero.
 const UNCLEAR = 'no clear uplift';
 const estimateText = (gain, spread) => gain - spread > 0 ? `≈${count(gain)} ± ${count(spread)}` : UNCLEAR;
+// support.js's coverage summed over fights (by what covered which effect how surely, longest first), its text ("crit chance
+// likely covered by Eagle Eye (49%)" of the time held) and "covered by" cell; and what blocked a buff, most first.
+const COMPONENT = { critChance: 'crit chance', critDamage: 'crit damage', meleeDamage: 'melee damage', spellDamage: 'spell damage',
+  haste: 'haste', doubleAttack: 'double attack' };
+const NOT_RECORDED = 'not recorded';
+const addCover = (map, c, names) => {
+  const by = names[c.by];
+  const x = entry(map, `${by}\n${c.component}\n${c.confidence}`, () => ({ by, component: c.component, confidence: c.confidence, seconds: 0 }));
+  x.seconds += c.seconds;
+};
+const coverList = (map) => [...map.values()].sort((a, b) => b.seconds - a.seconds || byName(a.by, b.by) ||
+  byName(a.component, b.component) || byName(a.confidence, b.confidence));
+const coverShot = (c) => ({ by: c.by, component: c.component, confidence: c.confidence, seconds: c.seconds });
+const percentText = (part, whole) => {
+  if (!whole || !Number.isFinite(part / whole)) return '';
+  const p = (100 * part) / whole, a = Math.abs(p), sign = p < 0 ? '−' : '';
+  if (a === 0) return '0%';
+  return a < 0.05 ? `${sign}<0.1%` : `${sign}${a.toFixed(a < 10 ? 1 : 0)}%`;
+};
+const coverText = (c, whole) => `${COMPONENT[c.component] ?? c.component} ${c.confidence === 'likely' ? 'likely ' : ''}covered by ` +
+  `${c.by} (${percentText(c.seconds, whole) || '0%'})`;
+// At most three named in the cell ("covered by A, B, C and 4 more"), every one on hover.
+const coveredText = (by, likely) => {
+  const all = [...by].sort(byName);
+  return `${likely ? 'likely ' : ''}covered by ${all.length > 4 ? `${all.slice(0, 3).join(', ')} and ${all.length - 3} more` : all.join(', ')}`;
+};
+// A receivers table's Covered cell: the four longest, "; and 3 more".
+const coverCellText = (list, whole) => list.length
+  ? list.slice(0, 4).map((c) => coverText(c, whole)).join('; ') + (list.length > 4 ? `; and ${list.length - 4} more` : '') : '—';
+const blockedList = (by) => [...by].sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
 const letters = (id) => {
   let s = '';
   for (let n = id; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
@@ -133,12 +169,41 @@ async function gather(page) {
   });
 }
 
+// A buff's (or an aura's) coverage on a receiver, [{ by, component, confidence, seconds, source }], as RaidSupport.Rows gives
+// it: by component, then longest, then by name; each (component, what covered it) once, never the buff itself, never
+// longer than the time (whole) the buff was held or the aura reached them. The rows by component, for "covered".
+const COMPONENTS = ['critChance', 'critDamage', 'meleeDamage', 'spellDamage', 'haste', 'doubleAttack'];
+function coverCheck(list, fn, whole, said, problems, self) {
+  const valid = (i) => Number.isInteger(i) && i >= 0 && i < fn.length;
+  const by = new Map(), seen = new Set();
+  let prev = null;
+  for (const c of list) {
+    if (!c || !valid(c.by) || !valid(c.source) || !COMPONENTS.includes(c.component) || !['sure', 'likely'].includes(c.confidence) ||
+      !Number.isInteger(c.seconds) || c.seconds < 1 || c.seconds > whole ||
+      Object.keys(c).some((k) => !['by', 'component', 'confidence', 'seconds', 'source'].includes(k))) {
+      problems.push(`${said} is covered by ${JSON.stringify(c)}`);
+      continue;
+    }
+    const name = fn[c.by], key = `${c.component}\n${lower(name)}`;
+    if (self != null && lower(name) === lower(self)) problems.push(`${said} is covered by itself`);
+    if (seen.has(key)) problems.push(`${said}'s ${c.component} is covered by ${name} twice`);
+    seen.add(key);
+    if (prev && ((COMPONENTS.indexOf(prev.component) - COMPONENTS.indexOf(c.component)) || (c.seconds - prev.seconds) ||
+      cmp(fn[prev.by], name)) > 0) {
+      problems.push(`${said}'s coverage is out of order at ${c.component} by ${name}`);
+    }
+    prev = c;
+    entry(by, c.component, () => []).push(c);
+  }
+  return by;
+}
+
 // The raid's groups ({ raid, fights } as gather gives them) against the engine's rules; the problems and counts.
 function check({ raid, fights }) {
   const problems = [];
   const r = { fights: fights.length, players: 0, stints: { dump: 0, messages: 0, inferred: 0 }, groups: 0, numbered: 0, gifts: 0,
     procs: 0, exact: 0, estimates: 0, few: 0, casts: { landings: 0, group: 0, mass: 0 }, classes: 0, dumps: 0, notes: 0, auras: 0,
-    aurasConfirmed: 0 };
+    aurasConfirmed: 0, recorded: 0, blocked: 0, coverage: 0, covered: 0, auraCoverage: 0 };
   if (!raid) return { r, problems: ['the raid has no support overview'] };
   const names = raid.names ?? [];
   const valid = (i, list) => Number.isInteger(i) && i >= 0 && i < list.length;
@@ -275,23 +340,39 @@ function check({ raid, fights }) {
       if (members.join('\n') !== want.members.join('\n')) problems.push(`${where}: group ${g.id}'s members are ${members.join(', ')}, not ${want.members.join(', ')}`);
     }
 
-    // Gifts: a buffer's buff to a receiver, its procs exact and never the buffer's own, its estimate's parts adding up.
+    // Gifts: a buffer's buff to a receiver, its procs exact and never the buffer's own, its estimate's parts adding up; its
+    // blocks only where the buffer's own log keeps them (recorded), its coverage what else the receiver held, "covered"
+    // only with no estimate and every effect covered the whole time.
     const players = new Set((s.players ?? []).map((p) => lower(fn[p.name])));
+    const recorded = new Set();
+    if (s.recorded != null) {
+      if (!Array.isArray(s.recorded) || s.recorded.some((i) => !valid(i, fn))) problems.push(`${where}: recorded is ${JSON.stringify(s.recorded)}`);
+      else {
+        for (let i = 1; i < s.recorded.length; i++) if (s.recorded[i] <= s.recorded[i - 1]) problems.push(`${where}: recorded is out of order`);
+        for (const i of s.recorded) recorded.add(lower(fn[i]));
+        r.recorded += s.recorded.length;
+      }
+    }
     const keys = new Set();
     let before = null;
     for (const gift of s.gifts ?? []) {
-      const { buffer, spell, cast, receiver, proc, procs, estimate } = gift;
-      if (!(buffer === -1 || valid(buffer, fn)) || !valid(spell, fn) || !valid(cast, fn) || !valid(receiver, fn) ||
-        !Number.isInteger(proc) || proc < 0 || !Number.isInteger(procs) || procs < 0) {
+      const { buffer, spell, cast, receiver, proc, procs, estimate, blocked, blockedBy, coverage, covered, held } = gift;
+      if (!(buffer === -1 || valid(buffer, fn)) || !valid(spell, fn) || !valid(cast, fn) || !(receiver === -1 || valid(receiver, fn)) ||
+        !Number.isInteger(proc) || proc < 0 || !Number.isInteger(procs) || procs < 0 ||
+        !(blocked == null || (Number.isInteger(blocked) && blocked > 0)) || (blocked == null) !== (blockedBy == null) ||
+        !(coverage == null || (Array.isArray(coverage) && coverage.length > 0)) || (coverage == null) !== (held == null) ||
+        !(covered == null || covered === 'sure' || covered === 'likely')) {
         problems.push(`${where}: the gift ${JSON.stringify(gift)} isn't one`);
         continue;
       }
-      const who = buffer >= 0 ? fn[buffer] : '', to = fn[receiver], said = `${who || 'someone'}'s ${fn[spell]} on ${to}`;
+      const who = buffer >= 0 ? fn[buffer] : '', to = receiver >= 0 ? fn[receiver] : '', said = `${who || 'someone'}'s ${fn[spell]} on ${to || 'no one named'}`;
+      const reached = procs > 0 || !!estimate || !!coverage;
       if (who && lower(who) === lower(to)) problems.push(`${where}: ${said} is the buffer's own`);
-      if (!procs && !estimate) problems.push(`${where}: ${said} has neither procs nor an estimate`);
+      if (!reached && !blocked) problems.push(`${where}: ${said} has no procs, estimate, block or coverage`);
+      if (reached && receiver === -1) problems.push(`${where}: ${said} reached no one named`);
       if ((proc > 0) !== (procs > 0)) problems.push(`${where}: ${said} has ${procs} procs for ${proc}`);
       if (estimate && !who) problems.push(`${where}: ${said} has an estimate without a buffer`);
-      if (!players.has(lower(to))) problems.push(`${where}: ${said} reached ${to}, who isn't among the fight's players`);
+      if (reached && !players.has(lower(to))) problems.push(`${where}: ${said} reached ${to}, who isn't among the fight's players`);
       if (lower(keyOf(fn[cast])) !== lower(fn[spell]) && lower(fn[cast]) !== lower(fn[spell])) problems.push(`${where}: ${said} was cast as ${fn[cast]}`);
       const key = `${lower(who)}\n${lower(fn[spell])}\n${lower(to)}`;
       if (keys.has(key)) problems.push(`${where}: ${said} is listed twice`);
@@ -301,6 +382,37 @@ function check({ raid, fights }) {
         problems.push(`${where}: the gifts are out of order at ${said}`);
       }
       before = order;
+      if (blocked) {
+        if (!who || !recorded.has(lower(who))) problems.push(`${where}: ${said} was blocked ${blocked} times, where ${who || 'no one'}'s blocks aren't recorded`);
+        const bad = !Array.isArray(blockedBy) || !blockedBy.length || blockedBy.some((x) => !Array.isArray(x) || x.length !== 2 ||
+          !(x[0] === -1 || valid(x[0], fn)) || !(Number.isInteger(x[1]) && x[1] > 0));
+        if (bad) problems.push(`${where}: ${said} was blocked by ${JSON.stringify(blockedBy)}`);
+        else {
+          if (blockedBy.reduce((n, x) => n + x[1], 0) !== blocked) problems.push(`${where}: ${said}'s blocks ${JSON.stringify(blockedBy)} don't add up to ${blocked}`);
+          const text = (x) => x[0] >= 0 ? fn[x[0]] : '';
+          if (new Set(blockedBy.map((x) => lower(text(x)))).size !== blockedBy.length) problems.push(`${where}: ${said} names a blocker twice`);
+          for (let i = 1; i < blockedBy.length; i++) {
+            if ((blockedBy[i - 1][1] - blockedBy[i][1] || -cmp(text(blockedBy[i - 1]), text(blockedBy[i]))) < 0) {
+              problems.push(`${where}: ${said}'s blockers are out of order`);
+            }
+          }
+          r.blocked += blocked;
+        }
+      }
+      if (coverage) {
+        if (!who) problems.push(`${where}: ${said} has coverage without a buffer`);
+        if (!(Number.isInteger(held) && held > 0)) problems.push(`${where}: ${said} was held ${held} s`);
+        const rows = coverCheck(coverage, fn, held, `${where}: ${said}`, problems, fn[spell]);
+        if (covered) {
+          if (estimate) problems.push(`${where}: ${said} is covered and has an estimate`);
+          for (const [component, list] of rows) {
+            const sum = list.reduce((n, c) => n + c.seconds, 0);
+            if (sum < held - list.length) problems.push(`${where}: ${said} is covered, but its ${component} only ${sum} s of ${held}`);
+          }
+          r.covered++;
+        }
+        r.coverage++;
+      } else if (covered) problems.push(`${where}: ${said} is covered by nothing`);
       if (estimate) {
         const parts = ['gain', 'error', 'moreCrits', 'biggerCrits', 'biggerHits', 'swings', 'crits', 'critDamage', 'hitDamage', 'without',
           'critsWithout', 'critDamageWithout', 'hitDamageWithout'];
@@ -371,11 +483,16 @@ function check({ raid, fights }) {
       const who = new Set();
       for (const x of a.reach) {
         if (!valid(x.receiver, fn) || !Number.isInteger(x.seconds) || !Number.isInteger(x.confirmed) || x.seconds < 0 || x.confirmed < 0 ||
-          x.seconds > a.seconds || (!x.seconds && !x.confirmed)) {
+          x.seconds > a.seconds || (!x.seconds && !x.confirmed) || Object.keys(x).some((k) => !['receiver', 'seconds', 'confirmed', 'coverage'].includes(k))) {
           problems.push(`${where}: ${said} reached ${JSON.stringify(x)}`);
           continue;
         }
         const name = fn[x.receiver];
+        if (x.coverage != null) {
+          if (!Array.isArray(x.coverage) || !x.coverage.length || a.pets || !x.seconds) problems.push(`${where}: ${said} on ${name} is covered by ${JSON.stringify(x.coverage)}`);
+          else coverCheck(x.coverage, fn, x.seconds, `${where}: ${said} on ${name}`, problems);
+          r.auraCoverage++;
+        }
         if (lower(name) === lower(fn[a.caster])) problems.push(`${where}: ${said} counts its caster as reached`);
         if (who.has(lower(name))) problems.push(`${where}: ${said} reached ${name} twice`);
         who.add(lower(name));
@@ -402,7 +519,9 @@ function sums(fights, overview) {
   const buffers = new Map(), players = new Map(), groups = new Map(), auras = new Map();
   let total = 0, recorded = true;
   const spellOf = (buffer, key) => entry(entry(buffers, buffer || UNKNOWN, () => ({ key: buffer || UNKNOWN, name: buffer, spells: new Map() })).spells,
-    key, () => ({ key, spellings: new Map(), giftCast: '', proc: 0, procs: 0, receivers: new Map(), casts: [], reached: new Set(), touched: new Set() }));
+    key, () => ({ key, spellings: new Map(), giftCast: '', proc: 0, procs: 0, receivers: new Map(), casts: [], reached: new Set(), seen: new Set(),
+      touched: new Set(), fights: new Set(), kept: new Set(), blocked: 0, blockedBy: new Map(), coverage: new Map(), held: 0, covered: 0,
+      coveredBy: new Set(), likely: false }));
   const groupOf = (id) => entry(groups, id, () => ({ id, numbers: new Map(), sources: new Set(), members: new Map(), given: new Map(), received: new Map() }));
   const tally = (map, buffer, key, add) => {
     const t = entry(map, `${buffer}\n${key}`, () => ({ buffer, key, proc: 0, procs: 0, gain: 0, variance: 0, estimated: 0 }));
@@ -436,31 +555,66 @@ function sums(fights, overview) {
       if (sg.number) g.numbers.set(sg.number, (g.numbers.get(sg.number) ?? 0) + 1);
       g.sources.add(sg.source);
     }
+    const keeps = new Set((d.recorded ?? []).map((i) => lower(names[i])));
+    const kept = (s, buffer) => {
+      s.fights.add(f.number);
+      if (buffer && keeps.has(lower(buffer))) s.kept.add(f.number);
+    };
     for (const gift of d.gifts) {
       const buffer = gift.buffer >= 0 ? names[gift.buffer] : '';
-      const key = names[gift.spell], receiver = names[gift.receiver];
+      const key = names[gift.spell], receiver = gift.receiver >= 0 ? names[gift.receiver] : '';
       const s = spellOf(buffer, key);
       s.giftCast ||= names[gift.cast];
+      kept(s, buffer);
+      if (gift.blocked) {
+        s.blocked += gift.blocked;
+        for (const [by, n] of gift.blockedBy ?? []) {
+          const k = by >= 0 ? names[by] : '';
+          s.blockedBy.set(k, (s.blockedBy.get(k) ?? 0) + n);
+        }
+      }
+      if (!gift.procs && !gift.estimate && !gift.coverage) continue;
       s.proc += gift.proc;
       s.procs += gift.procs;
+      if (gift.procs) s.seen.add(receiver);
       s.touched.add(`${f.number}\n${receiver}`);
-      const r = entry(s.receivers, receiver, () => ({ name: receiver, proc: 0, procs: 0, estimates: [], few: 0 }));
+      const r = entry(s.receivers, receiver, () => ({ name: receiver, proc: 0, procs: 0, estimates: [], few: 0, coverage: new Map(), held: 0,
+        covered: 0, coveredBy: new Set(), likely: false }));
       r.proc += gift.proc;
       r.procs += gift.procs;
       const estimate = gift.estimate && gift.estimate.swings >= MIN_SWINGS ? gift.estimate : null;
       if (estimate) r.estimates.push(estimate);
       else if (gift.estimate) r.few++;
+      for (const c of gift.coverage ?? []) {
+        addCover(s.coverage, c, names);
+        addCover(r.coverage, c, names);
+        if (gift.covered) {
+          s.coveredBy.add(names[c.by]);
+          r.coveredBy.add(names[c.by]);
+        }
+      }
+      s.held += gift.held ?? 0;
+      r.held += gift.held ?? 0;
+      if (gift.covered) {
+        s.covered++;
+        r.covered++;
+        if (gift.covered === 'likely') s.likely = r.likely = true;
+      }
       const add = { proc: gift.proc, procs: gift.procs, estimate };
-      tally(groupOf(f.rows.get(receiver)?.group ?? 0).received, buffer, key, add);
-      if (buffer) tally(groupOf(f.rows.get(buffer)?.group ?? 0).given, buffer, key, add);
+      if (gift.procs || gift.estimate) {
+        tally(groupOf(f.rows.get(receiver)?.group ?? 0).received, buffer, key, add);
+        if (buffer) tally(groupOf(f.rows.get(buffer)?.group ?? 0).given, buffer, key, add);
+      }
     }
     for (const [caster, key, cast, at, how, ...reached] of d.casts) {
       const s = spellOf(names[caster], names[key]);
       s.spellings.set(names[cast], (s.spellings.get(names[cast]) ?? 0) + 1);
+      kept(s, names[caster]);
       const who = reached.map((i) => names[i]);
       s.casts.push({ fight: f, at, how, spell: names[cast], reached: who });
       for (const name of who) {
         s.reached.add(name);
+        if (how !== 1) s.seen.add(name);
         s.touched.add(`${f.number}\n${name}`);
       }
     }
@@ -476,9 +630,10 @@ function sums(fights, overview) {
       x.seconds += a.seconds;
       if (a.pets) x.pets = true;
       for (const r of a.reach) {
-        const t = entry(x.receivers, names[r.receiver], () => ({ name: names[r.receiver], seconds: 0, confirmed: 0 }));
+        const t = entry(x.receivers, names[r.receiver], () => ({ name: names[r.receiver], seconds: 0, confirmed: 0, coverage: new Map() }));
         t.seconds += r.seconds;
         t.confirmed += r.confirmed;
+        for (const c of r.coverage ?? []) addCover(t.coverage, c, names);
       }
     }
   }
@@ -504,21 +659,30 @@ function sums(fights, overview) {
       }
       const reached = new Set([...s.reached, ...s.receivers.keys()]);
       reached.delete(b.name);
+      const seen = new Set([...s.seen].filter((n) => reached.has(n)));
       s.casts.sort((x, y) => (x.fight.start + x.at * 1000) - (y.fight.start + y.at * 1000));
       const cast = [...s.spellings].sort((x, y) => y[1] - x[1])[0]?.[0] || s.giftCast || s.key;
       const receivers = [...s.receivers.values()].map((r) => {
         const gain = r.estimates.reduce((n, e) => n + e.gain, 0), variance = r.estimates.reduce((n, e) => n + e.error ** 2, 0);
-        return { ...r, gain, variance, estimated: r.estimates.length > 0 };
+        return { ...r, gain, variance, estimated: r.estimates.length > 0, coverage: coverList(r.coverage) };
       }).sort((x, y) => y.proc - x.proc || byName(x.name, y.name));
-      return { key: s.key, cast, casts: s.casts, receivers, receiverNames: [...s.receivers.keys()], reached, touched: s.touched, proc: s.proc,
+      const recorded = s.kept.size > 0;
+      return { key: s.key, cast, casts: s.casts, receivers, receiverNames: [...s.receivers.keys()], reached, seen, touched: s.touched, proc: s.proc,
         procs: s.procs, gain, range: range(variance), clear: estimated > 0 && gain - range(variance) > 0, few, estimated,
-        damage: damageOf(s.touched) };
+        damage: damageOf(s.touched), recorded, partial: recorded && s.kept.size < s.fights.size, blocked: s.blocked,
+        blockedBy: blockedList(s.blockedBy), coverage: coverList(s.coverage), held: s.held, covered: s.covered, coveredBy: s.coveredBy,
+        likely: s.likely, fights: s.fights, kept: s.kept };
     }).sort((x, y) => y.proc - x.proc || y.casts.length - x.casts.length || byName(x.key, y.key));
     // Only a clear estimate is shown on the buffer's row, and never orders the buffers.
     const best = spells.filter((s) => s.clear).sort((x, y) => y.gain - x.gain)[0] ?? null;
     const exact = spells.reduce((n, s) => n + s.proc, 0);
+    const recorded = spells.some((s) => s.recorded);
+    const fights = new Set(spells.flatMap((s) => [...s.fights])), kept = new Set(spells.flatMap((s) => [...s.kept]));
+    const by = new Map();
+    for (const s of spells) for (const [k, n] of s.blockedBy) by.set(k, (by.get(k) ?? 0) + n);
     return { key: b.key, name: b.name, spells, best, exact, estimated: spells.some((s) => s.estimated),
-      casts: spells.reduce((n, s) => n + s.casts.length, 0), reached: new Set(spells.flatMap((s) => [...s.reached])) };
+      casts: spells.reduce((n, s) => n + s.casts.length, 0), reached: new Set(spells.flatMap((s) => [...s.reached])),
+      recorded, partial: recorded && kept.size < fights.size, blocked: spells.reduce((n, s) => n + s.blocked, 0), blockedBy: blockedList(by) };
   }).sort((a, b) => (a.key === UNKNOWN) - (b.key === UNKNOWN) || b.exact - a.exact || b.casts - a.casts || byName(a.key, b.key));
 
   const span = list.length ? [list[0].start, Math.max(...list.map((f) => f.start + f.data.seconds * 1000))] : [0, 0];
@@ -559,7 +723,8 @@ function sums(fights, overview) {
   const stampAt = (ms) => stampOf(ms / 1000);
   const aurasDone = [...auras.values()].map((x) => {
     const ups = [...x.ups.values()].sort((a, b) => a.at - b.at);
-    const receivers = [...x.receivers.values()].sort((a, b) => b.seconds - a.seconds || b.confirmed - a.confirmed || byName(a.name, b.name));
+    const receivers = [...x.receivers.values()].map((r) => ({ ...r, coverage: coverList(r.coverage) }))
+      .sort((a, b) => b.seconds - a.seconds || b.confirmed - a.confirmed || byName(a.name, b.name));
     return { id: `${x.caster} / ${x.key}`, caster: x.caster, spell: x.key, cast: [...x.spellings].sort((a, b) => b[1] - a[1])[0]?.[0] || x.key,
       invokes: ups.length, seconds: x.seconds, ends: [0, 1, 2, 3].map((i) => ups.filter((u) => u.end === i).length), pets: x.pets,
       confirmed: receivers.reduce((n, r) => n + r.confirmed, 0),
@@ -574,13 +739,16 @@ function sums(fights, overview) {
     // As support.js's snapshot (current()) has them.
     buffers: finished.map((b) => ({ name: b.name || null, exact: b.exact, casts: b.casts, reached: b.reached.size,
       best: b.best ? { spell: b.best.key, gain: b.best.gain, range: Math.round(b.best.range) } : null, estimated: b.estimated,
+      blocked: b.recorded ? b.blocked : null,
       spells: b.spells.map((s) => ({ spell: s.key, cast: s.cast, casts: s.casts.length, reached: s.reached.size, exact: s.proc, procs: s.procs,
         gain: s.estimated ? s.gain : null, range: s.estimated ? Math.round(s.range) : null, clear: s.estimated ? s.clear : null, few: s.few,
-        damage: s.damage, receivers: s.receiverNames })) })),
+        damage: s.damage, receivers: s.receiverNames, seen: s.seen.size, blocked: s.recorded ? s.blocked : null, blockedBy: s.blockedBy,
+        covered: s.covered, coverage: s.coverage.map(coverShot), held: s.held })) })),
     groups: grouped.map((g) => ({ id: g.id, name: g.name, number: g.number, source: g.source, members: g.members.map((m) => m.name),
       damage: g.damage, healing: g.healing, deaths: g.deaths, changes: g.changes })),
     recorded, aurasDone,
-    auras: recorded ? aurasDone.map(({ id, ...a }) => ({ ...a, receivers: a.receivers.map((r) => ({ ...r })) })) : null
+    auras: recorded ? aurasDone.map(({ id, ...a }) => ({ ...a, receivers: a.receivers.map((r) => ({ name: r.name, seconds: r.seconds,
+      confirmed: r.confirmed, coverage: r.coverage.map(coverShot) })) })) : null
   };
 }
 
@@ -752,7 +920,8 @@ async function checkAuras(page, want, r) {
   }
   receivers.forEach((row, i) => {
     const x = a.receivers[i];
-    const cells = x && [x.name, x.seconds ? lasted(x.seconds) : '—', x.confirmed ? count(x.confirmed) : '—'];
+    const cells = x && [x.name, x.seconds ? lasted(x.seconds) : '—', x.confirmed ? count(x.confirmed) : '—',
+      coverCellText(x.coverage, x.seconds)];
     if (x && differ(row.cells, cells)) problems.push(`${a.id}'s receiver ${x.name} says ${JSON.stringify(row.cells)}, not ${JSON.stringify(cells)}`);
   });
   const ups = await rowsOf(page, `${VIEW} tr.sp-aura.on + tr.sp-detail-row table.sp-aura-ups tbody tr`);
@@ -815,15 +984,27 @@ async function checkViews(page, folder, data) {
   }
   const rows = await rowsOf(page, `${VIEW} tr.sp-buffer`);
   if (rows.length !== Math.min(BUFFER_ROWS, want.finished.length)) problems.push(`${rows.length} buffer rows for ${want.finished.length} buffers`);
+  // Blocked: "—" for no one named, "not recorded" where no picked fight has the buffer's own log of those lines, never 0 there.
+  const blockedOf = (x, known) => !known ? '—' : !x.recorded ? NOT_RECORDED : count(x.blocked);
   rows.forEach((row, i) => {
     const b = want.finished[i];
     if (!b) return;
-    const cells = [`▸ ${b.name || 'Not known'}`, count(b.casts), count(b.reached.size), b.exact ? count(b.exact) : '—',
+    const cells = [`▸ ${b.name || 'Not known'}`, count(b.casts), count(b.reached.size), blockedOf(b, !!b.name), b.exact ? count(b.exact) : '—',
       b.best ? `≈${count(b.best.gain)} ± ${count(b.best.range)}` : b.estimated ? UNCLEAR : '—'];
     const bad = row.data.buffer !== b.key || !row.cells[0].startsWith(cells[0]) || row.cells[1] !== cells[1] || row.cells[2] !== cells[2] ||
-      !row.cells[3].startsWith(cells[3]) || row.cells[4] !== cells[4];
+      row.cells[3] !== cells[3] || !row.cells[4].startsWith(cells[4]) || row.cells[5] !== cells[5];
     if (bad) problems.push(`buffer row ${i + 1} says ${JSON.stringify(row.cells)}, not ${JSON.stringify(cells)}`);
+    if (b.name && b.recorded && b.blocked && !row.titles[3].includes(`blocked by ${b.blockedBy.map(([k, n]) => `${k || 'not named'} ${count(n)}`).join(', ')}`)) {
+      problems.push(`${b.name}'s blocks say ${JSON.stringify(row.titles[3])} on hover`);
+    }
   });
+  r.blocks = { buffers: want.finished.filter((b) => b.name && b.recorded).length, notRecorded: want.finished.filter((b) => b.name && !b.recorded).length,
+    blocked: want.finished.reduce((n, b) => n + b.blocked, 0),
+    top: want.finished.filter((b) => b.blocked).sort((x, y) => y.blocked - x.blocked).slice(0, 5)
+      .map((b) => `${b.name} ${b.blocked}: ${b.blockedBy.slice(0, 3).map(([k, n]) => `${k || 'not named'} ${n}`).join(', ')}`) };
+  r.covered = { spells: want.finished.reduce((n, b) => n + b.spells.filter((s) => s.coverage.length).length, 0),
+    whole: want.finished.flatMap((b) => b.spells.filter((s) => s.covered).map((s) => `${b.name || UNKNOWN} / ${s.key} ${s.covered}` +
+      `${s.estimated ? '' : ' (no estimate)'}: ${coveredText(s.coveredBy, s.likely)}`)).slice(0, 12) };
 
   // The top named buffer opened, and their top buff: whom it helped, its casts, what it does on hover.
   const top = want.finished.find((b) => b.name && b.spells.length);
@@ -835,13 +1016,14 @@ async function checkViews(page, folder, data) {
       key: row.dataset.spellKey, spell: row.querySelector('span.sp-spell')?.dataset.spell ?? '', shown: row.querySelector('span.sp-spell')?.textContent ?? '',
       cells: [...row.cells].map((c) => c.innerText.replace(/\s+/g, ' ').trim())
     })));
+    const estimateOf = (x) => x.estimated ? estimateText(x.gain, x.range ?? range(x.variance)) : x.covered ? coveredText(x.coveredBy, x.likely)
+      : x.few ? 'too few swings' : '—';
     spells.forEach((row, i) => {
       const s = top.spells[i];
       if (!s) return;
-      const cells = [s.key, count(s.casts.length), count(s.reached.size), s.proc ? count(s.proc) : '—',
-        s.estimated ? estimateText(s.gain, s.range) : s.few ? 'too few swings' : '—'];
+      const cells = [s.key, count(s.casts.length), count(s.reached.size), blockedOf(s, true), s.proc ? count(s.proc) : '—', estimateOf(s)];
       if (row.key !== s.key || row.spell !== s.cast || row.shown !== s.key || row.cells[1] !== cells[1] || row.cells[2] !== cells[2] ||
-        !row.cells[3].startsWith(cells[3]) || !row.cells[4].startsWith(cells[4])) {
+        row.cells[3] !== cells[3] || !row.cells[4].startsWith(cells[4]) || !row.cells[5].startsWith(cells[5])) {
         problems.push(`${top.name}'s buff row ${i + 1} says ${JSON.stringify(row)}, not ${JSON.stringify(cells)} (${s.cast})`);
       }
     });
@@ -860,12 +1042,27 @@ async function checkViews(page, folder, data) {
     }
     receivers.forEach((row, i) => {
       const x = s.receivers[i];
-      const estimate = x && (x.estimated ? estimateText(x.gain, range(x.variance)) : x.few ? 'too few swings' : '—');
+      const estimate = x && estimateOf(x);
+      const covered = x && coverCellText(x.coverage, x.held);
       if (x && (row.cells[1] !== (x.procs ? count(x.procs) : '—') || row.cells[2] !== (x.proc ? count(x.proc) : '—') ||
-        row.cells[3] !== estimate)) {
+        row.cells[3] !== estimate || row.cells.at(-1) !== covered)) {
         problems.push(`${s.key}'s receiver ${x.name} says ${JSON.stringify(row.cells)}`);
       }
     });
+    // Its detail says whether its blocks are recorded, how many and what blocked them, and what covered it.
+    const said = await detail.innerText().catch(() => '');
+    if (!s.recorded && !said.includes('Blocked: not recorded.')) problems.push(`${s.key}'s blocks aren't recorded, and its detail doesn't say so`);
+    if (s.recorded && s.blocked && !said.includes(`Blocked: ${s.blocked === 1 ? '1 application' : `${count(s.blocked)} applications`} didn't take hold`)) {
+      problems.push(`${s.key} was blocked ${s.blocked} times, and its detail doesn't say so`);
+    }
+    const covers = s.coverage.slice(0, 8).map((c) => coverText(c, s.held)).join(', ') + (s.coverage.length > 8
+      ? `, and ${s.coverage.length - 8} more, at most ${percentText(s.coverage[8].seconds, s.held) || '0%'} each` : '');
+    if (s.coverage.length && !said.includes(`Covered: ${covers}, of the ${lasted(s.held)}`)) {
+      problems.push(`${s.key}'s coverage isn't ${covers} in its detail`);
+    }
+    if (s.reached.size > s.seen.size && !said.includes(`seen ${count(s.seen.size)}, likely (same group) ${count(s.reached.size - s.seen.size)}`)) {
+      problems.push(`${s.key}'s detail doesn't split whom it reached into seen ${s.seen.size} and likely ${s.reached.size - s.seen.size}`);
+    }
     const casts = await rowsOf(page, `${VIEW} tr.sp-detail-row table.sp-casts tbody tr`);
     const gos = await page.locator(`${VIEW} tr.sp-detail-row table.sp-casts tbody tr`).evaluateAll((rows) => rows.map((row) => {
       const go = row.querySelector('button.sp-go');
@@ -1357,13 +1554,16 @@ async function checkOld(browser, url, stored, folder) {
   await page.locator(VIEW).screenshot({ path: path.join(folder, 'support-old.png') }).catch(() => {});
   await page.close();
 
-  // A raid merged before auras were kept (support-N.json without "auras"): its buffers, and its auras not recorded.
+  // A raid merged before auras, blocks and coverage were kept (support-N.json without "auras" or "recorded", its gifts
+  // without blocks or coverage): its buffers, their blocks not recorded, and its auras not recorded.
   const before = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
   before.on('pageerror', (e) => problems.push(`page error ${e.message}`));
   await before.route((u) => u.href.startsWith(stored) && /^support-\d+\.json$/.test(u.href.slice(stored.length).split('?')[0]), async (route) => {
     const response = await route.fetch();
     const json = await response.json();
     delete json.auras;
+    delete json.recorded;
+    json.gifts = json.gifts.filter((g) => g.procs || g.estimate).map(({ blocked, blockedBy, coverage, held, covered, ...g }) => g);
     await route.fulfill({ response, json });
   });
   await before.goto(address.href);
@@ -1375,6 +1575,12 @@ async function checkOld(browser, url, stored, folder) {
   const state = await before.evaluate(() => window.ForgeViews?.support?.current?.() ?? null);
   if (state?.auras !== null || !state?.buffers?.length) problems.push(`without auras kept the tab's state has auras ${JSON.stringify(state?.auras)?.slice(0, 80)} and ${state?.buffers?.length} buffers`);
   if (await before.locator(`${VIEW} table.sp-auras`).count()) problems.push('without auras kept the tab shows an auras\' table');
+  const kept = (state?.buffers ?? []).filter((b) => b.blocked !== null || b.spells.some((s) => s.blocked !== null || s.coverage.length || s.covered));
+  if (kept.length) problems.push(`without blocks kept the tab has blocks or coverage for ${kept.map((b) => b.name).join(', ')}`);
+  const blocked = await before.locator(`${VIEW} tr.sp-buffer`).evaluateAll((rows) => rows.map((row) => [row.dataset.buffer, row.cells[3]?.innerText.trim()]));
+  const wrong = blocked.filter(([, text], i) => text !== (state?.buffers?.[i]?.name ? 'not recorded' : '—'));
+  r.notRecorded = blocked.filter(([, text]) => text === 'not recorded').length;
+  if (!blocked.length || wrong.length) problems.push(`without blocks kept the Blocked cells say ${JSON.stringify(wrong.slice(0, 3))}`);
   await before.close();
   return { r, problems };
 }

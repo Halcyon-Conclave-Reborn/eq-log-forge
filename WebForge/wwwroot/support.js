@@ -6,10 +6,17 @@
 //   each as a share of the damage of those it reached. Buffers are ordered by their exact procs, never by estimates, which
 //   are associations, not proof. A buff opens to its receivers (the estimate's parts, their crits with and without it) and
 //   its casts, each cast from the pull on with a button to its own line in the Events tab (events.js 'forge:open' with a
-//   mark).
+//   mark). Whom it reached is seen (its landings, its procs) or likely (same group: a song's or a buff's whose landings the
+//   logs don't show). Blocked: its applications that didn't take hold ("… did not take hold on X. (Blocked by Y.)" in the
+//   caster's own log), with what blocked them, apart from its reach; "not recorded" when the caster's log doesn't keep
+//   those lines (not merged in, or a raid merged before they were read), never 0. Covered: what else a receiver held
+//   covered its effect (the same best-only effect, at least as high) for part of the time, which the estimate leaves out
+//   on both sides; covered in every effect the whole time, it has no estimate but "covered by" (or "likely covered by")
+//   what covered it.
 // - Below it, auras as coverage only: who had each aura up, how long, how it came down and whom it likely reached (the
-//   caster's group while neither was dead or elsewhere), with the receivers' own proc lines of it as confirmation. Never an
-//   estimate: receivers log nothing of most auras. Support built before auras were read says they weren't recorded.
+//   caster's group while neither was dead or elsewhere), with the receivers' own proc lines of it as confirmation, and what
+//   else each receiver held that covered its effects. Never an estimate: receivers log nothing of most auras. Support
+//   built before auras were read says they weren't recorded.
 // - Groups: each group's members and classes, damage, DPS, healing and deaths, and the support its members gave and got.
 //   Groups come from raid dumps (exact), the uploader's own group messages (exact) or the group buffs and heals that landed
 //   on several players at once (an estimate), and each group says which.
@@ -29,7 +36,7 @@
   // RaidSupport.MinSwings and AroundSeconds; how a cast's reach is known (RaidSupport.ByLandings, ByGroup, ByMass).
   const MIN_SWINGS = 30;
   const AROUND = 'the two minutes around it in the same fight';
-  const REACH = ['its landings', "the caster's group", 'everyone nearby'];
+  const REACH = ['seen (its landings)', 'likely (same group)', 'everyone nearby'];
   const REACH_TITLE = [
     'The logs show it landing on each of them.',
     "The logs show none of its landings (most songs), so it reached the caster's group as the Groups view has it.",
@@ -53,6 +60,11 @@
       'landing never moves anyone (out of range, dead or zoned players get none); only a raid dump, a group message or ' +
       'landings with another group do.'
   };
+  // What a buff's effect covered by another is (SupportCover.Component).
+  const COMPONENT = { critChance: 'crit chance', critDamage: 'crit damage', meleeDamage: 'melee damage', spellDamage: 'spell damage',
+    haste: 'haste', doubleAttack: 'double attack' };
+  const NOT_RECORDED = 'Whether its applications took hold isn\'t recorded: its caster\'s own log, which says when one didn\'t, ' +
+    'isn\'t merged in, or the raid was merged before those lines were read.';
   const BUFFER_ROWS = 40, CAST_ROWS = 12, LIST_ROWS = 8, CHANGE_ROWS = 16;
   const OLD = `This raid was merged before the ${TITLE} tab existed. It will appear after the next merge, for example when ` +
     'someone adds a log.';
@@ -91,6 +103,31 @@
   const estimateText = (gain, spread) => clearGain(gain, spread) ? `≈${count(gain)} ± ${count(spread)}` : UNCLEAR;
   const rawEstimate = (gain, spread) => `Estimate ${count(gain)} ± ${count(spread)} (95% range ${count(gain - spread)} to ` +
     `${count(gain + spread)})`;
+  // What covered a buff the whole time ("likely covered by Eagle Eye"; at most three named, "… and 4 more", every one on
+  // hover); one effect of it covered part of the time, "crit chance covered by Eagle Eye (49%)" of the time it was held
+  // where anything covered it (or an aura reached them).
+  const coveredText = (by, likely) => {
+    const all = [...by].sort(byName);
+    return `${likely ? 'likely ' : ''}covered by ${all.length > 4 ? `${all.slice(0, 3).join(', ')} and ${all.length - 3} more` : all.join(', ')}`;
+  };
+  const coverText = (c, whole) => `${COMPONENT[c.component] ?? c.component} ${c.confidence === 'likely' ? 'likely ' : ''}covered by ` +
+    `${c.by} (${percent(c.seconds, whole) || '0%'})`;
+  const COVERS_SHOWN = 8;
+  const coverTitle = (c) => `${c.confidence === 'likely' ? 'Likely: ' : ''}${c.source || 'spell data'}` +
+    (c.receivers?.size ? `, on ${c.receivers.size === 1 ? [...c.receivers][0] : `${c.receivers.size} players`}` : '');
+  // Covers summed by what covered which effect how surely.
+  const addCover = (map, c, names, receiver) => {
+    const by = names[c.by];
+    const x = entry(map, `${by}\n${c.component}\n${c.confidence}`, () => ({ by, component: c.component, confidence: c.confidence,
+      seconds: 0, source: names[c.source] ?? '', receivers: new Set() }));
+    x.seconds += c.seconds;
+    if (receiver) x.receivers.add(receiver);
+  };
+  const coverList = (map) => [...map.values()].sort((a, b) => b.seconds - a.seconds || byName(a.by, b.by) ||
+    byName(a.component, b.component) || byName(a.confidence, b.confidence));
+  // What blocked a buff, most first: "Arcane Distillect Effect 2, not named 1".
+  const blockedList = (by) => [...by].sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
+  const blockedText = (by) => blockedList(by).map(([k, n]) => `${k || 'not named'} ${count(n)}`).join(', ');
   // A group's label when no raid dump numbered it: A, B, … Z, AA…
   const letters = (id) => {
     let s = '';
@@ -302,7 +339,8 @@
     let seconds = 0;
     const spellOf = (buffer, key) => entry(entry(buffers, buffer || UNKNOWN, () => ({ key: buffer || UNKNOWN, name: buffer,
       spells: new Map() })).spells, key, () => ({ key, spellings: new Map(), giftCast: '', proc: 0, procs: 0, receivers: new Map(),
-      casts: [], reached: new Set(), touched: new Set() }));
+      casts: [], reached: new Set(), seen: new Set(), touched: new Set(), fights: new Set(), kept: new Set(), blocked: 0,
+      blockedBy: new Map(), blockedOn: new Map(), coverage: new Map(), held: 0, covered: 0, coveredBy: new Set(), likely: false }));
     const groupOf = (id) => entry(groups, id, () => ({ id, numbers: new Map(), sources: new Set(), members: new Map(),
       given: new Map(), received: new Map() }));
     const tally = (map, buffer, key, add) => {
@@ -338,31 +376,69 @@
         if (sg.number) g.numbers.set(sg.number, (g.numbers.get(sg.number) ?? 0) + 1);
         g.sources.add(sg.source);
       }
+      // Whose logs keep block lines here (none in support built before they were read).
+      const keeps = new Set((d.recorded ?? []).map((i) => lower(names[i])));
+      const kept = (s, buffer) => {
+        s.fights.add(f.number);
+        if (buffer && keeps.has(lower(buffer))) s.kept.add(f.number);
+      };
       for (const gift of d.gifts) {
         const buffer = gift.buffer >= 0 ? names[gift.buffer] : '';
-        const key = names[gift.spell], receiver = names[gift.receiver];
+        const key = names[gift.spell], receiver = gift.receiver >= 0 ? names[gift.receiver] : '';
         const s = spellOf(buffer, key);
         s.giftCast ||= names[gift.cast];
+        kept(s, buffer);
+        if (gift.blocked) {
+          s.blocked += gift.blocked;
+          for (const [by, n] of gift.blockedBy ?? []) {
+            const k = by >= 0 ? names[by] : '';
+            s.blockedBy.set(k, (s.blockedBy.get(k) ?? 0) + n);
+          }
+          s.blockedOn.set(receiver, (s.blockedOn.get(receiver) ?? 0) + gift.blocked);
+        }
+        // Blocked and nothing else: it never reached them.
+        if (!gift.procs && !gift.estimate && !gift.coverage) continue;
         s.proc += gift.proc;
         s.procs += gift.procs;
+        if (gift.procs) s.seen.add(receiver);
         s.touched.add(`${f.number}\n${receiver}`);
-        const r = entry(s.receivers, receiver, () => ({ name: receiver, proc: 0, procs: 0, estimates: [], few: 0 }));
+        const r = entry(s.receivers, receiver, () => ({ name: receiver, proc: 0, procs: 0, estimates: [], few: 0, coverage: new Map(),
+          held: 0, covered: 0, coveredBy: new Set(), likely: false }));
         r.proc += gift.proc;
         r.procs += gift.procs;
         const estimate = gift.estimate && gift.estimate.swings >= MIN_SWINGS ? gift.estimate : null;
         if (estimate) r.estimates.push(estimate);
         else if (gift.estimate) r.few++;
+        for (const c of gift.coverage ?? []) {
+          addCover(s.coverage, c, names, receiver);
+          addCover(r.coverage, c, names);
+          if (gift.covered) {
+            s.coveredBy.add(names[c.by]);
+            r.coveredBy.add(names[c.by]);
+          }
+        }
+        s.held += gift.held ?? 0;
+        r.held += gift.held ?? 0;
+        if (gift.covered) {
+          s.covered++;
+          r.covered++;
+          if (gift.covered === 'likely') s.likely = r.likely = true;
+        }
         const add = { proc: gift.proc, procs: gift.procs, estimate };
-        tally(groupOf(f.rows.get(receiver)?.group ?? 0).received, buffer, key, add);
-        if (buffer) tally(groupOf(f.rows.get(buffer)?.group ?? 0).given, buffer, key, add);
+        if (gift.procs || gift.estimate) {
+          tally(groupOf(f.rows.get(receiver)?.group ?? 0).received, buffer, key, add);
+          if (buffer) tally(groupOf(f.rows.get(buffer)?.group ?? 0).given, buffer, key, add);
+        }
       }
       for (const [caster, key, cast, at, how, ...reached] of d.casts) {
         const s = spellOf(names[caster], names[key]);
         s.spellings.set(names[cast], (s.spellings.get(names[cast]) ?? 0) + 1);
+        kept(s, names[caster]);
         const who = reached.map((i) => names[i]);
         s.casts.push({ fight: f, at, how, spell: names[cast], reached: who });
         for (const name of who) {
           s.reached.add(name);
+          if (how !== 1) s.seen.add(name);
           s.touched.add(`${f.number}\n${name}`);
         }
       }
@@ -381,9 +457,10 @@
         if (a.pets) x.pets = true;
         for (const r of a.reach) {
           const name = names[r.receiver];
-          const t = entry(x.receivers, name, () => ({ name, seconds: 0, confirmed: 0 }));
+          const t = entry(x.receivers, name, () => ({ name, seconds: 0, confirmed: 0, coverage: new Map() }));
           t.seconds += r.seconds;
           t.confirmed += r.confirmed;
+          for (const c of r.coverage ?? []) addCover(t.coverage, c, names);
         }
       }
     }
@@ -412,7 +489,8 @@
   function finishAura(x) {
     const ups = [...x.ups.values()].sort((a, b) => a.at - b.at);
     const ends = AURA_END.map((_, i) => ups.filter((u) => u.end === i).length);
-    const receivers = [...x.receivers.values()].sort((a, b) => b.seconds - a.seconds || b.confirmed - a.confirmed || byName(a.name, b.name));
+    const receivers = [...x.receivers.values()].map((r) => ({ ...r, coverage: coverList(r.coverage) }))
+      .sort((a, b) => b.seconds - a.seconds || b.confirmed - a.confirmed || byName(a.name, b.name));
     return { id: x.id, caster: x.caster, key: x.key, cast: [...x.spellings].sort((a, b) => b[1] - a[1])[0]?.[0] || x.key, ups, ends,
       seconds: x.seconds, pets: x.pets, receivers, confirmed: receivers.reduce((n, r) => n + r.confirmed, 0) };
   }
@@ -434,20 +512,33 @@
       }
       const reached = new Set([...s.reached, ...s.receivers.keys()]);
       reached.delete(b.name);
+      const seen = new Set([...s.seen].filter((n) => reached.has(n)));
       s.casts.sort((x, y) => (x.fight.start + x.at * 1000) - (y.fight.start + y.at * 1000));
       const cast = [...s.spellings].sort((x, y) => y[1] - x[1])[0]?.[0] || s.giftCast || s.key;
       const spread = range(variance);
-      return { key: s.key, cast, casts: s.casts, receivers: s.receivers, reached, touched: s.touched, proc: s.proc, procs: s.procs,
+      // Blocks count only where the buffer's own log kept them: in none of these fights, "not recorded".
+      const recorded = s.kept.size > 0;
+      return { key: s.key, cast, casts: s.casts, receivers: s.receivers, reached, seen, touched: s.touched, proc: s.proc, procs: s.procs,
         gain, range: spread, clear: estimated > 0 && clearGain(gain, spread), swings, few, more, crits, hits, estimated,
-        damage: damageOf(s.touched) };
+        damage: damageOf(s.touched), recorded, partial: recorded && s.kept.size < s.fights.size, blocked: s.blocked,
+        blockedBy: blockedList(s.blockedBy), blockedOn: s.blockedOn, coverage: coverList(s.coverage), held: s.held, covered: s.covered,
+        coveredBy: s.coveredBy, likely: s.likely };
     }).sort((x, y) => y.proc - x.proc || y.casts.length - x.casts.length || byName(x.key, y.key));
     // At most the largest clear estimate, labelled as one; never added to the procs.
     const best = spells.filter((s) => s.clear).sort((x, y) => y.gain - x.gain)[0] ?? null;
     const exact = spells.reduce((n, s) => n + s.proc, 0);
+    const recorded = spells.some((s) => s.recorded);
+    const fights = new Set([...b.spells.values()].flatMap((s) => [...s.fights]));
+    const kept = new Set([...b.spells.values()].flatMap((s) => [...s.kept]));
     return {
       key: b.key, name: b.name, spells, best, exact, procs: spells.reduce((n, s) => n + s.procs, 0),
       estimated: spells.some((s) => s.estimated), casts: spells.reduce((n, s) => n + s.casts.length, 0),
-      reached: new Set(spells.flatMap((s) => [...s.reached])), damage: damageOf(new Set(spells.flatMap((s) => [...s.touched])))
+      reached: new Set(spells.flatMap((s) => [...s.reached])), damage: damageOf(new Set(spells.flatMap((s) => [...s.touched]))),
+      recorded, partial: recorded && kept.size < fights.size, blocked: spells.reduce((n, s) => n + s.blocked, 0),
+      blockedBy: blockedList(spells.reduce((m, s) => {
+        for (const [k, n] of s.blockedBy) m.set(k, (m.get(k) ?? 0) + n);
+        return m;
+      }, new Map()))
     };
   }
 
@@ -525,17 +616,22 @@
       old: false, view: view.view, fights: got.fights.map((f) => f.number), buffer: view.buffer, spell: view.spell, group: view.group,
       buffers: got.buffers.map((b) => ({ name: b.name || null, exact: b.exact, casts: b.casts, reached: b.reached.size,
         best: b.best ? { spell: b.best.key, gain: b.best.gain, range: Math.round(b.best.range) } : null, estimated: b.estimated,
+        blocked: b.recorded ? b.blocked : null,
         spells: b.spells.map((s) => ({ spell: s.key, cast: s.cast, casts: s.casts.length, reached: s.reached.size, exact: s.proc,
           procs: s.procs, gain: s.estimated ? s.gain : null, range: s.estimated ? Math.round(s.range) : null,
           clear: s.estimated ? s.clear : null, few: s.few,
-          damage: s.damage, receivers: [...s.receivers.keys()] })) })),
+          damage: s.damage, receivers: [...s.receivers.keys()], seen: s.seen.size,
+          blocked: s.recorded ? s.blocked : null, blockedBy: s.blockedBy, covered: s.covered,
+          coverage: s.coverage.map((c) => ({ by: c.by, component: c.component, confidence: c.confidence, seconds: c.seconds })),
+          held: s.held })) })),
       groups: got.groups.map((g) => ({ id: g.id, name: g.name, number: g.number, source: g.source, members: g.members.map((m) => m.name),
         damage: g.damage, healing: g.healing, deaths: g.deaths, changes: g.changes.length })),
       aura: view.aura,
       auras: got.recorded ? got.auras.map((a) => ({ caster: a.caster, spell: a.key, cast: a.cast, invokes: a.ups.length,
         seconds: a.seconds, ends: a.ends, pets: a.pets, confirmed: a.confirmed,
         ups: a.ups.map((u) => ({ at: stamp(u.at), to: u.to == null ? null : stamp(u.to), end: u.end, seconds: u.seconds })),
-        receivers: a.receivers.map((r) => ({ name: r.name, seconds: r.seconds, confirmed: r.confirmed })) })) : null
+        receivers: a.receivers.map((r) => ({ name: r.name, seconds: r.seconds, confirmed: r.confirmed,
+          coverage: r.coverage.map((c) => ({ by: c.by, component: c.component, confidence: c.confidence, seconds: c.seconds })) })) })) : null
     };
   }
 
@@ -545,10 +641,19 @@
   }
 
   // An estimate's cell: "≈2,443,059 ± 405,324", with its share; "no clear uplift" when its 95% range reaches zero, its
-  // numbers on hover; "too few swings" when every one had too few.
-  function estimateCell(gain, spread, estimated, few, damage) {
+  // numbers on hover; "covered by Eagle Eye" (or "likely covered by") when something else covered its every effect the
+  // whole time it was held, so there's nothing to estimate; "too few swings" when every estimate had too few.
+  function estimateCell(gain, spread, estimated, few, damage, cover) {
     const left = few ? `${plural(few, 'estimate')} from fewer than ${MIN_SWINGS} swings with the buff left out: too few to tell.` : '';
-    if (!estimated) return few ? td('too few swings', 'num muted', left) : td('—', 'num muted');
+    if (!estimated) {
+      if (cover?.covered) {
+        const all = cover.coveredBy.size > 4 ? ` Covered by ${[...cover.coveredBy].sort(byName).join(', ')}.` : '';
+        return td(coveredText(cover.coveredBy, cover.likely), 'num muted sp-covered', `${cover.likely ? 'Likely: s' : 'S'}omething ` +
+          `else they held had each of its effects, at least as high, the whole time${cover.covered > 1 ? ` (${plural(cover.covered,
+            'time')})` : ''}, so it added nothing on top there and gets no estimate.${all}${left ? ` ${left}` : ''}`);
+      }
+      return few ? td('too few swings', 'num muted', left) : td('—', 'num muted');
+    }
     if (!clearGain(gain, spread)) {
       return td(UNCLEAR, 'num muted sp-unclear', `${rawEstimate(gain, spread)}: the range reaches zero, so these fights can't ` +
         `tell that it added anything.${left ? ` ${left}` : ''}`);
@@ -559,6 +664,27 @@
   const exactCell = (proc, procs, damage) => proc
     ? td([count(proc), damage ? share(proc, damage, false) : null], 'num', `${plural(procs, 'proc')} for the others`)
     : td('—', 'num muted');
+  // Whom a buff reached, on hover: those seen (its landings or procs) apart from those likely (same group).
+  const reachTitle = (s) => {
+    const seen = [...s.seen].sort(byName), likely = [...s.reached].filter((n) => !s.seen.has(n)).sort(byName);
+    if (!likely.length) return seen.join(', ') || null;
+    return `${seen.length ? `Seen: ${seen.join(', ')}. ` : ''}Likely (same group): ${likely.join(', ')}.`;
+  };
+  // What else a receiver held covered a buff's (or an aura's) effects, for how much of the time (whole) they had it: the
+  // four longest, every one on hover.
+  const coverCell = (list, whole) => list.length
+    ? td(list.slice(0, 4).map((c) => coverText(c, whole)).join('; ') + (list.length > 4 ? `; and ${list.length - 4} more` : ''),
+      'sp-names', list.map((c) => `${coverText(c, whole)}: ${coverTitle(c)}`).join('\n'))
+    : td('—', 'muted');
+  // A buff's (or buffer's) blocked cell: its applications that didn't take hold, with what blocked them on hover; "not
+  // recorded" when none of these fights has the caster's own log with those lines, never 0; "—" for no one named.
+  function blockedCell(x, known) {
+    if (!known) return td('—', 'num muted', 'Blocks are in the caster\'s own log, and no one is named for these procs.');
+    if (!x.recorded) return td('not recorded', 'num muted sp-unrecorded', NOT_RECORDED);
+    const part = x.partial ? ' Not every one of these fights has their log with those lines, so it may be more.' : '';
+    if (!x.blocked) return td('0', 'num muted', `None of its applications was blocked.${part}`);
+    return td(count(x.blocked), 'num', `Didn't take hold ${plural(x.blocked, 'time')}: blocked by ${blockedText(x.blockedBy)}.${part}`);
+  }
   // A buffer's estimate cell: their largest clear estimate, labelled as one; "no clear uplift" when they have estimates but
   // none is clear.
   function bestCell(b) {
@@ -597,7 +723,11 @@
       'too, so a buff that does nothing can still look good. One whose 95% range reaches zero says "no clear uplift" (its ' +
       'numbers on hover). Buffs held at the same time overlap, so a buffer\'s estimates are never added up or used to order ' +
       'buffers: their row shows the exact procs and at most their largest clear estimate. Shares are of the damage of those ' +
-      'each buff reached, in the fights it reached them.'));
+      'each buff reached, in the fights it reached them. Where something else a receiver held had the same effect at least as ' +
+      'high, their swings then count on neither side; where it did for every effect the whole time, the buff says "covered by" ' +
+      'it instead of an estimate. After a receiver dies, their swings count for no buff until it reaches them again. Blocked ' +
+      'counts the applications the game said didn\'t take hold, from the caster\'s own log; "not recorded" means that log ' +
+      'isn\'t here, not that nothing was blocked.'));
 
     const rows = [];
     for (const b of view.all ? all : all.slice(0, BUFFER_ROWS)) {
@@ -618,6 +748,7 @@
         `${open ? '▾' : '▸'} ${b.name || 'Not known'}`), classTag(got, b.name)),
         td(count(b.casts), 'num'),
         td(count(b.reached.size), 'num', [...b.reached].sort(byName).join(', ') || null),
+        blockedCell(b, !!b.name),
         exactCell(b.exact, b.procs, b.damage),
         bestCell(b)));
       if (!open) continue;
@@ -629,19 +760,22 @@
             onclick: () => go(on ? { view: 'buffers', buffer: b.key } : { view: 'buffers', buffer: b.key, spell: s.key }) },
           spell(s.key, s.cast))),
           td(count(s.casts.length), 'num'),
-          td(count(s.reached.size), 'num', [...s.reached].sort(byName).join(', ') || null),
+          td(count(s.reached.size), 'num', reachTitle(s)),
+          blockedCell(s, !!b.name),
           exactCell(s.proc, s.procs, s.damage),
-          estimateCell(s.gain, s.range, s.estimated, s.few, s.damage)));
-        if (on) rows.push(el('tr', { class: 'sp-detail-row' }, el('td', { colspan: '5' }, spellDetail(got, b, s))));
+          estimateCell(s.gain, s.range, s.estimated, s.few, s.damage, s)));
+        if (on) rows.push(el('tr', { class: 'sp-detail-row' }, el('td', { colspan: '6' }, spellDetail(got, b, s))));
       }
     }
     parts.push(el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-buffers' },
       el('thead', {}, el('tr', {},
         th('Buffer / buff'), th('Casts', 'num', 'Casts that buffed these fights'),
-        th('Reached', 'num', 'Players its casts reached, the caster not counted'),
+        th('Reached', 'num', 'Players its casts reached, the caster not counted: seen (its landings or procs) or likely (same group)'),
+        th('Blocked', 'num', 'Its applications that didn\'t take hold, from the caster\'s own log; "not recorded" when that log ' +
+          'isn\'t here'),
         th('Procs (exact)', 'num', 'The damage of the procs it added to the others\' hits, and its share of their damage'),
         th('Estimated gain', 'num', 'What its crit and damage effects added, with a 95% range; "no clear uplift" when that range ' +
-          'reaches zero'))),
+          'reaches zero; "covered by" when something else they held had its effects the whole time'))),
       el('tbody', {}, rows))));
     if (!view.all && all.length > BUFFER_ROWS) {
       parts.push(el('button', { type: 'button', class: 'more', onclick: () => { view.all = true; render(shown); } },
@@ -729,11 +863,13 @@
         el('div', { class: 'ac-table-box' }, el('table', { class: 'ac-table sp-aura-receivers' },
           el('thead', {}, el('tr', {}, th('Receiver'),
             th('Likely (same group)', 'num', 'Time in the caster\'s group while it was up, neither of them dead or known to be elsewhere'),
-            th('Confirmed procs', 'num', 'Their own lines of the procs its effect adds: they had it then'))),
+            th('Confirmed procs', 'num', 'Their own lines of the procs its effect adds: they had it then'),
+            th('Covered', null, 'What else they held had its effect, at least as high, and for how much of that time'))),
           el('tbody', {}, a.receivers.map((r) => el('tr', { 'data-receiver': r.name },
             td(r.name, 'name'),
             td(r.seconds ? lasted(r.seconds) : '—', r.seconds ? 'num' : 'num muted', r.seconds ? null : 'Not in the caster\'s group as far as the logs tell'),
-            td(r.confirmed ? count(r.confirmed) : '—', r.confirmed ? 'num' : 'num muted')))))));
+            td(r.confirmed ? count(r.confirmed) : '—', r.confirmed ? 'num' : 'num muted'),
+            coverCell(r.coverage, r.seconds)))))));
     } else {
       box.append(el('p', { class: 'muted' }, 'No one else was in its caster\'s group, or they were dead or elsewhere.'));
     }
@@ -769,10 +905,34 @@
   function spellDetail(got, b, s) {
     const box = el('div', { class: 'sp-detail' });
     const reach = [0, 1, 2].map((how) => s.casts.filter((c) => c.how === how).length);
+    const likely = s.reached.size - s.seen.size;
     if (s.casts.length) {
       box.append(el('p', {}, `${plural(s.casts.length, 'cast')} reached ${plural(s.reached.size, 'player')}`,
+        likely ? `: seen ${count(s.seen.size)}, likely (same group) ${count(likely)}` : '',
         reach[0] === s.casts.length ? '' : ` (known by ${reach.map((n, i) => n ? `${REACH[i]}: ${count(n)}` : null).filter(Boolean).join(', ')})`,
         '.'));
+    }
+    if (b.name && !s.recorded) {
+      box.append(el('p', { class: 'muted sp-blocked' }, el('b', {}, 'Blocked: '), `not recorded. ${NOT_RECORDED}`));
+    } else if (s.blocked) {
+      const on = [...s.blockedOn].sort((x, y) => y[1] - x[1] || byName(x[0], y[0]));
+      box.append(el('p', { class: 'sp-blocked' }, el('b', {}, 'Blocked: '), `${plural(s.blocked, 'application')} didn't take ` +
+        `hold, blocked by ${blockedText(s.blockedBy)}; on ${on.map(([n, k]) => `${n || 'no one named'} ${count(k)}`).join(', ')}.` +
+        (s.partial ? ' Not every one of these fights has the caster\'s log with those lines, so it may be more.' : '')));
+    }
+    if (s.coverage.length) {
+      // The eight longest; the rest, shorter, counted (each receiver's are in the table below).
+      const top = s.coverage.slice(0, COVERS_SHOWN), rest = s.coverage.slice(COVERS_SHOWN);
+      box.append(el('p', { class: 'sp-coverage' }, el('b', {}, 'Covered: '),
+        ...top.flatMap((c, i) => [i ? ', ' : '', el('span', { title: coverTitle(c) }, coverText(c, s.held))]),
+        rest.length ? el('span', { title: rest.map((c) => coverText(c, s.held)).join('\n') }, `, and ${rest.length} more, at most ` +
+          `${percent(rest[0].seconds, s.held) || '0%'} each`) : '',
+        `, of the ${lasted(s.held)} it was held where anything covered it. Something else they held had that effect, at least ` +
+        'as high, so those stretches count on neither side of its estimate.'));
+    }
+    if (s.covered) {
+      box.append(el('p', { class: 'muted' }, `${s.likely ? 'Likely covered' : 'Covered'} in every effect the whole time ` +
+        `${plural(s.covered, 'time')} (a receiver in a fight), by ${[...s.coveredBy].sort(byName).join(', ')}: no estimate there.`));
     }
     if (s.proc) {
       box.append(el('p', {}, el('b', {}, 'Exact: '), `its procs hit for ${count(s.proc)} (${plural(s.procs, 'proc')}) for the others, ` +
@@ -819,16 +979,18 @@
             th('Estimated gain', 'num', 'With a 95% range'),
             th('More crits / bigger crits / bigger hits', 'num', 'The estimate\'s parts'),
             th('Crit rate with / without', 'num', `Over the attacks the estimate counts, with the buff and in ${AROUND} without it`),
-            th('Average crit with / without', 'num'), th('Swings with / without', 'num'))),
+            th('Average crit with / without', 'num'), th('Swings with / without', 'num'),
+            th('Covered', null, 'What else they held had its effect, at least as high, and for how much of the time they held it'))),
           el('tbody', {}, receivers.map((r) => el('tr', { 'data-receiver': r.name },
             td(r.name, 'name'),
             td(r.procs ? count(r.procs) : '—', r.procs ? 'num' : 'num muted'),
             td(r.proc ? count(r.proc) : '—', r.proc ? 'num' : 'num muted'),
-            estimateCell(r.e.gain, range(r.e.variance), r.estimated, r.few, 0),
+            estimateCell(r.e.gain, range(r.e.variance), r.estimated, r.few, 0, r),
             parts(r),
             pair(r, `${rate(r.e.crits, r.e.swings)} / ${rate(r.e.critsWithout, r.e.without)}`),
             pair(r, `${avg(r.e.critDamage, r.e.crits)} / ${avg(r.e.critDamageWithout, r.e.critsWithout)}`),
-            pair(r, `${count(r.e.swings)} / ${count(r.e.without)}`)))))));
+            pair(r, `${count(r.e.swings)} / ${count(r.e.without)}`),
+            coverCell(coverList(r.coverage), r.held)))))));
     }
 
     if (s.casts.length) {
